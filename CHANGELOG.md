@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.0-rc78
+
+- Add the tenant catalogue-control migration to the protected release migration inventory.
+- Carry forward the universal tenant item intake, guided column mapping and audited catalogue lock from rc77.
+
 ## 1.0.0-rc77
 
 - Correct backend API import ordering flagged by the rc76 protected release lint gate.

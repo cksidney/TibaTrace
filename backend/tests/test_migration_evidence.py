@@ -44,6 +44,7 @@ RELEASE_MIGRATION = "backend/apps/platform/migrations/0002_posrelease_client_ali
 #: The full list of migrations this release introduces over the deployed baseline.
 RELEASE_MIGRATIONS = [
     "backend/apps/identity/migrations/0003_mfacredential.py",
+    "backend/apps/medicines/migrations/0007_tenant_item_catalogue_control.py",
 ]
 
 
