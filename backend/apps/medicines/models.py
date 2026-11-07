@@ -438,7 +438,7 @@ class MedicineIdentifier(TimestampedModel):
         constraints = [models.UniqueConstraint(fields=["system", "value"], name="uq_medicine_identifier")]
 
 
-from .onboarding_models import LegacyCatalogueImport, LegacyCatalogueItem  # noqa: E402,F401
+from .onboarding_models import LegacyCatalogueImport, LegacyCatalogueItem, TenantItemCatalogueControl  # noqa: E402,F401
 
 
 class TenantCatalogueProduct(TimestampedModel):

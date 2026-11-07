@@ -2,7 +2,7 @@ import { IntakeModal } from './IntakeModal.js';
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { downloadOpeningStocktakeTemplate, loadGovernmentCatalogue, loadLegacySetup, saveLegacySetupReview } from './api.js';
+import { downloadOpeningStocktakeTemplate, loadGovernmentCatalogue, loadLegacySetup, saveLegacySetupReview, setTenantItemCatalogueLock } from './api.js';
 import type { GovernmentCatalogueMedicine } from './api.js';
 import type { LegacySetupItem, LegacySetupPage, LegacySetupReview } from './api.js';
 import './legacyItemSetup.css';
@@ -27,6 +27,9 @@ export function LegacyItemSetup({ csrfToken, tenantId = '' }: { readonly csrfTok
   const [uploadOpen, setUploadOpen] = useState(false);
   const [importId, setImportId] = useState('');
   const [downloading, setDownloading] = useState(false);
+  const [catalogueAction, setCatalogueAction] = useState<'lock' | 'unlock' | null>(null);
+  const [catalogueReason, setCatalogueReason] = useState('');
+  const [catalogueBusy, setCatalogueBusy] = useState(false);
 
   useEffect(() => {
     if (selected) {
@@ -58,13 +61,43 @@ export function LegacyItemSetup({ csrfToken, tenantId = '' }: { readonly csrfTok
     finally { setDownloading(false); }
   };
 
+  const changeCatalogueLock = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!catalogueAction || catalogueBusy || !catalogueReason.trim()) return;
+    setCatalogueBusy(true); setError('');
+    try {
+      const action = catalogueAction;
+      await setTenantItemCatalogueLock(action, catalogueReason, csrfToken, tenantId);
+      setCatalogueAction(null); setCatalogueReason('');
+      setRefresh((current) => current + 1);
+      setNotice(action === 'lock'
+        ? 'The item identity list is locked. Existing setup review and stocktake work can continue.'
+        : 'The item list is unlocked. New item imports are now allowed.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'The tenant item-list lock could not be changed.');
+    } finally { setCatalogueBusy(false); }
+  };
+
   if (!data && !error) return <article className="panel legacy-setup"><p>Loading initial item setup…</p></article>;
+  const catalogueLocked = data?.catalogue_lock.is_locked ?? false;
   return <article className="panel legacy-setup" id="catalogue-initial-setup">
     <header className="legacy-heading"><div><p className="eyebrow">Initial catalogue & stock setup</p><h2>Upload items & prepare stock take</h2></div>
-      <button className="primary-button" type="button" disabled={!data?.can_edit || loading} onClick={() => setUploadOpen(true)}>Upload item list</button></header>
+      <div className="legacy-heading-actions">
+        {data?.can_lock_catalogue && data.summary.total > 0 ? <button className="secondary-button" type="button" disabled={loading}
+          onClick={() => { setCatalogueAction(catalogueLocked ? 'unlock' : 'lock'); setCatalogueReason(''); }}>
+          {catalogueLocked ? `Unlock list v${data.catalogue_lock.version}` : 'Lock item list'}
+        </button> : null}
+        <button className="primary-button" type="button" disabled={!data?.can_edit || loading || catalogueLocked} onClick={() => setUploadOpen(true)}>Upload item list</button>
+      </div></header>
     <ol className="item-onboarding-steps" aria-label="Item onboarding workflow"><li><strong>Upload item list</strong><span>Names, codes, units and optional source prices.</span></li><li><strong>Download & count</strong><span>A populated sheet with blank physical-count fields.</span></li><li><strong>Review opening setup</strong><span>Confirm units, batches and prices before trading.</span></li></ol>
     <p className="legacy-explainer">Upload your existing item CSV first. Then download an opening stock-take sheet, count what is on the shelves and upload the completed count sheet or enter verified counts through Complete details. Medicine stock needs actual batches and expiry dates. Catalogue mapping, price publication and stock release follow review.</p>
     <span className="status-badge status-warning">Setup only · not saleable stock</span>
+    {data && data.summary.total > 0 ? <div className={`item-catalogue-lock ${catalogueLocked ? 'is-locked' : ''}`} role="status">
+      <strong>{catalogueLocked ? `Item list locked · version ${data.catalogue_lock.version}` : 'Item list open for additions'}</strong>
+      <span>{catalogueLocked
+        ? `${data.catalogue_lock.item_count.toLocaleString()} source items are in the locked version. New imports and source discards are blocked; existing review, stocktake and governed activation continue.`
+        : 'A catalogue manager can lock the current tenant list after reviewing its source items.'}</span>
+    </div> : null}
     {data && data.summary.total > 0 ? <div className="item-onboarding-download">
       <div><strong>Opening stock-take sheet</strong><small>Includes all eligible items in the selected source, with counts left blank. Completed or excluded setup items are omitted.</small></div>
       <label><span>Item source</span><select value={importId} onChange={(event) => setImportId(event.target.value)} disabled={downloading}><option value="">All imported items</option>{data.imports?.map((batch) => <option key={batch.id} value={batch.id}>{batch.source_filename || batch.code} · {batch.source_date} · {batch.item_count} items</option>)}</select></label>
@@ -97,6 +130,17 @@ export function LegacyItemSetup({ csrfToken, tenantId = '' }: { readonly csrfTok
       setImportId(result.import_id ?? ''); setQuery(''); setStock(''); setPage(1); setRefresh((current) => current + 1);
       setNotice(`${result.created} items imported; ${result.existing} existing items retained. Download the stock-take sheet for a current physical count.`);
     }} />, document.body)}
+    {catalogueAction && createPortal(<IntakeModal title={catalogueAction === 'lock' ? 'Lock tenant item list' : 'Unlock tenant item list'} busy={catalogueBusy} onClose={() => setCatalogueAction(null)}>
+      <form className="catalogue-lock-form" onSubmit={(event) => { void changeCatalogueLock(event); }}>
+        <p>{catalogueAction === 'lock'
+          ? 'This freezes the current imported item identities as an auditable version and blocks new source imports or discards. Manager review, current stocktake, pricing approval and governed activation remain available.'
+          : 'Unlocking allows new item imports and source discards. Existing item source rows and completed setup evidence remain preserved.'}</p>
+        <label className="business-field"><span>{catalogueAction === 'lock' ? 'Lock approval reason' : 'Unlock change reason'}</span>
+          <textarea required maxLength={2000} rows={3} value={catalogueReason} onChange={(event) => setCatalogueReason(event.target.value)} /></label>
+        <footer className="item-upload-actions"><button className="secondary-button" type="button" disabled={catalogueBusy} onClick={() => setCatalogueAction(null)}>Cancel</button>
+          <button className="primary-button" type="submit" disabled={catalogueBusy || !catalogueReason.trim()}>{catalogueBusy ? 'Saving…' : catalogueAction === 'lock' ? 'Lock item list' : 'Unlock item list'}</button></footer>
+      </form>
+    </IntakeModal>, document.body)}
     {selected && createPortal(<ItemDetails key={selected.id} item={selected} csrfToken={csrfToken} tenantId={tenantId} onCancel={() => setSelected(null)} onSaved={(item) => {
       setSelected(null); setNotice(`${item.source_name}: details saved. ${item.missing_details.length ? `Still needed: ${item.missing_details.join('; ')}.` : 'Ready for governed catalogue review, not yet saleable.'}`); setRefresh((r) => r + 1);
     }} />, document.body)}
@@ -112,9 +156,13 @@ function sourceValue(item: LegacySetupItem, field: string, fallback: string): st
 function ItemDetails({ item, csrfToken, tenantId, onCancel, onSaved }: { readonly item: LegacySetupItem; readonly csrfToken: string; readonly tenantId: string; readonly onCancel: () => void; readonly onSaved: (item: LegacySetupItem) => void }) {
   const [review, setReview] = useState<LegacySetupReview>(() => {
     const source = item.source_product.upload_canonical;
+    const sourceCode = source?.item_code ?? item.legacy_code;
+    const sourceBarcode = source?.barcode ?? '';
+    const confirmedBarcodeCandidate = sourceBarcode && sourceCode
+      && sourceBarcode.trim().toLowerCase() === sourceCode.trim().toLowerCase() ? '' : sourceBarcode;
     return source ? { item_kind: source.item_kind ?? '', sales_unit: item.source_uom,
       pack_description: source.pack_description ?? '', tax_category: source.tax_category ?? '',
-      barcode: source.barcode ?? '', master_catalogue_code: source.master_catalogue_code ?? '', ...item.review } : item.review;
+      barcode: confirmedBarcodeCandidate, master_catalogue_code: source.master_catalogue_code ?? '', ...item.review } : item.review;
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');

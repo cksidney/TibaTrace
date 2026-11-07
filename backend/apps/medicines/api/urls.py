@@ -3,6 +3,7 @@ from rest_framework.routers import DefaultRouter
 
 from apps.medicines.api.onboarding import (
     LegacyItemList,
+    LegacyItemCatalogueLock,
     LegacyItemRelease,
     LegacyItemReview,
     LegacyItemStage,
@@ -52,6 +53,7 @@ router.register("catalog", MedicineViewSet, basename="catalog")
 
 urlpatterns = [
     path("initial-setup/stocktake-upload/", LegacyOpeningCountUpload.as_view(), name="legacy-opening-count-upload"),
+    path("initial-setup/catalogue-lock/", LegacyItemCatalogueLock.as_view(), name="legacy-item-catalogue-lock"),
     path("initial-setup/imports/<uuid:pk>/discard/", LegacyImportDiscard.as_view(), name="legacy-import-discard"),
     path("initial-setup/", LegacyItemList.as_view(), name="legacy-item-setup"),
     path("initial-setup/import/", LegacyItemUpload.as_view(), name="legacy-item-upload"),

@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.0-rc76
+
+- Add a universal tenant item CSV with guided source-column mapping, retained
+  unmapped evidence, and support for legacy supplier, category, medicine and
+  purchasing attributes.
+- Raise the tenant source-item import limit to 20,000 rows per file.
+- Add audited, versioned tenant item-list locks that block new imports and
+  source discards until a catalogue manager unlocks with a reason.
+- Preserve the separate physical stocktake, price approval and catalogue
+  activation workflows.
+
 ## 0.1.0-alpha.1 - 2026-07-22
 
 - Created the independent DawaTrace repository foundation.

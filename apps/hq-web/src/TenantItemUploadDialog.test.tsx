@@ -49,8 +49,9 @@ it('previews the exact tenant file before importing and downloading its populate
   expect(button('Import validated items').disabled).toBe(true);
   await act(async () => { button('Preview import').click(); });
   expect(importTenantItemList).toHaveBeenLastCalledWith(
-    [{ item_code: '0001', item_name: 'Gauze', sales_unit: 'piece', selling_price: '', _source_row: 2 }],
+    [{ item_code: '0001', item_name: 'Gauze', sales_unit: 'piece', selling_price: '', _source_row: 2, _source_columns: {} }],
     expect.any(String), 'items.csv', true, 'csrf', 'tenant-a',
+    { item_code: 'item_code', item_name: 'item_name', sales_unit: 'sales_unit', selling_price: 'selling_price' },
   );
   expect(button('Import validated items').disabled).toBe(false);
   await act(async () => { button('Import validated items').click(); });
@@ -79,15 +80,45 @@ it('keeps the apply button disabled for row errors and invalidates a preview whe
   expect(imported).not.toHaveBeenCalled();
 });
 
-it('rejects unknown columns and a replacement file invalidates the previous preview', async () => {
+it('preserves unfamiliar source columns and invalidates preview when a replacement file is selected', async () => {
   vi.mocked(importTenantItemList).mockResolvedValue(preview);
   await choose('item_code,item_name,sales_unit\nITEM-1,Gauze,piece\n');
   await act(async () => { button('Preview import').click(); });
   expect(button('Import validated items').disabled).toBe(false);
   await choose('item_code,item_name,sales_unit,unexpected\nITEM-1,Gauze,piece,discard me\n');
-  expect(container.textContent).toContain('Unrecognised columns: unexpected');
+  expect(container.textContent).toContain('unexpected');
+  expect(container.textContent).toContain('Keep as source evidence');
   expect(button('Import validated items').disabled).toBe(true);
-  expect(button('Preview import').disabled).toBe(true);
+  await act(async () => { button('Preview import').click(); });
+  expect(importTenantItemList).toHaveBeenLastCalledWith(
+    [{ item_code: 'ITEM-1', item_name: 'Gauze', sales_unit: 'piece', _source_row: 2, _source_columns: { unexpected: 'discard me' } }],
+    expect.any(String), 'items.csv', true, 'csrf', 'tenant-a',
+    { item_code: 'item_code', item_name: 'item_name', sales_unit: 'sales_unit', unexpected: '' },
+  );
+});
+
+it('maps familiar legacy headings automatically into the universal fields', async () => {
+  vi.mocked(importTenantItemList).mockResolvedValue(preview);
+  await choose('Item No.,Item Description,Sales UoM,Bar Code,Group Name\n0001,Gauze,piece,00001234,NON-PHARMA\n');
+  expect(container.textContent).toContain('0001');
+  await act(async () => { button('Preview import').click(); });
+  expect(importTenantItemList).toHaveBeenLastCalledWith(
+    [{ item_code: '0001', item_name: 'Gauze', sales_unit: 'piece', barcode: '00001234', source_group: 'NON-PHARMA', _source_row: 2, _source_columns: {} }],
+    expect.any(String), 'items.csv', true, 'csrf', 'tenant-a',
+    { 'item no.': 'item_code', 'item description': 'item_name', 'sales uom': 'sales_unit', 'bar code': 'barcode', 'group name': 'source_group' },
+  );
+});
+
+it('allows incomplete source units into setup only and shows server review warnings', async () => {
+  vi.mocked(importTenantItemList).mockResolvedValue({
+    ...preview,
+    warnings: [{ row: 12, field: 'sales_unit', value: '', message: 'Sales unit is missing; confirm it before stocktaking or catalogue activation.' }],
+  });
+  await choose('Item No.,Item Description\nITEM-1,Gauze\n');
+  await act(async () => { button('Preview import').click(); });
+  expect(container.textContent).toContain('Sales unit is missing');
+  expect(container.textContent).toContain('source warnings need review');
+  expect(button('Import validated items').disabled).toBe(false);
 });
 
 it('keeps an idempotent retry usable without re-creating records', async () => {

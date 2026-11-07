@@ -16,6 +16,7 @@ from rest_framework.views import APIView
 from apps.core.tenant_context import get_current_tenant_id
 from apps.medicines.onboarding import StaleSetupReview, assert_setup_access, missing_details, save_review, setup_status
 from apps.medicines.onboarding_completion import release_opening_setup, stage_opening_setup
+from apps.medicines.item_catalogue_control import catalogue_lock_state, set_catalogue_lock
 from apps.medicines.onboarding_models import LegacyCatalogueImport, LegacyCatalogueItem
 from apps.medicines.onboarding_upload import import_item_upload, opening_stocktake_csv
 from apps.tenancy.models import Tenant
@@ -107,6 +108,10 @@ class LegacyItemList(SetupScope):
         return Response({"summary":summary, "count":page.paginator.count, "page":page.number,
                          "pages":page.paginator.num_pages, "can_edit":bool(self.tenant_id(request) and
                           request.user.has_capability("inventory.manage", tenant_id=self.tenant_id(request))),
+                         "can_lock_catalogue":bool(self.tenant_id(request) and
+                          request.user.has_capability("catalogue.manage", tenant_id=self.tenant_id(request))),
+                         "catalogue_lock":catalogue_lock_state(self.tenant_id(request)) if self.tenant_id(request) else
+                          {"is_locked":False, "version":0, "item_count":0, "content_sha256":"", "locked_at":None},
                          "source_date":first.import_batch.source_date.isoformat() if first else None,
                          "imports":[{"id":str(batch.pk), "code":batch.code, "source_date":batch.source_date.isoformat(),
                                      "source_filename":batch.provenance.get("source_filename", ""), "item_count":batch.item_count} for batch in imports],
@@ -118,6 +123,15 @@ class ItemUploadInput(serializers.Serializer):
     source_date = serializers.DateField()
     source_filename = serializers.CharField(max_length=255)
     dry_run = serializers.BooleanField(default=True)
+    column_mapping = serializers.JSONField(default=dict)
+
+    def validate_column_mapping(self, value):
+        if not isinstance(value, dict) or len(value) > 100:
+            raise serializers.ValidationError("Column mapping must contain at most 100 source headings.")
+        if any(not isinstance(key, str) or len(key) > 200 or not isinstance(mapped, str) or len(mapped) > 100
+               for key, mapped in value.items()):
+            raise serializers.ValidationError("Column mapping headings and destinations must be text.")
+        return value
 
     def validate_source_date(self, value):
         if value > timezone.localdate():
@@ -147,6 +161,27 @@ class LegacyItemUpload(SetupScope):
         except ValidationError as exc:
             return Response({"detail":" ".join(exc.messages)}, status=400)
         return Response(result, headers={"Cache-Control":"no-store"})
+
+
+class CatalogueLockInput(serializers.Serializer):
+    action = serializers.ChoiceField(choices=["lock", "unlock"])
+    reason = serializers.CharField(max_length=2000, allow_blank=False)
+
+
+class LegacyItemCatalogueLock(SetupScope):
+    def post(self, request):
+        tenant_id = self.tenant_id(request)
+        if tenant_id is None:
+            return Response({"detail":"Select a tenant workspace before changing its item-list lock."}, status=403)
+        payload = CatalogueLockInput(data=request.data)
+        payload.is_valid(raise_exception=True)
+        try:
+            control = set_catalogue_lock(tenant_id=tenant_id, actor=request.user, **payload.validated_data)
+        except PermissionDenied as exc:
+            return Response({"detail":str(exc)}, status=403)
+        except ValidationError as exc:
+            return Response({"detail":" ".join(exc.messages)}, status=400)
+        return Response(catalogue_lock_state(control.tenant_id), headers={"Cache-Control":"no-store"})
 
 
 class LegacyOpeningStocktakeTemplate(SetupScope):

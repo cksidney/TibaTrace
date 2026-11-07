@@ -17,6 +17,28 @@ class LegacyCatalogueImport(TimestampedModel):
         constraints = [models.UniqueConstraint(fields=["tenant", "code"], name="uq_legacy_catalogue_import")]
 
 
+class TenantItemCatalogueControl(TimestampedModel):
+    """Versioned lock for the tenant's imported item identity list.
+
+    Locking prevents additional source imports and source discards. It does not
+    prevent governed manager review, stocktake, price approval, or stock release.
+    """
+
+    tenant = models.OneToOneField("tenancy.Tenant", on_delete=models.PROTECT, related_name="item_catalogue_control")
+    is_locked = models.BooleanField(default=False)
+    version = models.PositiveIntegerField(default=0)
+    item_count = models.PositiveIntegerField(default=0)
+    content_sha256 = models.CharField(max_length=64, blank=True)
+    locked_at = models.DateTimeField(null=True, blank=True)
+    locked_by = models.ForeignKey(
+        "identity.User", on_delete=models.PROTECT, null=True, blank=True, related_name="locked_item_catalogues"
+    )
+    change_reason = models.CharField(max_length=2000, blank=True)
+
+    objects = StrictTenantManager()
+    all_objects = models.Manager()
+
+
 class LegacyCatalogueItem(TimestampedModel):
     tenant = models.ForeignKey("tenancy.Tenant", on_delete=models.PROTECT)
     import_batch = models.ForeignKey(LegacyCatalogueImport, on_delete=models.PROTECT, related_name="items")

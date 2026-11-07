@@ -13,13 +13,14 @@ from rest_framework.test import APIClient
 from apps.identity.models import Role, UserRole
 from apps.inventory.models import InventoryBatch, InventoryLedgerEntry
 from apps.medicines.models import CommercialSKU, Medicine
-from apps.medicines.onboarding import import_source
-from apps.medicines.onboarding_models import LegacyCatalogueImport, LegacyCatalogueItem
+from apps.medicines.onboarding import import_source, missing_details
+from apps.medicines.onboarding_models import LegacyCatalogueImport, LegacyCatalogueItem, TenantItemCatalogueControl
 from apps.pricing.models import PriceBookEntry
 from apps.tenancy.models import Tenant
 
 UPLOAD_URL = "/api/medicines/initial-setup/import/"
 TEMPLATE_URL = "/api/medicines/initial-setup/stocktake-template/"
+LOCK_URL = "/api/medicines/initial-setup/catalogue-lock/"
 
 
 @pytest.fixture
@@ -73,6 +74,106 @@ def test_default_preview_is_write_free_and_apply_preserves_blank_zero_provenance
 
 
 @pytest.mark.django_db
+def test_universal_source_fields_and_unmapped_columns_are_preserved(upload_data):
+    tenant, actor, client, payload = upload_data
+    payload["rows"][0].update({
+        "source_group": "PHARMA", "active_ingredient": "Paracetamol", "controlled_product": "NO",
+        "_source_columns": {"old system flag": "review this"},
+    })
+    payload["column_mapping"] = {"Group Name": "source_group", "Old System Flag": ""}
+    payload["dry_run"] = False
+    response = post(client, tenant, payload)
+    assert response.status_code == 200 and response.data["created"] == 1
+    item = LegacyCatalogueItem.all_objects.get()
+    assert item.source_product["upload_canonical"]["source_group"] == "PHARMA"
+    assert item.source_product["upload_canonical"]["active_ingredient"] == "Paracetamol"
+    assert item.source_product["raw"]["_source_columns"] == {"old system flag": "review this"}
+    assert item.import_batch.provenance["column_mapping"] == {"Group Name": "source_group", "Old System Flag": ""}
+
+
+@pytest.mark.django_db
+def test_missing_sales_unit_is_preserved_as_a_blocking_setup_warning(upload_data):
+    tenant, actor, client, payload = upload_data
+    payload["rows"][0]["sales_unit"] = ""
+    payload["dry_run"] = False
+    response = post(client, tenant, payload)
+    assert response.status_code == 200 and response.data["valid"] is True
+    assert response.data["created"] == 1
+    assert any(warning["field"] == "sales_unit" for warning in response.data["warnings"])
+    item = LegacyCatalogueItem.all_objects.get()
+    assert item.source_uom == ""
+    assert any("Sales unit is missing" in issue for issue in item.source_issues)
+    assert "Confirmed sales unit" in missing_details(item)
+    assert item.completion == {}
+
+
+@pytest.mark.django_db
+def test_internal_and_duplicate_barcodes_are_warned_and_preserved(upload_data):
+    tenant, actor, client, payload = upload_data
+    first = payload["rows"][0]
+    first.update(barcode="ITEM-001", _source_row=2)
+    second = deepcopy(first)
+    second.update(item_code="ITEM-002", item_name="Another source item", barcode="SHARED-001", _source_row=3)
+    third = deepcopy(second)
+    third.update(item_code="ITEM-003", item_name="Third source item", _source_row=4)
+    payload["rows"] = [first, second, third]
+    response = post(client, tenant, payload)
+    assert response.status_code == 200 and response.data["valid"] is True
+    assert any("matches the internal item code" in warning["message"] for warning in response.data["warnings"])
+    duplicate_warnings = [warning for warning in response.data["warnings"] if "Barcode repeats" in warning["message"]]
+    assert len(duplicate_warnings) == 2
+
+
+@pytest.mark.django_db
+def test_catalogue_lock_freezes_new_imports_and_can_be_reopened_with_reason(upload_data):
+    tenant, actor, client, payload = upload_data
+    payload["dry_run"] = False
+    imported = post(client, tenant, payload)
+    assert imported.status_code == 200 and imported.data["created"] == 1
+
+    inventory_operator = get_user_model().objects.create_user(username="catalogue-inventory-operator", tenant=tenant)
+    inventory_role = Role.all_objects.create(tenant=tenant, code="items-only-inventory", name="Items only inventory",
+                                             capabilities=["inventory.manage"])
+    UserRole.all_objects.create(tenant=tenant, user=inventory_operator, role=inventory_role)
+    client.force_authenticate(user=inventory_operator)
+    denied = client.post(LOCK_URL, {"action":"lock", "reason":"Reviewed source list"}, format="json",
+                         HTTP_X_TENANT_ID=str(tenant.pk))
+    assert denied.status_code == 403
+
+    catalogue_manager = get_user_model().objects.create_user(username="catalogue-lock-manager", tenant=tenant)
+    catalogue_role = Role.all_objects.create(tenant=tenant, code="catalogue-lock-manager", name="Catalogue manager",
+                                             capabilities=["catalogue.manage"])
+    UserRole.all_objects.create(tenant=tenant, user=catalogue_manager, role=catalogue_role)
+    client.force_authenticate(user=catalogue_manager)
+    locked = client.post(LOCK_URL, {"action":"lock", "reason":"TransElgon item master approved"}, format="json",
+                        HTTP_X_TENANT_ID=str(tenant.pk))
+    assert locked.status_code == 200
+    assert locked.data["is_locked"] is True and locked.data["version"] == 1
+    assert locked.data["item_count"] == 1 and len(locked.data["content_sha256"]) == 64
+    assert TenantItemCatalogueControl.all_objects.get(tenant=tenant).is_locked
+
+    client.force_authenticate(user=actor)
+    next_upload = deepcopy(payload)
+    next_upload["rows"][0]["item_code"] = "ITEM-002"
+    next_upload["rows"][0]["_source_row"] = 3
+    refused = post(client, tenant, next_upload)
+    assert refused.status_code == 200 and refused.data["valid"] is False
+    assert refused.data["errors"][0]["field"] == "catalogue"
+    retry = post(client, tenant, payload)
+    assert retry.status_code == 200 and retry.data["existing"] == 1
+
+    client.force_authenticate(user=catalogue_manager)
+    unlocked = client.post(LOCK_URL, {"action":"unlock", "reason":"Approved next catalogue revision"}, format="json",
+                          HTTP_X_TENANT_ID=str(tenant.pk))
+    assert unlocked.status_code == 200 and unlocked.data["is_locked"] is False
+    client.force_authenticate(user=actor)
+    accepted = post(client, tenant, next_upload)
+    assert accepted.status_code == 200 and accepted.data["created"] == 1
+    control = TenantItemCatalogueControl.all_objects.get(tenant=tenant)
+    assert control.version == 1 and control.item_count == 1
+
+
+@pytest.mark.django_db
 def test_retry_is_canonical_idempotent_and_preserves_original_sources_and_reviews(upload_data):
     tenant, actor, client, payload = upload_data
     payload["dry_run"] = False
@@ -100,7 +201,7 @@ def test_retry_is_canonical_idempotent_and_preserves_original_sources_and_review
     ("cost_price", "-1"), ("selling_price", "NaN"), ("cost_price", "Infinity"),
     ("source_quantity", "many"), ("selling_price", "0.00001"), ("cost_price", "100000000000000"),
     ("source_quantity", True), ("item_kind", "DRUG"), ("tax_category", "ZERO"),
-    ("item_code", ""), ("item_name", ""), ("sales_unit", ""), ("barcode", "x" * 101),
+    ("item_code", ""), ("item_name", ""), ("barcode", "x" * 101),
     ("item_name", "bad\x00name"), ("opening_balance", "7"), ("_source_row", -1),
 ])
 def test_invalid_cells_report_row_field_and_never_partially_write(upload_data, field, value):

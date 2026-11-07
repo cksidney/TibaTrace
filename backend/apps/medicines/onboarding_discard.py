@@ -6,12 +6,16 @@ from django.utils import timezone
 
 from apps.audit.service import log_audit
 from apps.medicines.onboarding import assert_setup_access
-from apps.medicines.onboarding_models import LegacyCatalogueImport, LegacyCatalogueItem
+from apps.medicines.onboarding_models import LegacyCatalogueImport, LegacyCatalogueItem, TenantItemCatalogueControl
+from apps.tenancy.models import Tenant
 
 
 @transaction.atomic
 def discard_import(*, batch, actor, reason, expected_items):
     assert_setup_access(actor, batch.tenant_id)
+    Tenant.objects.select_for_update().get(pk=batch.tenant_id)
+    if TenantItemCatalogueControl.all_objects.filter(tenant_id=batch.tenant_id, is_locked=True).exists():
+        raise ValidationError("The tenant item list is locked. A catalogue manager must unlock it before discarding items.")
     batch = LegacyCatalogueImport.all_objects.select_for_update().get(pk=batch.pk, tenant_id=batch.tenant_id)
     rows = list(
         LegacyCatalogueItem.all_objects.select_for_update().filter(tenant_id=batch.tenant_id, import_batch=batch)

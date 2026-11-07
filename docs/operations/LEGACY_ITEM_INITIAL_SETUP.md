@@ -12,15 +12,23 @@ search by name or legacy code, or filter positive / negative balances. Select
 
 ## Tenant CSV upload and opening stock take
 
-1. Choose **Upload item list → Download item template**. Save the completed file
-   as CSV UTF-8. Keep codes and barcodes as text so leading zeros survive Excel.
-2. Fill `item_code`, `item_name`, and `sales_unit` for every row. Optional columns
-   are `item_kind`, `pack_description`, `cost_price`, `selling_price`,
-   `tax_category`, `barcode`, `master_catalogue_code`, and `source_quantity`.
+1. Choose **Upload item list → Download universal template**, or export the
+   existing system's sheet as CSV UTF-8. Keep codes and barcodes as text so
+   leading zeros survive Excel.
+2. Fill `item_code` and `item_name` for every row. Provide `sales_unit` when
+   known; missing units are imported with a review warning and must be confirmed
+   before stocktaking or catalogue activation. The template
+   also supports classification, packaging, price/tax candidates, barcode,
+   national catalogue code, historical balance, supplier, category levels,
+   brand, formulation, active ingredient, controlled-product flag, purchasing
+   unit, and pack size. Unmapped columns are retained as source evidence.
    Use one row per item, with a unique item code. Omit unverified values.
-3. Choose the source-data date and CSV, then **Preview import**. Up to 5,000
-   items and 5 MB are accepted per file. Correct any row errors; a file with
-   errors writes nothing. **Import validated items** stages the complete file.
+3. Choose the source-data date and CSV. Map source headings to the canonical
+   fields; familiar headings are mapped automatically. Preview the result before
+   import. Up to 20,000 items and 5 MB are accepted per file. Correct every row
+   error; a file with errors writes nothing. Import stages the complete source
+   file. A source group is evidence only; it does not automatically classify an
+   item as medicine, supply, or service.
 4. Choose **Download stock-take sheet** in the confirmation, or choose an item
    source and download it later from the setup panel. The sheet includes every
    eligible item from that source across all pages and ignores table searches.
@@ -46,6 +54,15 @@ preserves all manager work, even if the filename or row order changed. A
 different upload that reuses an existing item code is rejected for review,
 rather than creating a second item. Imports and downloads require the tenant's
 `inventory.manage` capability. Neither creates saleable products or posts stock.
+
+### Lock the tenant item list
+
+A user with `catalogue.manage` can lock the current tenant item identity list
+with a reason. The lock records a version, row count and SHA-256 snapshot, then
+blocks new source imports and source discards. Manager detail review, physical
+counts, price approval, and governed activation can continue. Unlocking requires
+the same authority and a recorded reason; every lock change is audited. Locking
+does not make items saleable or change prices or stock.
 
 An inventory manager can save partial work and return later. Confirm the sales
 unit, pack description, price, tax treatment, today's physical count, and item

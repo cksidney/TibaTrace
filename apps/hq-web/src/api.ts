@@ -826,6 +826,14 @@ export interface LegacySetupPage {
   readonly pages: number;
   readonly source_date: string | null;
   readonly can_edit: boolean;
+  readonly can_lock_catalogue: boolean;
+  readonly catalogue_lock: {
+    readonly is_locked: boolean;
+    readonly version: number;
+    readonly item_count: number;
+    readonly content_sha256: string;
+    readonly locked_at: string | null;
+  };
   readonly imports?: readonly {
     readonly id: string;
     readonly code: string;
@@ -850,6 +858,7 @@ export interface TenantItemImportResult {
   readonly received: number;
   readonly valid: boolean;
   readonly errors: readonly { readonly row: number; readonly field: string; readonly value: string; readonly message: string }[];
+  readonly warnings?: readonly { readonly row: number; readonly field: string; readonly value: string; readonly message: string }[];
   readonly ready_to_stage: number;
   readonly created: number;
   readonly existing: number;
@@ -858,14 +867,22 @@ export interface TenantItemImportResult {
 }
 
 export const importTenantItemList = (
-  rows: readonly Readonly<Record<string, string | number>>[],
+  rows: readonly Readonly<Record<string, unknown>>[],
   sourceDate: string,
   sourceFilename: string,
   dryRun: boolean,
   csrfToken: string,
   tenantId = '',
+  columnMapping?: Readonly<Record<string, string>>,
 ) => mutateJson<TenantItemImportResult>('/api/medicines/initial-setup/import/', 'POST', {
   rows, source_date: sourceDate, source_filename: sourceFilename, dry_run: dryRun,
+  ...(columnMapping ? { column_mapping: columnMapping } : {}),
+}, csrfToken, tenantId);
+
+export const setTenantItemCatalogueLock = (
+  action: 'lock' | 'unlock', reason: string, csrfToken: string, tenantId = '',
+) => mutateJson<LegacySetupPage['catalogue_lock']>('/api/medicines/initial-setup/catalogue-lock/', 'POST', {
+  action, reason,
 }, csrfToken, tenantId);
 
 export async function downloadOpeningStocktakeTemplate(tenantId = '', importId = ''): Promise<void> {

@@ -236,9 +236,15 @@ catalogue entry, not to work around it.
 ### Bulk tenant catalogue and retail prices
 
 To start with your own item list, use **Medicine catalogue → Upload items &
-prepare stock take → Upload item list**. Download the CSV template, fill the
-required item code, name and sales unit, then preview and import it into the
-setup queue. The confirmation offers a populated **Download stock-take sheet**
+prepare stock take → Upload item list**. Download the universal CSV template or
+export the existing item sheet as CSV UTF-8. Map its headings to the canonical
+item fields, fill the required code and name, and add the sales unit when it is
+known. Missing units and suspect barcodes are flagged for review and must be
+resolved before stocktaking or activation. Familiar legacy headings are mapped
+automatically; other columns remain with the source evidence. A catalogue
+manager can lock the tenant's item identity list as an audited version after
+source review. The lock stops additional item imports until a catalogue manager
+unlocks it with a reason. The confirmation offers a populated **Download stock-take sheet**
 with blank count, batch and expiry fields. You can download the sheet later
 for one source or all imported items from the same panel. Enter the verified
 worksheet counts through **Complete details**; catalogue mapping, price

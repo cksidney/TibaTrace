@@ -9,7 +9,8 @@ let container: HTMLDivElement;
 let root: Root;
 const page: LegacySetupPage = {
   summary: { total: 686, positive_stock: 340, negative_stock: 13, details_complete: 0, excluded: 0 },
-  count: 1, page: 1, pages: 1, source_date: '2026-10-09', can_edit: true,
+  count: 1, page: 1, pages: 1, source_date: '2026-10-09', can_edit: true, can_lock_catalogue: false,
+  catalogue_lock: { is_locked: false, version: 0, item_count: 0, content_sha256: '', locked_at: null },
   results: [{ id: 'item-1', source_key: 'CODE:1', source_row: 1, legacy_code: '1', proposed_sku_code: 'TE-0001',
     source_name: 'Paracetamol 500mg', source_uom: 'pcs', source_cost: '0.47', source_price: '2.00', source_quantity: '30',
     source_product: { page: 1 }, source_stock: { page: 1 }, source_issues: [], review: {}, status: 'AWAITING_MANAGER',
@@ -66,7 +67,40 @@ it('provides onboarding for a tenant with no imported items', async () => {
   const upload = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Upload item list');
   expect(upload?.disabled).toBe(false);
   act(() => upload?.click());
-  expect(document.body.querySelector('[role=dialog]')?.textContent).toContain('Download item template');
+  expect(document.body.querySelector('[role=dialog]')?.textContent).toContain('Download universal template');
+});
+
+it('locks the item identity list with a recorded reason and disables future uploads', async () => {
+  const lockedPage: LegacySetupPage = {
+    ...page,
+    can_lock_catalogue: true,
+    catalogue_lock: { is_locked: true, version: 1, item_count: 686, content_sha256: 'a'.repeat(64), locked_at: '2026-10-12T09:00:00Z' },
+  };
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(new Response(JSON.stringify({ ...page, can_lock_catalogue: true }), { status: 200 }))
+    .mockResolvedValueOnce(new Response(JSON.stringify(lockedPage.catalogue_lock), { status: 200 }))
+    .mockResolvedValueOnce(new Response(JSON.stringify(lockedPage), { status: 200 }));
+  vi.stubGlobal('fetch', fetchMock);
+  await act(async () => { root.render(<LegacyItemSetup csrfToken="csrf-test" tenantId="tenant-a" />); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  const lock = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Lock item list');
+  expect(lock).toBeTruthy();
+  await act(async () => { lock?.click(); });
+  expect(document.body.querySelector('[role=dialog]')?.textContent).toContain('Lock tenant item list');
+  const reason = document.body.querySelector<HTMLTextAreaElement>('[role=dialog] textarea')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(reason, 'Tenant item source reviewed');
+    reason.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const form = document.body.querySelector<HTMLFormElement>('[role=dialog] form')!;
+  await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+  expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/medicines/initial-setup/catalogue-lock/');
+  expect(String(fetchMock.mock.calls[1]?.[1]?.body)).toContain('"action":"lock"');
+  expect(String(fetchMock.mock.calls[1]?.[1]?.body)).toContain('Tenant item source reviewed');
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  expect(container.textContent).toContain('Item list locked · version 1');
+  const upload = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Upload item list');
+  expect(upload?.disabled).toBe(true);
 });
 
 it('does not turn blank uploaded values into confirmed zeroes', async () => {

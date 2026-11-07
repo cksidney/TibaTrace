@@ -15,14 +15,19 @@ from django.db.models import Q
 
 from apps.medicines.models import Medicine
 from apps.medicines.onboarding import assert_setup_access
-from apps.medicines.onboarding_models import LegacyCatalogueImport, LegacyCatalogueItem
+from apps.medicines.onboarding_models import LegacyCatalogueImport, LegacyCatalogueItem, TenantItemCatalogueControl
 from apps.tenancy.models import Tenant
 from apps.workflows.service import emit_event
 
-MAX_UPLOAD_ROWS = 5000
+MAX_UPLOAD_ROWS = 20000
 TEXT_FIELDS = {
     "item_code": 120, "item_name": 255, "sales_unit": 80, "item_kind": 20,
     "pack_description": 255, "tax_category": 20, "barcode": 100, "master_catalogue_code": 120,
+    "source_group": 120, "preferred_vendor_code": 120, "supplier_name": 255,
+    "category_level_1": 255, "category_level_2": 255, "category_level_3": 255,
+    "brand": 120, "formulation": 120, "active_ingredient": 255,
+    "controlled_product": 20, "long_term_product": 20, "purchase_category": 80,
+    "purchase_unit": 80, "pack_size": 80,
 }
 NUMERIC_FIELDS = ("cost_price", "selling_price", "source_quantity")
 STOCKTAKE_COLUMNS = (
@@ -66,8 +71,14 @@ def validate_rows(rows):
             errors.append(_error(index, "_source_row", source_row, "Source row must be a positive whole number."))
             source_row = index
         row_errors = len(errors)
-        for field in raw.keys() - (TEXT_FIELDS.keys() | set(NUMERIC_FIELDS) | {"_source_row"}):
+        for field in raw.keys() - (TEXT_FIELDS.keys() | set(NUMERIC_FIELDS) | {"_source_row", "_source_columns"}):
             errors.append(_error(source_row, field, raw[field], "This column is not supported by the item upload template."))
+        source_columns = raw.get("_source_columns", {})
+        if (not isinstance(source_columns, dict) or len(source_columns) > 100
+                or any(not isinstance(key, str) or len(key) > 200 or not isinstance(value, str) or len(value) > 4000
+                       for key, value in source_columns.items())):
+            errors.append(_error(source_row, "_source_columns", None,
+                                 "Preserved source columns must contain at most 100 text fields of 4,000 characters each."))
         values = {}
         for field, limit in TEXT_FIELDS.items():
             value = raw.get(field, "")
@@ -82,7 +93,7 @@ def validate_rows(rows):
                 errors.append(_error(source_row, field, value, f"Use at most {limit} characters."))
             if "\x00" in value:
                 errors.append(_error(source_row, field, value, "Remove null characters from this value."))
-            if field in ("item_code", "item_name", "sales_unit") and not value:
+            if field in ("item_code", "item_name") and not value:
                 errors.append(_error(source_row, field, value, "This value is required."))
         for field, choices in (("item_kind", ("MEDICINE", "SUPPLY", "SERVICE")),
                                ("tax_category", ("STANDARD", "ZERO_RATED", "EXEMPT"))):
@@ -100,7 +111,7 @@ def validate_rows(rows):
         elif key:
             seen[key] = source_row
         if len(errors) == row_errors:
-            parsed.append({"values": values, "raw": raw, "source_row": source_row})
+            parsed.append({"values": values, "raw": raw, "source_row": source_row, "warnings": []})
     references = {row["values"]["master_catalogue_code"] for row in parsed if row["values"]["master_catalogue_code"]}
     known = set(Medicine.all_objects.filter(is_global=True, tenant__isnull=True, code__in=references).values_list("code", flat=True))
     for row in parsed:
@@ -108,18 +119,63 @@ def validate_rows(rows):
         if code and code not in known:
             errors.append(_error(row["source_row"], "master_catalogue_code", code,
                                  "This exact national catalogue code does not exist. Leave it blank until reviewed."))
-    return parsed, errors
+    barcode_rows = {}
+    warnings = []
+    for row in parsed:
+        values = row["values"]
+        code = values["item_code"]
+        barcode = values["barcode"]
+        if not values["sales_unit"]:
+            warning = _error(row["source_row"], "sales_unit", "", "Sales unit is missing; confirm it before stocktaking or catalogue activation.")
+            row["warnings"].append(warning)
+            warnings.append(warning)
+        if barcode and barcode.casefold() == code.casefold():
+            warning = _error(row["source_row"], "barcode", barcode,
+                              "This value matches the internal item code; do not treat it as a manufacturer barcode without verification.")
+            row["warnings"].append(warning)
+            warnings.append(warning)
+        if barcode:
+            barcode_rows.setdefault(barcode.casefold(), []).append(row)
+    for matching_rows in barcode_rows.values():
+        if len(matching_rows) < 2:
+            continue
+        first_row = matching_rows[0]["source_row"]
+        barcode = matching_rows[0]["values"]["barcode"]
+        for row in matching_rows:
+            warning = _error(row["source_row"], "barcode", barcode,
+                              f"Barcode repeats in this file (first listed on row {first_row}); resolve before barcode activation.")
+            row["warnings"].append(warning)
+            warnings.append(warning)
+    return parsed, errors, warnings
 
 
 def _fingerprint(rows, source_date):
+    canonical_rows = []
+    extended_fields = {
+        "source_group", "preferred_vendor_code", "supplier_name", "category_level_1", "category_level_2",
+        "category_level_3", "brand", "formulation", "active_ingredient", "controlled_product",
+        "long_term_product", "purchase_category", "purchase_unit", "pack_size",
+    }
+    for row in rows:
+        value = dict(row["values"])
+        # Keep fingerprints from pre-universal-template imports stable when the
+        # newly supported source columns were absent or blank.
+        for field in extended_fields:
+            if not value.get(field):
+                value.pop(field, None)
+        source_columns = row["raw"].get("_source_columns", {})
+        if source_columns:
+            value["_source_columns"] = source_columns
+        canonical_rows.append(value)
     canonical = {"source_date": source_date.isoformat(),
-                 "rows": sorted((row["values"] for row in rows), key=lambda value: value["item_code"].casefold())}
+                 "rows": sorted(canonical_rows, key=lambda value: value["item_code"].casefold())}
     return hashlib.sha256(json.dumps(canonical, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
 
 
 def _source_item(tenant, batch, row):
     values = row["values"]
     issues = ["Uploaded values are source candidates; Manager confirmation and a current physical count are required."]
+    issues.extend(warning["message"] for warning in row.get("warnings", []))
     for field, label in (("cost_price", "Source cost"), ("selling_price", "Source selling price"), ("source_quantity", "Source quantity")):
         if values[field] is None:
             issues.append(f"{label} was not supplied; the stored zero is a missing-value sentinel, not a confirmed value.")
@@ -134,7 +190,11 @@ def _source_item(tenant, batch, row):
         source_cost=values["cost_price"] or "0", source_price=values["selling_price"] or "0",
         source_quantity=values["source_quantity"] or "0",
         source_product={"format": "TENANT_ITEM_CSV_V1", "filename": batch.provenance["source_filename"],
-                        "source_row": row["source_row"], "raw": row["raw"], "upload_canonical": values},
+                        "source_row": row["source_row"],
+                        "raw": {**{key: value for key, value in row["raw"].items()
+                                  if key not in {"_source_row", "_source_columns"}},
+                                "_source_columns": row["raw"].get("_source_columns", {})},
+                        "upload_canonical": values},
         source_stock={"source_quantity": row["raw"].get("source_quantity"),
                       "quantity_supplied": values["source_quantity"] is not None,
                       "source_date": batch.source_date.isoformat(), "source_row": row["source_row"]},
@@ -150,7 +210,15 @@ def _retry_matches(batch, rows, fingerprint):
     for row in rows:
         values = row["values"]
         item = stored.get(values["item_code"].casefold())
-        if item is None or item.source_product.get("upload_canonical") != values:
+        if item is None:
+            return False
+        stored_canonical = {field: "" for field in TEXT_FIELDS}
+        stored_canonical.update(item.source_product.get("upload_canonical", {}))
+        stored_canonical.update({field: item.source_product.get("upload_canonical", {}).get(field)
+                                 for field in NUMERIC_FIELDS})
+        if stored_canonical != values:
+            return False
+        if item.source_product.get("raw", {}).get("_source_columns", {}) != row["raw"].get("_source_columns", {}):
             return False
         if (item.source_key != values["item_code"] or item.proposed_sku_code != values["item_code"]
                 or item.source_name != values["item_name"] or item.source_uom != values["sales_unit"]
@@ -161,16 +229,18 @@ def _retry_matches(batch, rows, fingerprint):
     return True
 
 
-def import_item_upload(*, tenant, actor, rows, source_date, source_filename, dry_run=True):
+def import_item_upload(*, tenant, actor, rows, source_date, source_filename, dry_run=True, column_mapping=None):
     assert_setup_access(actor, tenant.pk)
-    result = {"dry_run": dry_run, "received": len(rows), "valid": False, "valid_rows": 0, "errors": [], "ready_to_stage": 0,
+    column_mapping = column_mapping or {}
+    result = {"dry_run": dry_run, "received": len(rows), "valid": False, "valid_rows": 0, "errors": [], "warnings": [], "ready_to_stage": 0,
               "created": 0, "existing": 0, "import_id": None, "import_code": None}
     if not rows or len(rows) > MAX_UPLOAD_ROWS:
         result["errors"] = [_error(0, "rows", len(rows), f"Upload between 1 and {MAX_UPLOAD_ROWS} item rows.")]
         return result
-    parsed, errors = validate_rows(rows)
+    parsed, errors, warnings = validate_rows(rows)
     result["valid_rows"] = len(rows) - len({error["row"] for error in errors})
     result["errors"] = errors
+    result["warnings"] = warnings
     if errors:
         return result
     fingerprint = _fingerprint(parsed, source_date)
@@ -190,6 +260,10 @@ def import_item_upload(*, tenant, actor, rows, source_date, source_filename, dry
                 return result
             result.update(valid=True, existing=len(rows), ready_to_stage=len(rows), import_id=str(prior.pk), import_code=prior.code)
             return result
+        if not dry_run and TenantItemCatalogueControl.all_objects.filter(tenant_id=tenant.pk, is_locked=True).exists():
+            result["errors"] = [_error(0, "catalogue", None,
+                "The tenant item list is locked. A catalogue manager must unlock it before adding items.")]
+            return result
         used_codes = {str(code).casefold() for pair in LegacyCatalogueItem.all_objects.filter(tenant=tenant).filter(~Q(review__has_key="discarded") | Q(review__discarded=False))
                       .values_list("legacy_code", "proposed_sku_code") for code in pair if code}
         for row in parsed:
@@ -203,7 +277,8 @@ def import_item_upload(*, tenant, actor, rows, source_date, source_filename, dry
         batch = LegacyCatalogueImport(tenant=tenant, code=import_code, source_date=source_date, imported_by=actor,
             provenance={"format": "TENANT_ITEM_CSV_V1", "source_filename": source_filename,
                         "source_date": source_date.isoformat(), "canonical_content_sha256": fingerprint,
-                        "row_count": len(rows), "source_rows": [row["source_row"] for row in parsed]})
+                        "row_count": len(rows), "source_rows": [row["source_row"] for row in parsed],
+                        "column_mapping": column_mapping})
         batch.full_clean()
         items = [_source_item(tenant, batch, row) for row in parsed]
         for item in items:

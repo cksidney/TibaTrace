@@ -3282,6 +3282,11 @@ tbody tr:hover {
   background: color-mix(in srgb, var(--red-100) 70%, var(--panel));
 }
 
+.bulk-import-result.has-warnings {
+  border-color: color-mix(in srgb, var(--amber-600, #d97706) 45%, var(--line));
+  background: color-mix(in srgb, var(--amber-50, #fffbeb) 70%, var(--panel));
+}
+
 .bulk-import-result > p,
 .bulk-import-errors ul {
   margin: 0;
