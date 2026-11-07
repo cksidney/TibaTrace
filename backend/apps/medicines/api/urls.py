@@ -2,8 +2,8 @@ from django.urls import path
 from rest_framework.routers import DefaultRouter
 
 from apps.medicines.api.onboarding import (
-    LegacyItemList,
     LegacyItemCatalogueLock,
+    LegacyItemList,
     LegacyItemRelease,
     LegacyItemReview,
     LegacyItemStage,

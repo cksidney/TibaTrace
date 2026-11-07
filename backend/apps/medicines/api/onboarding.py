@@ -14,9 +14,9 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.core.tenant_context import get_current_tenant_id
+from apps.medicines.item_catalogue_control import catalogue_lock_state, set_catalogue_lock
 from apps.medicines.onboarding import StaleSetupReview, assert_setup_access, missing_details, save_review, setup_status
 from apps.medicines.onboarding_completion import release_opening_setup, stage_opening_setup
-from apps.medicines.item_catalogue_control import catalogue_lock_state, set_catalogue_lock
 from apps.medicines.onboarding_models import LegacyCatalogueImport, LegacyCatalogueItem
 from apps.medicines.onboarding_upload import import_item_upload, opening_stocktake_csv
 from apps.tenancy.models import Tenant

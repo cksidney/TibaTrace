@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.0-rc77
+
+- Correct backend API import ordering flagged by the rc76 protected release lint gate.
+- Carry forward the universal tenant item intake and audited catalogue lock changes from rc76.
+
 ## 1.0.0-rc76
 
 - Add a universal tenant item CSV with guided source-column mapping, retained
