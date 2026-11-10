@@ -1,7 +1,8 @@
 FROM python:3.11-alpine@sha256:d9368b3a5ac59afea7b5d4f2e2aea0941dbf9fdee9c369c5bec00b98244bc929 AS base
 
-# Keep the minimal runtime and its packaging tools on reviewed security fixes.
-RUN apk add --no-cache --upgrade zlib=1.3.2-r1 \
+# Alpine's stable repository rolls forward patched zlib revisions and removes
+# superseded pins. Upgrade its current patched package, then scan the built image.
+RUN apk add --no-cache --upgrade zlib \
     && python -m pip install --no-cache-dir --upgrade pip==26.2.1 setuptools==83.0.0 wheel==0.46.3
 
 FROM base AS builder

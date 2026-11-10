@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.0-rc79
+
+- Upgrade Alpine zlib from the current stable repository so rolling security fixes do not leave an obsolete package pin that blocks image builds.
+- Carry forward the universal tenant item intake, guided column mapping, catalogue lock and release migration inventory from rc78.
+
 ## 1.0.0-rc78
 
 - Add the tenant catalogue-control migration to the protected release migration inventory.
