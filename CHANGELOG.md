@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.0-rc80
+
+- Upgrade Alpine musl-utils and zlib packages in both runtime images so current security fixes are included in scanned builds.
+- Resolve the high severity musl-utils finding that blocked rc79 image publishing.
+- Carry forward the universal tenant item intake, guided column mapping, catalogue lock and migration inventory from rc79.
+
 ## 1.0.0-rc79
 
 - Upgrade Alpine zlib from the current stable repository so rolling security fixes do not leave an obsolete package pin that blocks image builds.
