@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.0-rc81
+
+- Upgrade Alpine `krb5-libs` in both runtime images to include current security fixes flagged by the rc80 protected image scan.
+- Carry forward the universal tenant item intake, guided column mapping, catalogue lock and migration inventory from rc80.
+
 ## 1.0.0-rc80
 
 - Upgrade Alpine musl-utils and zlib packages in both runtime images so current security fixes are included in scanned builds.

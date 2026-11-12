@@ -22,7 +22,7 @@ FROM nginx:1.30.6-alpine3.24-slim@sha256:dede8895648b461178c3bc604f7eed4423efe52
 
 # Alpine's stable repository rolls forward patched package revisions and removes
 # superseded pins. Upgrade runtime libraries before scanning the built image.
-RUN apk add --no-cache --upgrade musl-utils pcre2 zlib
+RUN apk add --no-cache --upgrade krb5-libs musl-utils pcre2 zlib
 
 ARG DAWATRACE_VERSION=0.1.0-alpha.1
 ARG SOURCE_REVISION=unknown
