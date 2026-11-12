@@ -343,6 +343,19 @@ jobs:
               test "$(id -u)" -ne 0 && echo "runs as non-root (uid $(id -u))"
             '
 
+      - name: Real Redis worker runtime check
+        run: |
+          bash scripts/check_release_worker.sh '${{ steps.verify_refs.outputs.backend }}' \
+            evidence/WORKER_RUNTIME.json
+
+      - name: Upload worker runtime evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-worker-runtime-evidence
+          path: evidence/WORKER_RUNTIME.*
+          if-no-files-found: ignore
+
       - name: Capture migration plan from the release image
         run: |
           mkdir -p evidence

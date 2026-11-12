@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.0-rc82
+
+- Pin Kombu 5.6.2 to the Celery/Redis client combination verified in rc75, avoiding the incompatible Redis transport introduced by newly resolved Kombu 5.7.
+- Require the built backend image to start a worker against a real, isolated Redis instance and answer a control ping before production image publication.
+- Carry forward universal tenant item intake, column mapping, audited catalogue locks, and the patched Alpine runtime libraries from rc81.
+
 ## 1.0.0-rc81
 
 - Upgrade Alpine `krb5-libs` in both runtime images to include current security fixes flagged by the rc80 protected image scan.
