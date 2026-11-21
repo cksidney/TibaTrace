@@ -197,6 +197,7 @@ export interface HQCustomer {
 }
 
 export interface HQSku {
+  readonly batch_tracking_required?: boolean;
   readonly product_kind?: "MEDICINE" | "SUPPLY" | "SERVICE";
   readonly sales_unit?: string;
   readonly package_description?: string;
@@ -888,14 +889,28 @@ export const setTenantItemCatalogueLock = (
 export async function downloadOpeningStocktakeTemplate(tenantId = '', importId = ''): Promise<void> {
   const params = new URLSearchParams();
   if (importId) params.set('import_id', importId);
-  const response = await fetch(`/api/medicines/initial-setup/stocktake-template/${params.size ? `?${params}` : ''}`, {
-    credentials: 'include', headers: { Accept: 'text/csv', ...tenantHeaders(tenantId) },
+  await downloadItemSetupCsv(
+    `/api/medicines/initial-setup/stocktake-template/${params.size ? `?${params}` : ''}`,
+    tenantId, 'tibatrace-opening-stocktake.csv', 'The opening stock-take sheet could not be downloaded.',
+  );
+}
+
+export async function downloadStarterItemCatalogue(tenantId = ''): Promise<void> {
+  await downloadItemSetupCsv(
+    '/api/medicines/initial-setup/starter-item-template/', tenantId,
+    'tibatrace-starter-items-v1.csv', 'The starter item list could not be downloaded.',
+  );
+}
+
+async function downloadItemSetupCsv(path: string, tenantId: string, fallbackFilename: string, errorMessage: string, accept = 'text/csv'): Promise<void> {
+  const response = await fetch(path, {
+    credentials: 'include', headers: { Accept: accept, ...tenantHeaders(tenantId) },
   });
   if (!response.ok) throw new HQApiError(response.status,
-    apiErrorMessage(await response.json().catch(() => null)) ?? 'The opening stock-take sheet could not be downloaded.');
+    apiErrorMessage(await response.json().catch(() => null)) ?? errorMessage);
   const blob = await response.blob();
   const disposition = response.headers.get('Content-Disposition') || '';
-  const filename = /filename="([^"]+)"/.exec(disposition)?.[1] || 'tibatrace-opening-stocktake.csv';
+  const filename = /filename="([^"]+)"/.exec(disposition)?.[1] || fallbackFilename;
   const objectUrl = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = objectUrl;
@@ -3435,6 +3450,9 @@ export interface HQStockTransferLine {
 }
 
 export interface HQStockTransfer {
+  readonly allowed_decisions?: readonly ('REJECT' | 'CANCEL')[];
+  readonly decision_reason?: string;
+  readonly decided_by_username?: string | null;
   readonly id: string;
   readonly transfer_number: string;
   readonly source_branch: string;
@@ -3483,6 +3501,7 @@ export interface HQStockTransferReceipt {
 }
 
 export interface HQStocktakeCount {
+  readonly unit?: string;
   readonly updated_at?: string;
   readonly voided?: boolean;
   readonly void_reason?: string;
@@ -3497,7 +3516,7 @@ export interface HQStocktakeCount {
   readonly sku_name: string;
   readonly batch: string | null;
   readonly batch_number: string | null;
-  readonly expected_quantity: string;
+  readonly expected_quantity: string | null;
   readonly counted_quantity: string | null;
   readonly variance: string | null;
   readonly reason: string;
@@ -3506,6 +3525,12 @@ export interface HQStocktakeCount {
 }
 
 export interface HQStocktakeSession {
+  readonly actions?: readonly ('COUNT' | 'SUBMIT' | 'RETURN' | 'POST' | 'CANCEL')[];
+  readonly submitted_at?: string | null;
+  readonly submitted_by_username?: string | null;
+  readonly review_note?: string;
+  readonly posting_reason?: string;
+  readonly cancellation_reason?: string;
   readonly completeness?: { readonly snapshot_available: boolean; readonly required_lines: number; readonly counted_lines: number; readonly missing_lines: readonly { readonly location_id: string; readonly sku_id: string; readonly batch_id: string | null; readonly location_name: string; readonly sku_name: string; readonly sku_code: string; readonly batch_number: string | null }[]; readonly unconfirmed_empty_location_ids: readonly string[]; readonly complete: boolean };
   readonly id: string;
   readonly branch: string;
@@ -3559,7 +3584,10 @@ export const loadStockTransfers = (tenantId: string, signal?: AbortSignal) =>
 export const loadStocktakes = (tenantId: string, signal?: AbortSignal) =>
   getTenantCollection<HQStocktakeSession>('/api/inventory/stocktakes/', tenantId, signal);
 
-export const reviseStocktake = (sessionId: string, action: 'recount' | 'void-count' | 'cancel' | 'confirm-empty-location', payload: unknown, tenantId: string, csrfToken: string) =>
+export const loadStocktakeAccess = (tenantId: string, signal?: AbortSignal) =>
+  getTenantJson<{ readonly can_manage: boolean }>('/api/inventory/stocktakes/access/', tenantId, signal);
+
+export const reviseStocktake = (sessionId: string, action: 'recount' | 'void-count' | 'cancel' | 'confirm-empty-location' | 'submit-review' | 'return-to-counting', payload: unknown, tenantId: string, csrfToken: string) =>
   mutateJson<HQStocktakeSession>(`/api/inventory/stocktakes/${encodeURIComponent(sessionId)}/${action}/`, 'POST', payload, csrfToken, tenantId);
 
 export const openStocktake = (
@@ -3575,8 +3603,8 @@ export const recordStocktakeCount = (
   csrfToken: string,
 ) => mutateJson<HQStocktakeSession>(`/api/inventory/stocktakes/${encodeURIComponent(sessionId)}/counts/`, 'POST', payload, csrfToken, tenantId);
 
-export const postStocktakeVariances = (sessionId: string, tenantId: string, csrfToken: string) =>
-  mutateJson<HQStocktakeSession>(`/api/inventory/stocktakes/${encodeURIComponent(sessionId)}/post-variances/`, 'POST', {}, csrfToken, tenantId);
+export const postStocktakeVariances = (sessionId: string, decision: { readonly reason: string; readonly expected_updated_at: string }, tenantId: string, csrfToken: string) =>
+  mutateJson<HQStocktakeSession>(`/api/inventory/stocktakes/${encodeURIComponent(sessionId)}/post-variances/`, 'POST', decision, csrfToken, tenantId);
 
 export const createStockTransfer = (
   payload: HQStockTransferDraft,
@@ -3601,6 +3629,9 @@ export const approveStockTransfer = (
   csrfToken,
   tenantId,
 );
+
+export const decideStockTransfer = (transferId: string, action: 'reject' | 'cancel', reason: string, tenantId: string, csrfToken: string) =>
+  mutateJson<HQStockTransfer>(`/api/inventory/transfers/${encodeURIComponent(transferId)}/${action}/`, 'POST', { reason }, csrfToken, tenantId);
 
 export const dispatchStockTransfer = (
   transferId: string,
@@ -3863,6 +3894,10 @@ export async function downloadInventoryCountTemplate(sessionId: string, tenantId
   const link = document.createElement('a'); link.href = url; link.download = `stocktake-${sessionId}.csv`; link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+export const downloadStocktakeReport = (sessionId: string, tenantId: string) =>
+  downloadItemSetupCsv(`/api/inventory/stocktakes/${encodeURIComponent(sessionId)}/reconciliation-report/`, tenantId,
+    `stocktake-reconciliation-${sessionId}.csv`, 'Could not download the stocktake reconciliation report.', 'application/json');
 
 export interface ReplenishmentPolicy {
   readonly id: string; readonly branch: string; readonly sku: string; readonly sku_code: string; readonly unit: string;

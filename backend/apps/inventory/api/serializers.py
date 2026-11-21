@@ -23,12 +23,20 @@ class StocktakeCountSerializer(serializers.ModelSerializer):
     batch_number = serializers.CharField(
         source="batch.manufacturer_batch_number", read_only=True, allow_null=True
     )
+    unit = serializers.CharField(source="sku.package_definition.unit_of_measure", read_only=True)
+
+    def to_representation(self, instance):
+        result = super().to_representation(instance)
+        if self.context.get("blind_stocktake"):
+            result["expected_quantity"] = None
+            result["variance"] = None
+        return result
 
     class Meta:
         model = StocktakeCount
         fields = [
             "id", "location", "location_name", "sku", "sku_code", "sku_name",
-            "batch", "batch_number", "expected_quantity", "counted_quantity",
+            "batch", "batch_number", "unit", "expected_quantity", "counted_quantity",
             "variance", "reason", "counter", "timestamp",
             "first_count", "recount", "final_approved_count", "voided", "void_reason", "voided_at", "updated_at",
         ]
@@ -38,22 +46,43 @@ class StocktakeSessionSerializer(serializers.ModelSerializer):
     branch_name = serializers.CharField(source="branch.name", read_only=True)
     locations = serializers.PrimaryKeyRelatedField(many=True, read_only=True)
     created_by_username = serializers.CharField(source="created_by.username", read_only=True, allow_null=True)
+    submitted_by_username = serializers.CharField(source="counted_by.username", read_only=True, allow_null=True)
     approved_by_username = serializers.CharField(source="approved_by.username", read_only=True, allow_null=True)
-    counts = StocktakeCountSerializer(many=True, read_only=True)
+    counts = serializers.SerializerMethodField()
     completeness = serializers.SerializerMethodField()
+    actions = serializers.SerializerMethodField()
+
+    def get_counts(self, obj):
+        blind = obj.status in {"DRAFT", "SCHEDULED", "OPEN", "COUNTING"}
+        return StocktakeCountSerializer(obj.counts.all(), many=True, context={"blind_stocktake": blind}).data
 
     def get_completeness(self, obj):
         from apps.inventory.services import StocktakeService
 
         return StocktakeService.completeness(obj)
 
+    def get_actions(self, obj):
+        from apps.inventory.services import StocktakeService
+
+        request = self.context.get("request")
+        actor = getattr(request, "user", None)
+        can_manage = bool(actor and actor.has_capability("inventory.manage", tenant_id=obj.tenant_id))
+        if not can_manage:
+            return []
+        if obj.status == "OPEN":
+            return ["COUNT", "SUBMIT", "CANCEL"]
+        if obj.status == "REVIEW":
+            return ["RETURN", "CANCEL"] if StocktakeService.is_participant(obj, actor) else ["RETURN", "CANCEL", "POST"]
+        return []
+
     class Meta:
         model = StocktakeSession
         fields = [
             "id", "branch", "branch_name", "locations", "scope", "status",
             "document_number", "start_time", "end_time", "created_by_username",
-            "approved_by_username", "counts", "created_at", "updated_at",
-            "scope_snapshot", "empty_location_confirmations", "cancellation_reason", "completeness",
+            "approved_by_username", "submitted_at", "submitted_by_username", "review_note", "posting_reason",
+            "counts", "created_at", "updated_at", "scope_snapshot", "empty_location_confirmations",
+            "cancellation_reason", "completeness", "actions",
         ]
 
 
@@ -87,6 +116,10 @@ class StocktakeRevisionInputSerializer(serializers.Serializer):
 
 class StocktakeReasonInputSerializer(serializers.Serializer):
     reason = serializers.CharField(max_length=1000, allow_blank=False)
+
+
+class StocktakeDecisionInputSerializer(StocktakeReasonInputSerializer):
+    expected_updated_at = serializers.DateTimeField()
 
 
 class StocktakeEmptyLocationInputSerializer(StocktakeReasonInputSerializer):
@@ -350,7 +383,22 @@ class StockTransferSerializer(serializers.ModelSerializer):
     approved_by_username = serializers.CharField(source="approved_by.username", read_only=True, allow_null=True)
     dispatched_by_username = serializers.CharField(source="dispatched_by.username", read_only=True, allow_null=True)
     received_by_username = serializers.CharField(source="received_by.username", read_only=True, allow_null=True)
+    decided_by_username = serializers.CharField(source="decided_by.username", read_only=True, allow_null=True)
+    allowed_decisions = serializers.SerializerMethodField()
     lines = StockTransferLineSerializer(many=True, read_only=True)
+
+    def get_allowed_decisions(self, obj):
+        actor = getattr(self.context.get("request"), "user", None)
+        if actor is None:
+            return []
+        manager = actor.has_capability("inventory.manage", tenant_id=obj.tenant_id)
+        approves = manager or actor.has_capability("inventory.transfer.approve", tenant_id=obj.tenant_id)
+        decisions = []
+        if obj.status == "SUBMITTED" and approves and obj.requested_by_id != actor.pk:
+            decisions.append("REJECT")
+        if obj.status in {"DRAFT", "SUBMITTED", "APPROVED"} and manager:
+            decisions.append("CANCEL")
+        return decisions
 
     class Meta:
         model = StockTransfer
@@ -377,6 +425,9 @@ class StockTransferSerializer(serializers.ModelSerializer):
             "dispatch_timestamp",
             "receipt_timestamp",
             "reason",
+            "decision_reason",
+            "decided_by_username",
+            "allowed_decisions",
             "document_reference",
             "lines",
             "created_at",

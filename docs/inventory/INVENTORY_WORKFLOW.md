@@ -3,7 +3,7 @@
 Opening stock starts with a tenant's own item list. An upload creates source
 evidence only. Historical source quantities cannot become physical inventory.
 
-1. In HQ, open Inventory → initial item setup and download the item-list template.
+1. In HQ, open Medicine catalogue → initial catalogue and stock setup. Download the shared starter item list or use the tenant's own list.
    Upload the tenant's corrected codes, names and selling units. Review the
    import preview before applying it.
 2. Download the populated opening stocktake sheet. Count actual shelves, record
@@ -59,6 +59,15 @@ entries never increase physical stock. Reconciliation and repair use this same
 identity and derive availability from custody, quality, expiry and recall holds.
 A PostgreSQL repair locks source/projection tables and fails safely if busy;
 invalid source events require investigation rather than a projection rewrite.
+
+## Recurring stocktakes
+
+1. In HQ → Inventory → Stocktakes, select an active branch, the custody locations and the count scope. A full count requires all positive opening balances and stock that arrives while the session is open. Partial and cycle counts post only the lines observed.
+2. Record observations against each SKU and batch in the stock unit, or use the blind CSV. The sheet includes item descriptions, units and batch expiry dates. Leave uncounted lines blank and record an explicit zero when an in-scope item is absent. Count held or inactive items still in custody. Confirm genuinely empty locations in a full count.
+3. Submit the completed session for review. Counts are locked and variances become visible. A separate inventory manager reviews the evidence, returns it to counting with a reason if necessary, or records the approval reason and posts. Anyone who opened, counted, revised, submitted or confirmed an empty location cannot approve that session.
+4. Posting rechecks complete coverage, later movements and reserved quantities. If stock moved after an observation, return the session to counting and record a fresh observation. Approval posts each nonzero variance once and retains the final coverage and approval details. Download the reconciliation CSV from the session for the observations, decisions and ledger references.
+
+Send unexpected medicine found in a location with no book balance through traceable receiving or a quarantined adjustment. A count alone cannot make it saleable.
 
 ## Replenishment and warehouse work
 

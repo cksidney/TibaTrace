@@ -153,7 +153,8 @@ def test_count_upload_preview_atomicity_retry_and_no_overwrite(world):
     assert upload_counts(session=session, actor=world["operator"], rows=[row], dry_run=False)["existing_counts"] == 1
     with pytest.raises(ValidationError, match="recount"):
         upload_counts(session=session, actor=world["operator"], rows=[{**row, "counted_quantity": "8"}], dry_run=False)
-    StocktakeService.post_variances(session=session, approver=reviewer(world))
+    review = StocktakeService.submit_for_review(session=session, actor=world["operator"])
+    StocktakeService.post_variances(session=review, approver=reviewer(world), reason="Verified count sheet", expected_updated_at=review.updated_at)
     assert InventoryBalance.all_objects.get(location=world["store"]).on_hand == 7
 
 

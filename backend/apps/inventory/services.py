@@ -4,10 +4,11 @@ from decimal import Decimal
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import F, Q, Sum
+from django.db.models import F, Max, Q, Sum
 from django.utils import timezone
 
 from apps.audit.service import log_audit
+from apps.inventory.custody_lock import lock_custody
 from apps.inventory.models import (
     InventoryBalance,
     InventoryBatch,
@@ -21,6 +22,8 @@ from apps.inventory.models import (
     StockTransferLine,
 )
 from apps.workflows.service import emit_event
+
+from .reconciliation import PHYSICAL_TYPES
 
 
 class InventoryLedgerService:
@@ -83,6 +86,8 @@ class InventoryLedgerService:
                 raise ValidationError("The ledger retry key belongs to a different stock movement.")
             return existing
 
+        lock_custody([location.pk])
+
         # Check location capabilities
         if inventory_batch and base_quantity_delta > 0:
             if inventory_batch.quality_status == InventoryBatch.QualityStatus.QUARANTINED and not location.quarantine_capability:
@@ -131,8 +136,7 @@ class InventoryLedgerService:
         # Freeze the acquisition basis used at this physical movement. Unknown
         # historical costs remain explicitly unknown after later declarations.
         from apps.inventory.models import InventoryBatchCost, InventoryMovementCost
-        physical = entry_type in {"RECEIPT", "TRANSFER_IN", "TRANSFER_OUT", "ISSUE", "RETURN_IN", "RETURN_OUT", "ADJUSTMENT_INCREASE", "ADJUSTMENT_DECREASE", "STOCKTAKE_GAIN", "STOCKTAKE_LOSS", "WRITE_OFF", "DESTRUCTION"}
-        if physical:
+        if entry_type in PHYSICAL_TYPES:
             cost = InventoryBatchCost.all_objects.filter(tenant=tenant, batch=inventory_batch).first() if inventory_batch else None
             InventoryMovementCost.all_objects.create(tenant=tenant, entry=entry, unit_cost=cost.unit_cost if cost else None,
                 value_delta=(Decimal(str(base_quantity_delta)) * cost.unit_cost).quantize(Decimal(".0001")) if cost else None)
@@ -975,13 +979,21 @@ class StockTransferService:
         transfer = StockTransfer.all_objects.select_for_update().get(
             tenant=transfer.tenant, pk=transfer.pk
         )
+        reason = str(reason or "").strip()
+        if not reason or len(reason) > 1000:
+            raise ValidationError("Enter a rejection reason of 1 to 1,000 characters.")
+        if transfer.status == StockTransfer.Status.REJECTED and transfer.decided_by_id == actor.pk and transfer.decision_reason == reason:
+            return transfer
         if transfer.status != StockTransfer.Status.SUBMITTED:
             raise ValidationError("Only submitted transfers can be rejected.")
         if actor.pk == transfer.requested_by_id:
             raise ValidationError("A separate authorized operator must reject this transfer.")
         transfer.status = StockTransfer.Status.REJECTED
-        transfer.reason = reason or transfer.reason
-        transfer.save(update_fields=["status", "reason", "updated_at"])
+        transfer.decided_by = actor
+        transfer.decision_reason = reason
+        transfer.save(update_fields=["status", "decided_by", "decision_reason", "updated_at"])
+        log_audit(tenant_id=transfer.tenant_id, action="INVENTORY_TRANSFER_REJECTED", model_name="StockTransfer",
+                  object_id=transfer.pk, actor_id=actor.pk, metadata={"reason": reason})
         emit_event(
             tenant_id=str(transfer.tenant.pk),
             aggregate_type="StockTransfer",
@@ -998,6 +1010,11 @@ class StockTransferService:
         transfer = StockTransfer.all_objects.select_for_update().get(
             tenant=transfer.tenant, pk=transfer.pk
         )
+        reason = str(reason or "").strip()
+        if not reason or len(reason) > 1000:
+            raise ValidationError("Enter a cancellation reason of 1 to 1,000 characters.")
+        if transfer.status == StockTransfer.Status.CANCELLED and transfer.decided_by_id == actor.pk and transfer.decision_reason == reason:
+            return transfer
         if transfer.status not in (
             StockTransfer.Status.DRAFT,
             StockTransfer.Status.SUBMITTED,
@@ -1005,8 +1022,11 @@ class StockTransferService:
         ):
             raise ValidationError("Dispatched or received transfers cannot be cancelled.")
         transfer.status = StockTransfer.Status.CANCELLED
-        transfer.reason = reason or transfer.reason
-        transfer.save(update_fields=["status", "reason", "updated_at"])
+        transfer.decided_by = actor
+        transfer.decision_reason = reason
+        transfer.save(update_fields=["status", "decided_by", "decision_reason", "updated_at"])
+        log_audit(tenant_id=transfer.tenant_id, action="INVENTORY_TRANSFER_CANCELLED", model_name="StockTransfer",
+                  object_id=transfer.pk, actor_id=actor.pk, metadata={"reason": reason})
         emit_event(
             tenant_id=str(transfer.tenant.pk),
             aggregate_type="StockTransfer",
@@ -1046,7 +1066,17 @@ class StocktakeService:
         return f"{location_id}:{sku_id}:{batch_id or ''}"
 
     @staticmethod
+    def _book_quantities(session, location, sku, batch):
+        # Counting observes custody without creating or reclassifying a balance.
+        balances = list(InventoryBalance.all_objects.select_for_update(of=("self",)).filter(
+            tenant_id=session.tenant_id, branch_id=session.branch_id, location=location, sku=sku, inventory_batch=batch,
+        ).order_by("pk").values_list("on_hand", "reserved"))
+        return sum((on_hand for on_hand, _ in balances), Decimal(0)), sum((reserved for _, reserved in balances), Decimal(0))
+
+    @staticmethod
     def completeness(session):
+        if session.posted_coverage is not None:
+            return session.posted_coverage
         counts = list(StocktakeCount.all_objects.filter(tenant_id=session.tenant_id, session=session, voided=False))
         expected = session.scope_snapshot
         keys = {
@@ -1054,7 +1084,7 @@ class StocktakeService:
             for count in counts if count.counted_quantity is not None
         }
         required = list(expected or [])
-        if session.scope == "FULL" and expected is not None:
+        if session.scope == "FULL" and expected is not None and session.status in {"OPEN", "REVIEW"}:
             # A new batch arriving after opening must not hide behind an empty
             # location confirmation or be omitted from a FULL count.
             existing_keys = {line["key"] for line in required}
@@ -1081,16 +1111,16 @@ class StocktakeService:
         return {
             "snapshot_available": snapshot_available,
             "required_lines": len(required),
-            "counted_lines": len(counts),
+            "counted_lines": len(keys & {line["key"] for line in required}) if session.scope == "FULL" else len(keys),
             "missing_lines": missing,
             "unconfirmed_empty_location_ids": empty_locations if session.scope == "FULL" else [],
             "complete": bool(snapshot_available and not missing and not empty_locations)
-            if session.scope == "FULL" else bool(counts),
+            if session.scope == "FULL" else bool(keys),
         }
 
     @staticmethod
     @transaction.atomic
-    def open_stocktake(*, tenant, branch, locations, scope, creator):
+    def open_stocktake(*, tenant, branch, locations, scope, creator, document_number=""):
         StocktakeService._require_authority(tenant.pk, creator)
         locations = list(locations)
         if not locations:
@@ -1100,6 +1130,8 @@ class StocktakeService:
             for location in locations
         ):
             raise ValidationError("The branch and every count location must belong to this tenant and branch.")
+        if branch.status != "ACTIVE" or any(location.status != InventoryLocation.Status.ACTIVE for location in locations):
+            raise ValidationError("Select an active branch and active count locations.")
         scope = str(scope or "").strip().upper()
         if scope not in {"FULL", "PARTIAL", "CYCLE"}:
             raise ValidationError("Stocktake scope must be FULL, PARTIAL, or CYCLE.")
@@ -1110,20 +1142,24 @@ class StocktakeService:
             status=StocktakeSession.Status.OPEN,
             created_by=creator,
             start_time=timezone.now(),
+            document_number=str(document_number or "").strip(),
         )
         session.locations.set(locations)
         if scope == "FULL":
             balances = InventoryBalance.all_objects.filter(
-                tenant=tenant, branch=branch, location__in=locations,
-            ).select_related("location", "sku", "inventory_batch").order_by("location_id", "sku_id", "inventory_batch_id")
+                tenant=tenant, branch=branch, location__in=locations, on_hand__gt=0,
+            ).select_related("location", "sku__package_definition", "inventory_batch").order_by("location_id", "sku_id", "inventory_batch_id")
             snapshot = {}
             for balance in balances:
                 key = StocktakeService._line_key(balance.location_id, balance.sku_id, balance.inventory_batch_id)
                 snapshot[key] = {
                     "key": key, "location_id": str(balance.location_id), "location_name": balance.location.name,
                     "sku_id": str(balance.sku_id), "sku_code": balance.sku.sku_code, "sku_name": balance.sku.display_name,
+                    "stock_unit": balance.sku.package_definition.unit_of_measure,
                     "batch_id": str(balance.inventory_batch_id) if balance.inventory_batch_id else None,
                     "batch_number": balance.inventory_batch.manufacturer_batch_number if balance.inventory_batch_id else None,
+                    "batch_expiry": balance.inventory_batch.expiry_date.isoformat()
+                    if balance.inventory_batch_id and balance.inventory_batch.expiry_date else None,
                 }
             session.scope_snapshot = list(snapshot.values())
         else:
@@ -1155,6 +1191,8 @@ class StocktakeService:
             raise ValidationError("The count location was not included when this stocktake opened.")
         if sku.tenant_id != session.tenant_id:
             raise ValidationError("The selected SKU belongs to another tenant.")
+        if sku.product_kind == "SERVICE":
+            raise ValidationError("A service cannot be physically counted as stock.")
         if sku.batch_tracking_required and batch is None:
             raise ValidationError("A tracked medicine count requires its actual batch.")
         if batch is not None and (batch.tenant_id != session.tenant_id or batch.sku_id != sku.pk):
@@ -1179,8 +1217,7 @@ class StocktakeService:
         if existing is not None:
             raise ValidationError("This SKU and batch have already been counted at this location.")
             
-        balance = InventoryBalanceService.get_balance(tenant=session.tenant, branch=session.branch, location=location, sku=sku, inventory_batch=batch)
-        expected = balance.on_hand
+        expected, _ = StocktakeService._book_quantities(session, location, sku, batch)
         
         count = StocktakeCount.objects.create(
             tenant=session.tenant,
@@ -1247,9 +1284,7 @@ class StocktakeService:
             raise ValidationError("This count changed since it was opened. Refresh before recounting.")
         # A recount is a new physical observation; use the balance at the new
         # observation time so movements since the first count are not lost.
-        expected = count.expected_quantity if void else InventoryBalanceService.get_balance(
-            tenant=session.tenant, branch=session.branch, location=count.location, sku=count.sku, inventory_batch=count.batch,
-        ).on_hand
+        expected = count.expected_quantity if void else StocktakeService._book_quantities(session, count.location, count.sku, count.batch)[0]
         revision = StocktakeCountRevision.all_objects.create(
             tenant_id=session.tenant_id, count=count, actor=actor, operation=operation,
             idempotency_key=idempotency_key, previous_quantity=count.counted_quantity,
@@ -1324,33 +1359,114 @@ class StocktakeService:
         return session
 
     @staticmethod
+    def _ready_coverage(session):
+        coverage = StocktakeService.completeness(session)
+        if session.scope == "FULL" and not coverage["complete"]:
+            raise ValidationError("Count every opening-scope SKU/batch and verify empty locations before submitting or posting a FULL stocktake. Pre-snapshot sessions must be cancelled and reopened.")
+        if not coverage["complete"]:
+            raise ValidationError("Record at least one count before submitting or posting stocktake variances.")
+        if StocktakeCount.all_objects.filter(session=session, tenant_id=session.tenant_id, voided=False, counted_quantity__isnull=True).exists():
+            raise ValidationError("Every stocktake line needs a physical count before submitting or posting.")
+        return coverage
+
+    @staticmethod
+    def is_participant(session, actor):
+        return (
+            actor.pk in (session.created_by_id, session.counted_by_id)
+            or StocktakeCount.all_objects.filter(tenant_id=session.tenant_id, session=session, counter=actor).exists()
+            or StocktakeCountRevision.all_objects.filter(tenant_id=session.tenant_id, count__session=session, actor=actor).exists()
+            or any(item["actor_id"] == str(actor.pk) for item in session.empty_location_confirmations.values())
+        )
+
+    @staticmethod
     @transaction.atomic
-    def post_variances(*, session, approver):
-        StocktakeService._require_authority(session.tenant_id, approver)
+    def submit_for_review(*, session, actor):
+        StocktakeService._require_authority(session.tenant_id, actor)
         session = StocktakeSession.all_objects.select_for_update().get(tenant_id=session.tenant_id, pk=session.pk)
-        if session.status == StocktakeSession.Status.POSTED and session.approved_by_id == approver.pk:
+        if session.status == StocktakeSession.Status.REVIEW and session.counted_by_id == actor.pk:
             return session
         if session.status != StocktakeSession.Status.OPEN:
-            raise ValidationError("Stocktake must be open to post variances.")
-        counts = StocktakeCount.all_objects.filter(tenant_id=session.tenant_id, session=session, voided=False)
-        if not counts.exists() and not (session.scope == "FULL" and StocktakeService.completeness(session)["complete"]):
-            raise ValidationError("Record at least one count before posting stocktake variances.")
-        if (StocktakeCount.all_objects.filter(tenant_id=session.tenant_id, session=session, counter=approver).exists()
-                or StocktakeCountRevision.all_objects.filter(tenant_id=session.tenant_id, count__session=session, actor=approver).exists()
-                or any(item["actor_id"] == str(approver.pk) for item in session.empty_location_confirmations.values())
-                or session.created_by_id == approver.pk):
+            raise ValidationError("Only an open stocktake can be submitted for review.")
+        coverage = StocktakeService._ready_coverage(session)
+        session.status = StocktakeSession.Status.REVIEW
+        session.counted_by = actor
+        session.submitted_at = timezone.now()
+        session.save(update_fields=["status", "counted_by", "submitted_at", "updated_at"])
+        log_audit(tenant_id=session.tenant_id, action="INVENTORY_STOCKTAKE_SUBMITTED", model_name="StocktakeSession",
+                  object_id=session.pk, actor_id=actor.pk, metadata={"coverage": coverage})
+        return session
+
+    @staticmethod
+    @transaction.atomic
+    def return_to_counting(*, session, actor, reason, expected_updated_at):
+        StocktakeService._require_authority(session.tenant_id, actor)
+        session = StocktakeSession.all_objects.select_for_update().get(tenant_id=session.tenant_id, pk=session.pk)
+        if session.status != StocktakeSession.Status.REVIEW or session.updated_at != expected_updated_at:
+            raise ValidationError("This review changed. Refresh before returning it to counting.")
+        reason = str(reason or "").strip()
+        if not reason:
+            raise ValidationError("Enter why a fresh count or more evidence is needed.")
+        session.status = StocktakeSession.Status.OPEN
+        session.submitted_at = None
+        session.review_note = reason
+        session.save(update_fields=["status", "submitted_at", "review_note", "updated_at"])
+        log_audit(tenant_id=session.tenant_id, action="INVENTORY_STOCKTAKE_RETURNED", model_name="StocktakeSession",
+                  object_id=session.pk, actor_id=actor.pk, metadata={"reason": reason})
+        return session
+
+    @staticmethod
+    def _recent_movements(session, counts, location_ids):
+        timestamps = [count.timestamp for count in counts if count.timestamp is not None]
+        if len(timestamps) != len(counts):
+            raise ValidationError("A count has no observation time. Record a fresh audited recount before posting.")
+        if not timestamps:
+            return {}
+        movements = InventoryLedgerEntry.all_objects.filter(
+            tenant_id=session.tenant_id, branch_id=session.branch_id, location_id__in=location_ids,
+            entry_type__in=PHYSICAL_TYPES, transaction_timestamp__gt=min(timestamps),
+        ).order_by().values("location_id", "sku_id", "inventory_batch_id").annotate(last=Max("transaction_timestamp"))
+        return {(entry["location_id"], entry["sku_id"], entry["inventory_batch_id"]): entry["last"] for entry in movements}
+
+    @staticmethod
+    @transaction.atomic
+    def post_variances(*, session, approver, reason, expected_updated_at):
+        StocktakeService._require_authority(session.tenant_id, approver)
+        session = StocktakeSession.all_objects.select_for_update().get(tenant_id=session.tenant_id, pk=session.pk)
+        reason = str(reason or "").strip()
+        if not reason:
+            raise ValidationError("Record the approval decision and evidence before posting variances.")
+        if session.status == StocktakeSession.Status.POSTED and session.approved_by_id == approver.pk and session.posting_reason == reason:
+            return session
+        if session.status != StocktakeSession.Status.REVIEW:
+            raise ValidationError("Submit the stocktake for independent review before posting variances.")
+        if session.updated_at != expected_updated_at:
+            raise ValidationError("This review changed. Refresh before approving it.")
+        if StocktakeService.is_participant(session, approver):
             raise ValidationError("A different authorised operator must approve and post this stocktake.")
-        if counts.filter(counted_quantity__isnull=True).exists():
-            raise ValidationError("Every stocktake line needs a physical count before posting.")
-        if session.scope == "FULL" and not StocktakeService.completeness(session)["complete"]:
-            raise ValidationError("Count every opening-scope SKU/batch and verify empty locations before posting a FULL stocktake. Pre-snapshot sessions must be cancelled and reopened.")
+
+        location_ids = list(InventoryLocation.all_objects.filter(
+            tenant_id=session.tenant_id, stocktake_sessions=session,
+        ).values_list("pk", flat=True))
+        lock_custody(location_ids, posting_stocktake=True)
+        coverage = StocktakeService._ready_coverage(session)
+        counts = list(StocktakeCount.all_objects.filter(tenant_id=session.tenant_id, session=session, voided=False)
+                      .select_related("location", "sku__package_definition", "batch")
+                      .order_by("location_id", "sku_id", "batch_id", "pk"))
+        recent = StocktakeService._recent_movements(session, counts, location_ids)
 
         for count in counts:
-            current = InventoryBalanceService.get_balance(tenant=session.tenant, branch=session.branch, location=count.location, sku=count.sku, inventory_batch=count.batch)
-            if current.on_hand != count.expected_quantity:
-                raise ValidationError("Stock moved after this observation. Record a fresh audited recount before posting variances.")
-            if count.counted_quantity < current.reserved:
-                raise ValidationError("The physical count is below reserved demand. Reconcile reservations before posting.")
+            on_hand, reserved = StocktakeService._book_quantities(session, count.location, count.sku, count.batch)
+            movement = recent.get((count.location_id, count.sku_id, count.batch_id))
+            item = f"{count.sku.sku_code} at {count.location.location_code}"
+            if on_hand != count.expected_quantity or (movement and movement > count.timestamp):
+                raise ValidationError(f"Stock moved after counting {item}. Return to counting and record a fresh audited recount.")
+            if count.counted_quantity < reserved:
+                raise ValidationError(f"The physical count for {item} is below reserved demand. Reconcile reservations before posting.")
+            if count.variance != count.counted_quantity - count.expected_quantity:
+                raise ValidationError(f"The stored variance for {item} is inconsistent. Return to counting and recount it.")
+            if (count.sku.product_kind == "MEDICINE" and not count.expected_quantity and count.variance > 0
+                    and not count.location.quarantine_capability):
+                raise ValidationError(f"Unexpected medicine stock for {item} needs traceable receiving or a quarantined adjustment. Return to counting after reconciling its custody.")
             count.final_approved_count = count.counted_quantity
             count.save(update_fields=["final_approved_count", "updated_at"])
             if count.variance != 0:
@@ -1372,12 +1488,15 @@ class StocktakeService:
                     idempotency_key=f"stocktake-{session.pk}-{count.pk}",
                     actor=approver,
                     reason_code="STOCKTAKE_POSTING",
+                    notes=reason,
                 )
                 
         session.status = StocktakeSession.Status.POSTED
         session.approved_by = approver
         session.end_time = timezone.now()
-        session.save()
+        session.posting_reason = reason
+        session.posted_coverage = coverage
+        session.save(update_fields=["status", "approved_by", "end_time", "posting_reason", "posted_coverage", "updated_at"])
         emit_event(tenant_id=str(session.tenant.pk), aggregate_type="StocktakeSession", aggregate_id=str(session.pk), event_type="StocktakeVariancePosted", payload={})
         log_audit(
             tenant_id=session.tenant_id,
@@ -1385,7 +1504,7 @@ class StocktakeService:
             model_name="StocktakeSession",
             object_id=session.pk,
             actor_id=approver.pk,
-            metadata={"counted_lines": counts.count()},
+            metadata={"counted_lines": len(counts), "reason": reason},
         )
         return session
 

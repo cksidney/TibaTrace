@@ -25,11 +25,13 @@ def import_opening_counts(*, tenant_id, actor, rows, dry_run=True):
     for index, row in enumerate(rows, 2):
         if not isinstance(row, dict):
             raise ValidationError(f"Row {index}: expected a count row.")
+        source_row = str(row.get("_source_row", ""))
+        line = int(source_row) if source_row.isascii() and source_row.isdecimal() and len(source_row) <= 7 else index
         try:
             key = str(UUID(row.get("item_id", "")))
         except (ValueError, TypeError, AttributeError):
-            raise ValidationError(f"Row {index}: invalid item_id; use the downloaded sheet.") from None
-        grouped[key].append((index, row))
+            raise ValidationError(f"Row {line}: invalid item_id; use the downloaded sheet.") from None
+        grouped[key].append((line, row))
     prepared = []
     for key, entries in grouped.items():
         item = LegacyCatalogueItem.all_objects.select_for_update().filter(tenant_id=tenant_id, pk=key).first()

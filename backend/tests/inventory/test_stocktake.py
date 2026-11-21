@@ -22,7 +22,8 @@ class TestStocktakeAndExpiry:
         approver = User.objects.create_user(username="stocktake-approver", tenant=tenant_a)
         role = Role.all_objects.create(tenant=tenant_a, code="stocktake-approver", name="Stocktake approver", capabilities=["inventory.manage"])
         UserRole.all_objects.create(tenant=tenant_a, user=approver, role=role)
-        StocktakeService.post_variances(session=session, approver=approver)
+        review = StocktakeService.submit_for_review(session=session, actor=admin_user)
+        StocktakeService.post_variances(session=review, approver=approver, reason="Verified physical count", expected_updated_at=review.updated_at)
         
         balance = InventoryBalance.all_objects.get(tenant=tenant_a, sku=sku)
         assert balance.on_hand == 95

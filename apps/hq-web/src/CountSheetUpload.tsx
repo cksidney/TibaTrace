@@ -4,6 +4,10 @@ import { IntakeModal } from './IntakeModal.js';
 import { inventoryCommand } from './api.js';
 import { parseCsvForImport } from './bulkCsv.js';
 
+const OPENING_COUNT_FIELDS = ['counted_quantity', 'counted_on', 'batch_number', 'expiry_date', 'notes'] as const;
+const STOCKTAKE_COUNT_FIELDS = ['counted_quantity', 'reason'] as const;
+const MAX_COUNT_ROWS = 5000;
+
 export function CountSheetUpload({ path, opening = false, csrfToken, tenantId, onClose, onSaved }: {
   readonly path: string; readonly opening?: boolean; readonly csrfToken: string; readonly tenantId: string;
   readonly onClose: () => void; readonly onSaved: () => void;
@@ -25,7 +29,7 @@ export function CountSheetUpload({ path, opening = false, csrfToken, tenantId, o
     finally { setBusy(false); }
   };
   return createPortal(<IntakeModal title={opening ? 'Upload opening stock count' : 'Upload stocktake count sheet'} busy={busy} onClose={onClose}>
-    <p className="panel-note">Use the downloaded CSV and keep its IDs unchanged. Enter observed quantities, including explicit zeroes. {opening ? 'Duplicate the item row for each actual medicine batch and expiry. Prices, product mapping and independent release follow manager review.' : 'One row per location, SKU and batch. Existing observations can only be changed through an audited recount. A separate operator posts variances.'}</p>
+    <p className="panel-note">Use the downloaded CSV and keep its IDs unchanged. Enter observed quantities, including explicit zeroes. Leave uncounted rows blank. Upload up to 5,000 completed rows at a time. {opening ? 'Keep all batches of an item in the same upload.' : 'Use one row per location, SKU and batch. Change existing observations through an audited recount.'}</p>
     <label className="business-field">Completed CSV<input type="file" accept=".csv,text/csv" disabled={busy} onChange={(event) => {
       const file = event.target.files?.[0]; const readVersion = ++version.current;
       setRows([]); setPreview(false); setResult(''); setError('');
@@ -35,8 +39,11 @@ export function CountSheetUpload({ path, opening = false, csrfToken, tenantId, o
       void file.text().then((content) => {
         if (readVersion !== version.current) return;
         const parsed = parseCsvForImport(content, opening ? ['item_id', 'expected_updated_at', 'counted_quantity', 'counted_on'] : ['session_id', 'location_id', 'sku_id', 'batch_id', 'counted_quantity']);
-        if (parsed.error || !parsed.rows.length || parsed.rows.length > 5000) { setError(parsed.error || 'Upload between 1 and 5,000 rows.'); return; }
-        setRows(parsed.rows.map((row) => row.values));
+        if (parsed.error) { setError(parsed.error); return; }
+        const countFields = opening ? OPENING_COUNT_FIELDS : STOCKTAKE_COUNT_FIELDS;
+        const completed = parsed.rows.filter(({ values }) => countFields.some((field) => values[field]));
+        if (!completed.length || completed.length > MAX_COUNT_ROWS) { setError('Enter between 1 and 5,000 completed count rows.'); return; }
+        setRows(completed.map(({ line, values }) => ({ ...values, _source_row: String(line) })));
       }).catch(() => setError('The CSV could not be read.')).finally(() => setBusy(false));
     }} /></label>
     {rows.length > 0 && <p>{rows.length} rows ready for validation.</p>}

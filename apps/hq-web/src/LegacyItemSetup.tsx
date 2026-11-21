@@ -2,7 +2,7 @@ import { IntakeModal } from './IntakeModal.js';
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { downloadOpeningStocktakeTemplate, loadGovernmentCatalogue, loadLegacySetup, saveLegacySetupReview, setTenantItemCatalogueLock } from './api.js';
+import { downloadOpeningStocktakeTemplate, downloadStarterItemCatalogue, loadGovernmentCatalogue, loadLegacySetup, saveLegacySetupReview, setTenantItemCatalogueLock } from './api.js';
 import type { GovernmentCatalogueMedicine } from './api.js';
 import type { LegacySetupItem, LegacySetupPage, LegacySetupReview } from './api.js';
 import './legacyItemSetup.css';
@@ -27,6 +27,7 @@ export function LegacyItemSetup({ csrfToken, tenantId = '' }: { readonly csrfTok
   const [uploadOpen, setUploadOpen] = useState(false);
   const [importId, setImportId] = useState('');
   const [downloading, setDownloading] = useState(false);
+  const [downloadingStarter, setDownloadingStarter] = useState(false);
   const [catalogueAction, setCatalogueAction] = useState<'lock' | 'unlock' | null>(null);
   const [catalogueReason, setCatalogueReason] = useState('');
   const [catalogueBusy, setCatalogueBusy] = useState(false);
@@ -61,6 +62,14 @@ export function LegacyItemSetup({ csrfToken, tenantId = '' }: { readonly csrfTok
     finally { setDownloading(false); }
   };
 
+  const downloadStarter = async () => {
+    if (downloadingStarter) return;
+    setDownloadingStarter(true); setError('');
+    try { await downloadStarterItemCatalogue(tenantId); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not download the starter item list.'); }
+    finally { setDownloadingStarter(false); }
+  };
+
   const changeCatalogueLock = async (event: FormEvent) => {
     event.preventDefault();
     if (!catalogueAction || catalogueBusy || !catalogueReason.trim()) return;
@@ -83,6 +92,8 @@ export function LegacyItemSetup({ csrfToken, tenantId = '' }: { readonly csrfTok
   return <article className="panel legacy-setup" id="catalogue-initial-setup">
     <header className="legacy-heading"><div><p className="eyebrow">Initial catalogue & stock setup</p><h2>Upload items & prepare stock take</h2></div>
       <div className="legacy-heading-actions">
+        <button className="secondary-button" type="button" disabled={!data?.can_edit || downloadingStarter || loading}
+          onClick={() => void downloadStarter()}>{downloadingStarter ? 'Preparing list…' : 'Download starter item list'}</button>
         {data?.can_lock_catalogue && data.summary.total > 0 ? <button className="secondary-button" type="button" disabled={loading}
           onClick={() => { setCatalogueAction(catalogueLocked ? 'unlock' : 'lock'); setCatalogueReason(''); }}>
           {catalogueLocked ? `Unlock list v${data.catalogue_lock.version}` : 'Lock item list'}
@@ -90,7 +101,7 @@ export function LegacyItemSetup({ csrfToken, tenantId = '' }: { readonly csrfTok
         <button className="primary-button" type="button" disabled={!data?.can_edit || loading || catalogueLocked} onClick={() => setUploadOpen(true)}>Upload item list</button>
       </div></header>
     <ol className="item-onboarding-steps" aria-label="Item onboarding workflow"><li><strong>Upload item list</strong><span>Names, codes, units and optional source prices.</span></li><li><strong>Download & count</strong><span>A populated sheet with blank physical-count fields.</span></li><li><strong>Review opening setup</strong><span>Confirm units, batches and prices before trading.</span></li></ol>
-    <p className="legacy-explainer">Upload your existing item CSV first. Then download an opening stock-take sheet, count what is on the shelves and upload the completed count sheet or enter verified counts through Complete details. Medicine stock needs actual batches and expiry dates. Catalogue mapping, price publication and stock release follow review.</p>
+    <p className="legacy-explainer">Download the shared starter list or use your own item CSV. Keep the items you carry and confirm their packs, selling units and prices before uploading. Then download an opening stock-take sheet and enter verified counts. Medicine stock needs actual batches and expiry dates. Catalogue mapping, price publication and stock release follow review.</p>
     <span className="status-badge status-warning">Setup only · not saleable stock</span>
     {data && data.summary.total > 0 ? <div className={`item-catalogue-lock ${catalogueLocked ? 'is-locked' : ''}`} role="status">
       <strong>{catalogueLocked ? `Item list locked · version ${data.catalogue_lock.version}` : 'Item list open for additions'}</strong>
@@ -111,7 +122,7 @@ export function LegacyItemSetup({ csrfToken, tenantId = '' }: { readonly csrfTok
     {data && data.summary.total > 0 ? <div className="legacy-tools"><label>Find an item<input type="search" value={query} placeholder="Name or legacy code" onChange={(e) => { setQuery(e.target.value); setPage(1); }} /></label>
       <label>Source balance<select value={stock} onChange={(e) => { setStock(e.target.value); setPage(1); }}><option value="">All items</option><option value="positive">Positive balances</option><option value="negative">Negative balances</option></select></label>
       <button type="button" className="secondary-button" disabled={loading} onClick={() => setRefresh((r) => r + 1)}>Refresh</button></div>
-      : data ? <p className="item-onboarding-empty">No item list has been imported yet. Choose <strong>Upload item list</strong> to download the CSV template and get started.</p> : null}
+      : data ? <p className="item-onboarding-empty">No item list has been imported yet. Download the starter item list above, or use the blank template in <strong>Upload item list</strong>.</p> : null}
     {error && <p role="alert" className="legacy-error">{error}</p>}{notice && <p role="status" className="legacy-notice">{notice}</p>}
     {!data?.can_edit && data && <p className="legacy-explainer">Read-only. A tenant administrator with inventory management access can complete these details.</p>}
     {data && data.summary.total > 0 && <><div className="table-scroll" aria-busy={loading}><table><thead><tr><th>Item / source code</th><th>Source unit</th><th>Source quantity</th><th>Cost / selling price (KES)</th><th>Setup status</th><th>Action</th></tr></thead><tbody>

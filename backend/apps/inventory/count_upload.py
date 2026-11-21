@@ -5,7 +5,14 @@ from decimal import Decimal
 from django.core.exceptions import ValidationError
 from django.db import transaction
 
-from apps.inventory.models import InventoryBalance, InventoryBatch, InventoryLocation, StocktakeCount, StocktakeSession
+from apps.inventory.models import (
+    InventoryBalance,
+    InventoryBatch,
+    InventoryLedgerEntry,
+    InventoryLocation,
+    StocktakeCount,
+    StocktakeSession,
+)
 from apps.inventory.services import StocktakeService
 from apps.medicines.models import CommercialSKU
 
@@ -15,11 +22,18 @@ COLUMNS = [
     "location_name",
     "sku_id",
     "sku_code",
+    "sku_name",
+    "stock_unit",
     "batch_id",
     "batch_number",
+    "batch_expiry",
     "counted_quantity",
     "reason",
 ]
+
+
+def _write_row(writer, values):
+    writer.writerow(["'" + value if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")) else value for value in values])
 
 
 def stocktake_template(session):
@@ -29,16 +43,16 @@ def stocktake_template(session):
         raise ValidationError("This full stocktake has no opening snapshot. Reopen it before counting.")
     rows = (
         InventoryBalance.all_objects.filter(
-            tenant_id=session.tenant_id, branch_id=session.branch_id, location__stocktake_sessions=session
+            tenant_id=session.tenant_id, branch_id=session.branch_id, location__stocktake_sessions=session, on_hand__gt=0,
         )
-        .select_related("sku", "inventory_batch", "location")
+        .select_related("sku__package_definition", "inventory_batch", "location")
         .order_by("location_id", "sku_id", "inventory_batch_id")
     )
     output = io.StringIO()
     writer = csv.writer(output)
     writer.writerow(COLUMNS)
     candidates = {}
-    if session.scope == "FULL" and isinstance(session.scope_snapshot, list):
+    if session.scope == "FULL":
         for item in session.scope_snapshot:
             key = (item["location_id"], item["sku_id"], item.get("batch_id") or "")
             candidates[key] = {
@@ -46,34 +60,61 @@ def stocktake_template(session):
                 "location_name": item["location_name"],
                 "sku_id": item["sku_id"],
                 "sku_code": item["sku_code"],
+                "sku_name": item.get("sku_name", ""),
+                "stock_unit": item.get("stock_unit", ""),
                 "batch_id": item.get("batch_id") or "",
                 "batch_number": item.get("batch_number") or "",
+                "batch_expiry": item.get("batch_expiry", ""),
             }
     for balance in rows:
         key = (str(balance.location_id), str(balance.sku_id), str(balance.inventory_batch_id or ""))
-        candidates.setdefault(key, {
+        candidates[key] = {
             "location_id": str(balance.location_id),
             "location_name": balance.location.name,
             "sku_id": str(balance.sku_id),
             "sku_code": balance.sku.sku_code,
+            "sku_name": balance.sku.display_name,
+            "stock_unit": balance.sku.package_definition.unit_of_measure,
             "batch_id": str(balance.inventory_batch_id) if balance.inventory_batch_id else "",
             "batch_number": balance.inventory_batch.manufacturer_batch_number if balance.inventory_batch else "",
-        })
+            "batch_expiry": balance.inventory_batch.expiry_date if balance.inventory_batch else "",
+        }
     for item in candidates.values():
-        values = [
-            str(session.pk),
-            item["location_id"],
-            item["location_name"],
-            item["sku_id"],
-            item["sku_code"],
-            item["batch_id"],
-            item["batch_number"],
-            "",
-            "",
-        ]
-        writer.writerow(
-            ["'" + str(value) if str(value).lstrip().startswith(("=", "+", "-", "@")) else value for value in values]
-        )
+        _write_row(writer, [str(session.pk), *(item[name] for name in COLUMNS[1:-2]), "", ""])
+    return "\ufeff" + output.getvalue()
+
+
+def stocktake_report(session):
+    if session.status not in {"REVIEW", "POSTED", "CLOSED"}:
+        raise ValidationError("Submit the count for review before downloading its reconciliation report.")
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow([
+        "session_id", "reference", "branch", "scope", "status", "submitted_at", "submitted_by", "posted_at", "approved_by",
+        "approval_reason", "line_type", "location", "sku_code", "sku_name", "batch", "stock_unit", "observed_at", "counter",
+        "expected_quantity", "first_count", "recount", "counted_quantity", "variance", "final_approved_count", "line_evidence", "ledger_entry_id",
+    ])
+    prefix = [session.pk, session.document_number, session.branch.name, session.scope, session.status, session.submitted_at,
+              session.counted_by.username if session.counted_by_id else "", session.end_time,
+              session.approved_by.username if session.approved_by_id else "", session.posting_reason]
+    ledger_ids = dict(InventoryLedgerEntry.all_objects.filter(
+        tenant_id=session.tenant_id, source_document_type="STOCKTAKE", source_document_id=str(session.pk),
+    ).values_list("source_line_id", "pk"))
+    counts = StocktakeCount.all_objects.filter(tenant_id=session.tenant_id, session=session).select_related(
+        "location", "sku__package_definition", "batch", "counter",
+    ).order_by("location__location_code", "sku__sku_code", "batch_id", "created_at")
+    for count in counts:
+        _write_row(writer, [*prefix, "VOIDED" if count.voided else "COUNT", count.location.location_code,
+                            count.sku.sku_code, count.sku.display_name, count.batch.manufacturer_batch_number if count.batch_id else "",
+                            count.sku.package_definition.unit_of_measure, count.timestamp, count.counter.username if count.counter_id else "",
+                            count.expected_quantity, count.first_count, count.recount, count.counted_quantity, count.variance,
+                            count.final_approved_count, count.void_reason if count.voided else count.reason, ledger_ids.get(str(count.pk), "")])
+    locations = {str(location.pk): location.location_code for location in InventoryLocation.all_objects.filter(
+        tenant_id=session.tenant_id, stocktake_sessions=session,
+    )}
+    for location_id, evidence in session.empty_location_confirmations.items():
+        _write_row(writer, [*prefix, "EMPTY_LOCATION", locations.get(location_id, location_id), "", "", "", "",
+                            evidence.get("confirmed_at", ""), evidence.get("actor_id", ""), "", "", "", "", "", "", evidence["reason"], ""])
     return "\ufeff" + output.getvalue()
 
 
@@ -86,6 +127,9 @@ def upload_counts(*, session, actor, rows, dry_run):
     seen = set()
     prepared = []
     for index, row in enumerate(rows, 2):
+        line = str(row.get("_source_row", ""))
+        if len(line) <= 7 and line.isascii() and line.isdecimal() and int(line) >= 2:
+            index = int(line)
         try:
             location = InventoryLocation.all_objects.get(
                 tenant_id=session.tenant_id,
@@ -109,7 +153,7 @@ def upload_counts(*, session, actor, rows, dry_run):
                 or quantity >= Decimal("100000000000")
             ):
                 raise ValueError
-            if sku.batch_tracking_required and batch is None:
+            if sku.product_kind == "SERVICE" or sku.batch_tracking_required and batch is None:
                 raise ValueError
         except (
             ValueError,

@@ -1,0 +1,57 @@
+/** @vitest-environment jsdom */
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { expect, it, vi } from 'vitest';
+import { StocktakeRegister } from './App.js';
+import type { HQStocktakeSession } from './api.js';
+
+it('keeps count entry blind and requires a recorded decision to post the reviewed version', async () => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const saved = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(new Response('{}', { status: 200 }))));
+  const session: HQStocktakeSession = {
+    id: 'count-1', branch: 'branch', branch_name: 'Main branch', locations: ['store'],
+    status: 'OPEN', scope: 'FULL', document_number: 'STK-001', start_time: null, end_time: null,
+    created_by_username: 'counter', approved_by_username: null, created_at: '2026-11-21T10:00:00Z', updated_at: '2026-11-21T10:00:00Z',
+    actions: ['COUNT', 'SUBMIT', 'CANCEL'],
+    completeness: { snapshot_available: true, required_lines: 1, counted_lines: 1, missing_lines: [], unconfirmed_empty_location_ids: [], complete: true },
+    counts: [{ id: 'line', location: 'store', location_name: 'Store', sku: 'sku', sku_code: 'ITEM-1', sku_name: 'Gauze',
+      batch: null, batch_number: null, expected_quantity: null, counted_quantity: '4', variance: null, reason: '', counter: '1', timestamp: null }],
+  };
+  const render = (value: HQStocktakeSession) => root.render(<StocktakeRegister batches={[]} canManage csrfToken="csrf" locations={[]} onChanged={saved} sessions={[value]} skus={[]} tenantId="tenant-a" />);
+  const button = (label: string) => [...document.body.querySelectorAll('button')].find((item) => item.textContent === label);
+  try {
+    await act(async () => render(session));
+    expect(container.querySelector('thead')?.textContent).not.toContain('Expected');
+    expect(button('Approve and post')).toBeUndefined();
+    await act(async () => button('Submit for review')?.click());
+    expect(fetch).toHaveBeenCalledWith('/api/inventory/stocktakes/count-1/submit-review/', expect.anything());
+
+    const reviewing: HQStocktakeSession = { ...session, status: 'REVIEW', actions: ['RETURN', 'CANCEL'],
+      counts: [{ ...session.counts[0]!, expected_quantity: '5', variance: '-1' }] };
+    await act(async () => render(reviewing));
+    expect(container.querySelector('thead')?.textContent).toContain('Expected');
+    expect(button('Record physical count')).toBeUndefined();
+    expect(button('Approve and post')).toBeUndefined();
+    await act(async () => render({ ...reviewing, actions: ['RETURN', 'POST'] }));
+    act(() => button('Approve and post')?.click());
+    const approvalDialog = document.body.querySelector('[role="dialog"]')!;
+    expect(approvalDialog.textContent).toContain('Approve and post stocktake');
+    const reason = approvalDialog.querySelector('textarea')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(reason, 'Verified missing unit');
+      reason.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => approvalDialog.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+    expect(fetch).toHaveBeenLastCalledWith('/api/inventory/stocktakes/count-1/post-variances/', expect.objectContaining({
+      body: JSON.stringify({ reason: 'Verified missing unit', expected_updated_at: session.updated_at }),
+    }));
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});

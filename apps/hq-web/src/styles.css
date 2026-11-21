@@ -8615,7 +8615,8 @@ td .digest {
 .stocktake-empty-counts { margin: 9px 0; color: var(--muted); font-size: 0.74rem; }
 .stocktake-count-table { max-height: 260px; margin-top: 9px; }
 .stocktake-count-table table { min-width: 680px; }
-.stocktake-session-card > footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 11px; }
+.stocktake-session-card > footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 11px; }
+.stocktake-session-card > footer > :is(p, details) { flex-basis: 100%; margin: 0; }
 .stocktake-form-grid,
 .insurance-setup-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px 11px; }
 .stocktake-reference-field { grid-column: 1 / -1; }

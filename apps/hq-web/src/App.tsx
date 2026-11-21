@@ -2,7 +2,8 @@ import { MfaSecurity } from './MfaSecurity.js';
 import { createPortal } from 'react-dom';
 import { InventoryOperations } from './InventoryOperations.js';
 import { CountSheetUpload } from './CountSheetUpload.js';
-import { downloadInventoryCountTemplate } from './api.js';
+import { downloadInventoryCountTemplate, downloadStocktakeReport, loadStocktakeAccess } from './api.js';
+import { decideStockTransfer } from './api.js';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, FormEvent } from 'react';
 
@@ -1375,6 +1376,8 @@ type InventoryTab = 'balances' | 'ledger' | 'batches' | 'locations' | 'reservati
 type StockTransferDialogMode =
   | { readonly kind: 'create' }
   | { readonly kind: 'approve'; readonly transfer: HQStockTransfer }
+  | { readonly kind: 'reject'; readonly transfer: HQStockTransfer }
+  | { readonly kind: 'cancel'; readonly transfer: HQStockTransfer }
   | { readonly kind: 'dispatch'; readonly transfer: HQStockTransfer }
   | { readonly kind: 'receive'; readonly transfer: HQStockTransfer }
   | null;
@@ -1402,6 +1405,7 @@ function InventoryView({
   const [reservations, setReservations] = useState<readonly HQInventoryReservationItem[] | null>(null);
   const [transfers, setTransfers] = useState<readonly HQStockTransfer[] | null>(null);
   const [stocktakes, setStocktakes] = useState<readonly HQStocktakeSession[] | null>(null);
+  const [canManageStocktakes, setCanManageStocktakes] = useState(false);
   const [skus, setSkus] = useState<readonly HQSku[] | null>(null);
   const [dialog, setDialog] = useState<StockTransferDialogMode>(null);
   const [locationDialogOpen, setLocationDialogOpen] = useState(false);
@@ -1422,7 +1426,7 @@ function InventoryView({
     setLoading(true);
     setFailed(false);
     try {
-      const [b, l, bt, loc, r, t, st, s, branchOptions] = await Promise.all([
+      const [b, l, bt, loc, r, t, st, s, branchOptions, stocktakeAccess] = await Promise.all([
         loadInventoryBalances(tenantId, signal),
         loadInventoryLedger(tenantId, signal),
         loadInventoryBatches(tenantId, signal),
@@ -1432,7 +1436,9 @@ function InventoryView({
         loadStocktakes(tenantId, signal),
         loadTenantSkus(tenantId, signal),
         loadInventoryBranches(tenantId, signal).catch(() => [] as const),
+        loadStocktakeAccess(tenantId, signal).catch(() => ({ can_manage: false })),
       ]);
+      if (signal?.aborted) return;
       setBalances(b);
       setLedger(l);
       setBatches(bt);
@@ -1441,6 +1447,7 @@ function InventoryView({
       setReservations(r);
       setTransfers(t);
       setStocktakes(st);
+      setCanManageStocktakes(stocktakeAccess.can_manage);
       setSkus(s);
     } catch {
       if (!signal?.aborted) setFailed(true);
@@ -1881,6 +1888,7 @@ function InventoryView({
         {tab === 'stocktakes' ? (
           <StocktakeRegister
             batches={batches ?? []}
+            canManage={canManageStocktakes}
             csrfToken={csrfToken}
             locations={locations ?? []}
             onChanged={async (message) => {
@@ -1888,7 +1896,7 @@ function InventoryView({
               await reload();
             }}
             sessions={stocktakes ?? []}
-            skus={(skus ?? []).filter((sku) => sku.status === 'ACTIVE')}
+            skus={skus ?? []}
             tenantId={tenantId}
           />
         ) : null}
@@ -1995,8 +2003,11 @@ function InventoryLocationDialog({
   );
 }
 
-function StocktakeRegister({
+type StocktakeLine = NonNullable<HQStocktakeSession['completeness']>['missing_lines'][number];
+
+export function StocktakeRegister({
   batches,
+  canManage,
   csrfToken,
   locations,
   onChanged,
@@ -2005,6 +2016,7 @@ function StocktakeRegister({
   tenantId,
 }: {
   readonly batches: readonly HQInventoryBatchItem[];
+  readonly canManage: boolean;
   readonly csrfToken: string;
   readonly locations: readonly HQInventoryLocationItem[];
   readonly onChanged: (message: string) => Promise<void>;
@@ -2012,23 +2024,23 @@ function StocktakeRegister({
   readonly skus: readonly HQSku[];
   readonly tenantId: string;
 }) {
-  const [dialog, setDialog] = useState<{ readonly kind: 'open' } | { readonly kind: 'count'; readonly session: HQStocktakeSession } | null>(null);
+  const [dialog, setDialog] = useState<{ readonly kind: 'open' } | { readonly kind: 'count'; readonly session: HQStocktakeSession; readonly line?: StocktakeLine } | null>(null);
   const [uploadSession, setUploadSession] = useState<HQStocktakeSession | null>(null);
   const [busySession, setBusySession] = useState('');
   const [error, setError] = useState('');
-  const postVariances = async (session: HQStocktakeSession) => {
+  const submitReview = async (session: HQStocktakeSession) => {
     setBusySession(session.id);
     setError('');
     try {
-      await postStocktakeVariances(session.id, tenantId, csrfToken);
-      await onChanged(`Variances posted for ${session.document_number || session.branch_name}.`);
+      await reviseStocktake(session.id, 'submit-review', {}, tenantId, csrfToken);
+      await onChanged(`Stocktake ${session.document_number || session.branch_name} submitted for independent review.`);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Could not post stocktake variances.');
+      setError(err instanceof Error ? err.message : 'Could not submit the stocktake for review.');
     } finally {
       setBusySession('');
     }
   };
-  const [exception, setException] = useState<{ readonly session: HQStocktakeSession; readonly action: 'recount' | 'void-count' | 'cancel' | 'confirm-empty-location'; readonly countId?: string; readonly locationId?: string } | null>(null);
+  const [exception, setException] = useState<{ readonly session: HQStocktakeSession; readonly action: 'recount' | 'void-count' | 'cancel' | 'confirm-empty-location' | 'return-to-counting' | 'post'; readonly countId?: string; readonly locationId?: string } | null>(null);
   const [exceptionReason, setExceptionReason] = useState('');
   const [recountQuantity, setRecountQuantity] = useState('');
   const [exceptionKey, setExceptionKey] = useState(() => window.crypto.randomUUID());
@@ -2038,12 +2050,22 @@ function StocktakeRegister({
     setBusySession(exception.session.id); setError('');
     const count = exception.session.counts.find((entry) => entry.id === exception.countId);
     try {
-      await reviseStocktake(exception.session.id, exception.action, { reason: exceptionReason.trim(), idempotency_key: exceptionKey,
-        ...(count ? { count_id: count.id, expected_updated_at: count.updated_at } : {}),
-        ...(exception.action === 'recount' ? { counted_quantity: recountQuantity } : {}),
-        ...(exception.locationId ? { location_id: exception.locationId } : {}) }, tenantId, csrfToken);
+      const reason = exceptionReason.trim();
+      const decision = { reason, expected_updated_at: exception.session.updated_at };
+      if (exception.action === 'post') {
+        await postStocktakeVariances(exception.session.id, decision, tenantId, csrfToken);
+      } else {
+        const payload = exception.action === 'return-to-counting' ? decision : {
+          reason, idempotency_key: exceptionKey,
+          ...(count ? { count_id: count.id, expected_updated_at: count.updated_at } : {}),
+          ...(exception.action === 'recount' ? { counted_quantity: recountQuantity } : {}),
+          ...(exception.locationId ? { location_id: exception.locationId } : {}),
+        };
+        await reviseStocktake(exception.session.id, exception.action, payload, tenantId, csrfToken);
+      }
       setException(null); setExceptionReason(''); setRecountQuantity(''); setExceptionKey(window.crypto.randomUUID());
-      await onChanged('Stocktake exception recorded with its audit evidence.');
+      await onChanged(exception.action === 'post' ? 'Stocktake approved and variances posted to the ledger.'
+        : exception.action === 'return-to-counting' ? 'Stocktake returned to counting.' : 'Stocktake exception recorded.');
     } catch (cause: unknown) { setError(cause instanceof Error ? cause.message : 'Could not record the stocktake exception.'); }
     finally { setBusySession(''); }
   };
@@ -2054,74 +2076,88 @@ function StocktakeRegister({
         <div>
           <p className="eyebrow">Physical count &amp; reconciliation</p>
           <h2>Stocktake sessions</h2>
-          <p className="panel-note">Capture a physical count by location, SKU, and batch. A separate authorized user posts the resulting ledger variances.</p>
+          <p className="panel-note">Open a session, count by location and batch, then submit for an independent review. Approval posts the variances to the stock ledger.</p>
         </div>
-        <button className="primary-button" disabled={locations.every((location) => location.status !== 'ACTIVE')} onClick={() => { setError(''); setDialog({ kind: 'open' }); }} type="button">
+        {canManage && <button className="primary-button" disabled={locations.every((location) => location.status !== 'ACTIVE')} onClick={() => { setError(''); setDialog({ kind: 'open' }); }} type="button">
           <Icon name="inventory" /> Open stocktake
-        </button>
+        </button>}
       </div>
       {error ? <p className="business-dialog-error" role="alert"><Icon name="alert" /> {error}</p> : null}
       {sessions.length === 0 ? (
         <EmptyState icon="inventory" title="No stocktakes recorded" detail="Open a stocktake for one or more active locations to start recording physical quantities." />
       ) : (
         <div className="stocktake-session-list">
-          {sessions.map((session) => (
+          {sessions.map((session) => {
+            const actions = session.actions ?? [];
+            const underReview = session.status === 'REVIEW';
+            const showVariances = ['REVIEW', 'POSTED', 'CLOSED'].includes(session.status);
+            return (
             <article className="stocktake-session-card" key={session.id}>
               <header>
                 <div>
                   <strong>{session.document_number || session.branch_name}</strong>
                   <small>{session.branch_name} · {titleCase(session.scope)} · Opened {formatDate(session.created_at)}</small>
                 </div>
-                <span className={`status-badge ${session.status === 'OPEN' ? 'status-warning' : 'status-active'}`}><i />{titleCase(session.status)}</span>
+                <span className={`status-badge ${['OPEN', 'REVIEW'].includes(session.status) ? 'status-warning' : 'status-active'}`}><i />{underReview ? 'Awaiting review' : titleCase(session.status)}</span>
               </header>
               <div className="stocktake-session-meta">
                 <span>{session.locations.length} location{session.locations.length === 1 ? '' : 's'}</span>
                 <span>{session.counts.length} count{session.counts.length === 1 ? '' : 's'}</span>
                 <span>{session.created_by_username ? `Opened by ${session.created_by_username}` : 'Operator recorded'}</span>
+                {session.submitted_by_username && session.submitted_at ? <span>Submitted by {session.submitted_by_username}</span> : null}
                 {session.approved_by_username ? <span>Posted by {session.approved_by_username}</span> : null}
               </div>
+              {session.review_note && <p className="panel-note">Reviewer note: {session.review_note}</p>}
+              {session.posting_reason && <p className="panel-note">Approval evidence: {session.posting_reason}</p>}
+              {session.cancellation_reason && <p className="panel-note">Cancellation reason: {session.cancellation_reason}</p>}
               {session.counts.length ? (
                 <div className="table-scroll stocktake-count-table">
                   <table>
-                    <thead><tr><th>Location</th><th>SKU / Batch</th><th>Expected</th><th>Counted</th><th>Variance</th><th>Reason / evidence</th><th>Exceptions</th></tr></thead>
+                    <thead><tr><th>Location</th><th>SKU / Batch</th>{showVariances && <th>Expected</th>}<th>Counted</th>{showVariances && <th>Variance</th>}<th>Reason / evidence</th>{actions.includes('COUNT') && <th>Corrections</th>}</tr></thead>
                     <tbody>{session.counts.map((count) => (
                       <tr key={count.id}>
                         <td>{count.location_name}</td>
                         <td><strong>{count.sku_name || count.sku_code}</strong><small className="row-detail">{count.sku_code} · {count.batch_number || 'No batch'}</small></td>
-                        <td>{count.expected_quantity}</td>
-                        <td>{count.counted_quantity ?? '—'}</td>
-                        <td><strong>{count.variance ?? '—'}</strong></td>
+                        {showVariances && <td>{count.expected_quantity ?? '—'}</td>}
+                        <td>{count.counted_quantity ?? '—'}{count.unit ? ` ${count.unit}` : ''}</td>
+                        {showVariances && <td><strong>{count.voided ? '—' : count.variance ?? '—'}</strong></td>}
                         <td><small>{count.voided ? `Voided: ${count.void_reason}` : count.reason || '—'}{count.recount ? ` · first ${count.first_count}, recount ${count.recount}` : ''}</small></td>
-                        <td>{session.status === 'OPEN' && !count.voided && count.updated_at ? <><button className="secondary-button" type="button" onClick={() => { setException({ session, action: 'recount', countId: count.id }); setRecountQuantity(''); setExceptionReason(''); }}>Recount</button><button className="secondary-button" type="button" onClick={() => { setException({ session, action: 'void-count', countId: count.id }); setExceptionReason(''); }}>Void count</button></> : null}</td>
+                        {actions.includes('COUNT') && <td>{!count.voided && count.updated_at ? <><button className="secondary-button" type="button" onClick={() => { setException({ session, action: 'recount', countId: count.id }); setRecountQuantity(''); setExceptionReason(''); }}>Recount</button><button className="secondary-button" type="button" onClick={() => { setException({ session, action: 'void-count', countId: count.id }); setExceptionReason(''); }}>Void count</button></> : null}</td>}
                       </tr>
                     ))}</tbody>
                   </table>
                 </div>
               ) : <p className="stocktake-empty-counts">No physical counts recorded yet.</p>}
-              {session.status === 'OPEN' ? (
+              {session.status === 'OPEN' || showVariances ? (
                 <footer>
-                  {session.completeness && <p className="panel-note">{session.completeness.counted_lines} / {session.completeness.required_lines} scoped stock lines counted. {session.completeness.missing_lines.length} missing. {session.completeness.unconfirmed_empty_location_ids.length} apparently empty locations still need physical confirmation.</p>}
+                  {session.completeness && <p className="panel-note">{session.scope === 'FULL'
+                    ? `${session.completeness.counted_lines} of ${session.completeness.required_lines} required lines counted. ${session.completeness.unconfirmed_empty_location_ids.length} locations need empty confirmation.`
+                    : `${session.completeness.counted_lines} physical count lines recorded.`}</p>}
                   {session.scope === 'FULL' && session.completeness?.snapshot_available === false && <p className="inline-alert" role="status">This older session has no reliable opening scope snapshot. Cancel and reopen a full stocktake; historical coverage must not be guessed.</p>}
-                  {session.completeness?.missing_lines.length ? <details><summary>Outstanding physical count lines</summary><ul>{session.completeness.missing_lines.map((line) => <li key={`${line.location_id}-${line.sku_id}-${line.batch_id}`}>{line.location_name} · {line.sku_code} {line.sku_name} · {line.batch_number || 'No tracked batch'}</li>)}</ul></details> : null}
-                  {session.completeness?.unconfirmed_empty_location_ids.map((id) => <button className="secondary-button" type="button" key={id} onClick={() => { setException({ session, action: 'confirm-empty-location', locationId: id }); setExceptionReason(''); }}>Confirm physically empty: {locations.find((location) => location.id === id)?.name ?? id}</button>)}
-                  <button className="secondary-button" onClick={() => { setError(''); setDialog({ kind: 'count', session }); }} type="button">Record physical count</button>
-                  <button className="secondary-button" type="button" onClick={() => { void downloadInventoryCountTemplate(session.id, tenantId).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Could not download count sheet.')); }}>Download blind count sheet</button>
-                  <button className="secondary-button" type="button" onClick={() => setUploadSession(session)}>Upload completed counts</button>
-                  <button className="secondary-button" type="button" onClick={() => { setException({ session, action: 'cancel' }); setExceptionReason(''); }}>Cancel session</button>
-                  <button className="primary-button" disabled={(!session.counts.some((count) => !count.voided) && !(session.scope === 'FULL' && session.completeness?.complete)) || Boolean(busySession) || session.scope === 'FULL' && !session.completeness?.complete} onClick={() => void postVariances(session)} type="button">
-                    {busySession === session.id ? 'Posting…' : 'Post variances'}
-                  </button>
+                  {session.completeness?.missing_lines.length ? <details><summary>Outstanding physical count lines</summary><ul>{session.completeness.missing_lines.map((line) => <li key={`${line.location_id}-${line.sku_id}-${line.batch_id}`}>{line.location_name} · {line.sku_code} {line.sku_name} · {line.batch_number || 'No tracked batch'} {actions.includes('COUNT') && <button className="secondary-button" type="button" onClick={() => setDialog({ kind: 'count', session, line })}>Count this line</button>}</li>)}</ul></details> : null}
+                  {actions.includes('COUNT') && <>
+                    {session.completeness?.unconfirmed_empty_location_ids.map((id) => <button className="secondary-button" type="button" key={id} onClick={() => { setException({ session, action: 'confirm-empty-location', locationId: id }); setExceptionReason(''); }}>Confirm physically empty: {locations.find((location) => location.id === id)?.name ?? id}</button>)}
+                    <button className="secondary-button" onClick={() => { setError(''); setDialog({ kind: 'count', session }); }} type="button">Record physical count</button>
+                    <button className="secondary-button" type="button" onClick={() => { void downloadInventoryCountTemplate(session.id, tenantId).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Could not download count sheet.')); }}>Download blind count sheet</button>
+                    <button className="secondary-button" type="button" onClick={() => setUploadSession(session)}>Upload completed counts</button>
+                  </>}
+                  {showVariances && <button className="secondary-button" type="button" onClick={() => { void downloadStocktakeReport(session.id, tenantId).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Could not download reconciliation report.')); }}>Download reconciliation report</button>}
+                  {actions.includes('RETURN') && <button className="secondary-button" type="button" onClick={() => { setException({ session, action: 'return-to-counting' }); setExceptionReason(''); setError(''); }}>Return to counting</button>}
+                  {actions.includes('CANCEL') && <button className="secondary-button" type="button" onClick={() => { setException({ session, action: 'cancel' }); setExceptionReason(''); }}>Cancel session</button>}
+                  {actions.includes('SUBMIT') && <button className="primary-button" disabled={!session.completeness?.complete || Boolean(busySession)} onClick={() => void submitReview(session)} type="button">Submit for review</button>}
+                  {underReview && !actions.includes('POST') && <p className="panel-note">A separate inventory manager must approve and post these counts.</p>}
+                  {actions.includes('POST') && <button className="primary-button" disabled={!session.completeness?.complete || Boolean(busySession)} onClick={() => { setException({ session, action: 'post' }); setExceptionReason(''); setError(''); }} type="button">Approve and post</button>}
                 </footer>
               ) : null}
             </article>
-          ))}
+          ); })}
         </div>
       )}
       {uploadSession && <CountSheetUpload path={`/api/inventory/stocktakes/${uploadSession.id}/upload-counts/`} csrfToken={csrfToken} tenantId={tenantId} onClose={() => setUploadSession(null)} onSaved={() => { setUploadSession(null); void onChanged('Physical counts recorded. Independent approval is required to post variances.'); }} />}
-      {exception && createPortal(<IntakeModal title={titleCase(exception.action.replaceAll('-', ' '))} busy={Boolean(busySession)} onClose={() => setException(null)}><p className="panel-note">Original observations remain auditable. Recounts require a fresh physical observation.</p><form onSubmit={(event) => void saveException(event)}><fieldset disabled={Boolean(busySession)} style={{ border: 0 }}>
+      {exception && createPortal(<IntakeModal title={exception.action === 'post' ? 'Approve and post stocktake' : titleCase(exception.action.replaceAll('-', ' '))} busy={Boolean(busySession)} onClose={() => setException(null)}><p className="panel-note">{exception.action === 'post' ? 'Approval posts the reviewed variances to the stock ledger.' : 'Original observations remain auditable. Recounts require a fresh physical observation.'}</p><form onSubmit={(event) => void saveException(event)}><fieldset disabled={Boolean(busySession)} style={{ border: 0 }}>
         {exception.action === 'recount' && <label className="business-field">New physical count<input required type="number" min="0" step="0.0001" value={recountQuantity} onChange={(event) => setRecountQuantity(event.target.value)} /></label>}
         <label className="business-field">Required reason / evidence<textarea required maxLength={1000} value={exceptionReason} onChange={(event) => setExceptionReason(event.target.value)} /></label>
-        {error && <p className="business-dialog-error" role="alert">{error}</p>}<footer><button className="secondary-button" type="button" onClick={() => setException(null)}>Close</button><button className="primary-button" type="submit">Record audited exception</button></footer>
+        {error && <p className="business-dialog-error" role="alert">{error}</p>}<footer><button className="secondary-button" type="button" onClick={() => setException(null)}>Close</button><button className="primary-button" type="submit">{exception.action === 'post' ? 'Post reviewed variances' : 'Record decision'}</button></footer>
       </fieldset></form></IntakeModal>, document.body)}
       {dialog?.kind === 'open' ? (
         <OpenStocktakeDialog
@@ -2146,6 +2182,7 @@ function StocktakeRegister({
             await onChanged(`Count recorded for ${session.document_number || session.branch_name}.`);
           }}
           session={dialog.session}
+          initialLine={dialog.line}
           skus={skus}
           tenantId={tenantId}
         />
@@ -2220,6 +2257,7 @@ function OpenStocktakeDialog({
 function RecordStocktakeCountDialog({
   batches,
   csrfToken,
+  initialLine,
   locations,
   onClose,
   onSaved,
@@ -2229,6 +2267,7 @@ function RecordStocktakeCountDialog({
 }: {
   readonly batches: readonly HQInventoryBatchItem[];
   readonly csrfToken: string;
+  readonly initialLine: StocktakeLine | undefined;
   readonly locations: readonly HQInventoryLocationItem[];
   readonly onClose: () => void;
   readonly onSaved: (session: HQStocktakeSession) => Promise<void>;
@@ -2237,17 +2276,17 @@ function RecordStocktakeCountDialog({
   readonly tenantId: string;
 }) {
   const allowedLocations = locations.filter((location) => session.locations.includes(location.id));
-  const [locationId, setLocationId] = useState(allowedLocations[0]?.id ?? '');
-  const [skuId, setSkuId] = useState(skus[0]?.id ?? '');
-  const [batchId, setBatchId] = useState('');
+  const [locationId, setLocationId] = useState(initialLine?.location_id ?? allowedLocations[0]?.id ?? '');
+  const [skuId, setSkuId] = useState(initialLine?.sku_id ?? '');
+  const [batchId, setBatchId] = useState(initialLine?.batch_id ?? '');
   const [quantity, setQuantity] = useState('');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const skuBatches = batches.filter((batch) => batch.sku === skuId);
+  const selectedSku = skus.find((sku) => sku.id === skuId);
+  const stockUnit = selectedSku?.sales_unit;
   const alreadyCounted = session.counts.some((count) => !count.voided && count.location === locationId && count.sku === skuId && (count.batch ?? '') === batchId);
-
-  useEffect(() => setBatchId(''), [skuId]);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -2268,13 +2307,13 @@ function RecordStocktakeCountDialog({
           {error ? <p className="business-dialog-error" role="alert"><Icon name="alert" /> {error}</p> : null}
           <div className="stocktake-form-grid">
             <label className="business-field"><span>Location</span><select onChange={(event) => setLocationId(event.target.value)} required value={locationId}>{allowedLocations.map((location) => <option key={location.id} value={location.id}>{location.name}</option>)}</select></label>
-            <label className="business-field"><span>SKU</span><select onChange={(event) => setSkuId(event.target.value)} required value={skuId}><option value="">Select SKU</option>{skus.map((sku) => <option key={sku.id} value={sku.id}>{sku.sku_code} · {sku.display_name}</option>)}</select></label>
-            <label className="business-field"><span>Batch</span><select onChange={(event) => setBatchId(event.target.value)} value={batchId}><option value="">No batch / untracked stock</option>{skuBatches.map((batch) => <option key={batch.id} value={batch.id}>{batch.manufacturer_batch_number}</option>)}</select></label>
-            <label className="business-field"><span>Counted quantity</span><input min="0" onChange={(event) => setQuantity(event.target.value)} required step="0.0001" type="number" value={quantity} /></label>
+            <label className="business-field"><span>SKU</span><select onChange={(event) => { setSkuId(event.target.value); setBatchId(''); }} required value={skuId}><option value="">Select SKU</option>{skus.filter((sku) => sku.product_kind !== 'SERVICE').map((sku) => <option key={sku.id} value={sku.id}>{sku.sku_code} · {sku.display_name}{sku.status !== 'ACTIVE' ? ` (${titleCase(sku.status)})` : ''}</option>)}</select></label>
+            <label className="business-field"><span>Batch</span><select required={selectedSku?.batch_tracking_required} onChange={(event) => setBatchId(event.target.value)} value={batchId}><option value="">{selectedSku?.batch_tracking_required ? 'Select actual batch' : 'No batch / untracked stock'}</option>{skuBatches.map((batch) => <option key={batch.id} value={batch.id}>{batch.manufacturer_batch_number}{batch.expiry_date ? ` · expires ${batch.expiry_date}` : ''}</option>)}</select></label>
+            <label className="business-field"><span>Counted quantity{stockUnit ? ` (${stockUnit})` : ''}</span><input min="0" onChange={(event) => setQuantity(event.target.value)} required step="0.0001" type="number" value={quantity} /></label>
             <label className="business-field stocktake-reference-field"><span>Count note / reason</span><input maxLength={1000} onChange={(event) => setReason(event.target.value)} placeholder="Optional explanation for a variance" value={reason} /></label>
           </div>
           {alreadyCounted ? <p className="inline-alert" role="status">This SKU and batch already have a count at this location. Select another item or batch.</p> : <p className="business-dialog-confirm"><Icon name="shield" /> Record each SKU and batch separately at every selected location. Posting requires a different authorized user from the opener and counters.</p>}
-          <footer><button className="secondary-button" disabled={busy} onClick={onClose} type="button">Cancel</button><button className="primary-button" disabled={busy || !locationId || !skuId || !quantity || alreadyCounted} type="submit">{busy ? 'Saving…' : 'Save physical count'}</button></footer>
+          <footer><button className="secondary-button" disabled={busy} onClick={onClose} type="button">Cancel</button><button className="primary-button" disabled={busy || !locationId || !skuId || !quantity || alreadyCounted || !!selectedSku?.batch_tracking_required && !batchId} type="submit">{busy ? 'Saving…' : 'Save physical count'}</button></footer>
         </form>
   </IntakeModal>, document.body);
 }
@@ -2392,7 +2431,7 @@ export function StockTransfersTab({
                     </small>
                   </td>
                   <td><small>{transfer.requested_by_username || 'System'}</small></td>
-                  <td><StatusBadge value={transfer.status} /></td>
+                  <td><StatusBadge value={transfer.status} />{transfer.decision_reason && <small className="row-detail">{transfer.decision_reason}{transfer.decided_by_username ? ` · ${transfer.decided_by_username}` : ''}</small>}</td>
                   <td>
                     <small>
                       {transfer.dispatch_timestamp ? `Dispatched ${formatDate(transfer.dispatch_timestamp)}` : 'Not dispatched'}
@@ -2405,6 +2444,8 @@ export function StockTransfersTab({
                         Approve
                       </button>
                     ) : null}
+                    {transfer.allowed_decisions?.includes('REJECT') && <button className="secondary-button" onClick={() => onDialog({ kind: 'reject', transfer })} type="button">Reject</button>}
+                    {transfer.allowed_decisions?.includes('CANCEL') && <button className="secondary-button" onClick={() => onDialog({ kind: 'cancel', transfer })} type="button">Cancel transfer</button>}
                     {transfer.status === 'APPROVED' ? (
                       <button className="primary-button" onClick={() => onDialog({ kind: 'dispatch', transfer })} type="button">
                         Dispatch
@@ -2483,6 +2524,7 @@ export function StockTransferDialog({
     (balance) => balance.location === location.id && Number(balance.available) > 0,
   ))?.id ?? activeLocations[0]?.id ?? '';
   const [transferNumber, setTransferNumber] = useState(() => newTransferReference('TRF'));
+  const [receiptKey] = useState(() => newTransferReference('RCV'));
   const [sourceLocation, setSourceLocation] = useState(initialSource);
   const [destinationLocation, setDestinationLocation] = useState(
     activeLocations.find((location) => location.id !== initialSource)?.id ?? '',
@@ -2671,8 +2713,13 @@ export function StockTransferDialog({
         await onSaved(`Transfer ${dialog.transfer.transfer_number} dispatched by FEFO allocation.`);
         return;
       }
+      if (dialog.kind === 'reject' || dialog.kind === 'cancel') {
+        await decideStockTransfer(dialog.transfer.id, dialog.kind, reason.trim(), tenantId, csrfToken);
+        await onSaved(`Transfer ${dialog.transfer.transfer_number} ${dialog.kind === 'reject' ? 'rejected' : 'cancelled'}.`);
+        return;
+      }
       const payload: HQStockTransferReceipt = {
-        idempotency_key: newTransferReference('RCV'),
+        idempotency_key: receiptKey,
         lines: receiptLines
           .filter((line) => Number(line.quantity) + Number(line.damaged) > 0)
           .map((line) => ({
@@ -2692,21 +2739,11 @@ export function StockTransferDialog({
     }
   };
 
-  const title = dialog.kind === 'create'
-    ? 'Create stock transfer'
-    : dialog.kind === 'approve'
-      ? 'Approve stock transfer'
-      : dialog.kind === 'dispatch'
-        ? 'Dispatch stock transfer'
-        : 'Receive stock transfer';
+  const title = `${titleCase(dialog.kind)} stock transfer`;
   const transfer = dialog.kind === 'create' ? null : dialog.transfer;
-  const submitLabel = dialog.kind === 'create'
-    ? 'Submit transfer'
-    : dialog.kind === 'approve'
-      ? 'Approve transfer'
-      : dialog.kind === 'dispatch'
-        ? 'Allocate & dispatch'
-        : 'Post receipt';
+  const submitLabel = { create: 'Submit transfer', approve: 'Approve transfer', dispatch: 'Allocate & dispatch',
+    receive: 'Post receipt', reject: 'Reject transfer', cancel: 'Cancel transfer' }[dialog.kind];
+  const decisionRequired = dialog.kind === 'reject' || dialog.kind === 'cancel';
   const receiptInvalid = dialog.kind === 'receive' && (
     receiptLines.length === 0
     || receiptLines.every((line) => Number(line.quantity) + Number(line.damaged) <= 0)
@@ -2747,9 +2784,11 @@ export function StockTransferDialog({
               ? 'The requester cannot approve their own transfer. Your identity is retained in the custody trail.'
               : dialog.kind === 'dispatch'
                 ? 'Dispatch allocates released stock by earliest expiry and posts immutable TRANSFER_OUT ledger entries.'
-                : 'Receipt posts accepted stock to destination custody and damaged stock to its controlled holding location.'}
+                : decisionRequired ? 'The decision and reason are recorded against the original request.'
+                  : 'Receipt posts accepted stock to destination custody and damaged stock to its controlled holding location.'}
         </p>
         <form onSubmit={(event) => void submit(event)}>
+          {decisionRequired && <label className="business-field"><span>Decision reason</span><textarea required maxLength={1000} value={reason} onChange={(event) => setReason(event.target.value)} /></label>}
           {dialog.kind === 'create' ? (
             createBlockers.length ? (
               <section aria-labelledby="stock-transfer-setup-title" className="stock-transfer-prerequisites" role="status">
@@ -2995,7 +3034,7 @@ export function StockTransferDialog({
             <button className="secondary-button" disabled={busy} onClick={onClose} type="button">Cancel</button>
             <button
               className="primary-button"
-              disabled={busy || receiptInvalid || createBlockers.length > 0}
+              disabled={busy || receiptInvalid || createBlockers.length > 0 || decisionRequired && !reason.trim()}
               type="submit"
             >
               {busy ? 'Recording…' : createBlockers.length ? 'Setup required' : submitLabel}

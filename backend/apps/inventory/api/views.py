@@ -28,6 +28,7 @@ from .serializers import (
     InventoryLocationSerializer,
     InventoryReservationSerializer,
     StocktakeCountInputSerializer,
+    StocktakeDecisionInputSerializer,
     StocktakeEmptyLocationInputSerializer,
     StocktakeOpenSerializer,
     StocktakeReasonInputSerializer,
@@ -44,7 +45,7 @@ class InventoryCapabilityPermission(permissions.BasePermission):
         tenant_id = getattr(request, "tenant_id", None) or getattr(request.user, "tenant_id", None)
         capabilities = ("inventory.manage",) if request.method not in permissions.SAFE_METHODS else ("inventory.read", "inventory.manage")
         if request.method not in permissions.SAFE_METHODS and isinstance(view, StockTransferViewSet):
-            operation = {"create": "request", "approve": "approve", "dispatch_transfer": "dispatch", "receive": "receive"}.get(view.action)
+            operation = {"create": "request", "approve": "approve", "reject": "approve", "dispatch_transfer": "dispatch", "receive": "receive"}.get(view.action)
             if operation:
                 capabilities += (f"inventory.transfer.{operation}",)
         return bool(tenant_id and any(request.user.has_capability(capability, tenant_id=tenant_id) for capability in capabilities))
@@ -205,6 +206,7 @@ class StockTransferViewSet(TenantScopedQuerysetMixin, viewsets.ReadOnlyModelView
         "approved_by",
         "dispatched_by",
         "received_by",
+        "decided_by",
     ]
     serializer_class = StockTransferSerializer
     permission_classes = [permissions.IsAuthenticated, InventoryCapabilityPermission]
@@ -356,6 +358,10 @@ class StocktakeViewSet(mixins.CreateModelMixin, TenantScopedQuerysetMixin, views
     serializer_class = StocktakeSessionSerializer
     permission_classes = [permissions.IsAuthenticated, InventoryCapabilityPermission]
 
+    @action(detail=False, methods=["get"], url_path="access")
+    def access(self, request):
+        return Response({"can_manage": request.user.has_capability("inventory.manage", tenant_id=self.tenant_id())})
+
     @action(detail=True, methods=["get"], url_path="count-template")
     def count_template(self, request, pk=None):
         from django.http import HttpResponse
@@ -398,7 +404,7 @@ class StocktakeViewSet(mixins.CreateModelMixin, TenantScopedQuerysetMixin, views
         return (
             super()
             .get_queryset()
-            .select_related("branch", "created_by", "approved_by")
+            .select_related("branch", "created_by", "counted_by", "approved_by")
             .prefetch_related("locations", "counts__sku__package_definition", "counts__location", "counts__batch")
             .order_by("-created_at")
         )
@@ -437,11 +443,10 @@ class StocktakeViewSet(mixins.CreateModelMixin, TenantScopedQuerysetMixin, views
                 locations=locations,
                 scope=values["scope"],
                 creator=request.user,
+                document_number=values.get("document_number", ""),
             )
         except DjangoValidationError as exc:
             raise ValidationError({"detail": list(getattr(exc, "messages", [str(exc)]))}) from exc
-        session.document_number = values.get("document_number", "").strip()
-        session.save(update_fields=["document_number", "updated_at"])
         return Response(self.get_serializer(self._refresh_session(session)).data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=["post"], url_path="counts")
@@ -485,12 +490,50 @@ class StocktakeViewSet(mixins.CreateModelMixin, TenantScopedQuerysetMixin, views
     @action(detail=True, methods=["post"], url_path="post-variances")
     def post_variances(self, request, pk=None):
         self._require_stocktake_authority(request)
+        payload = StocktakeDecisionInputSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
         session = self.get_object()
         try:
-            updated = StocktakeService.post_variances(session=session, approver=request.user)
+            updated = StocktakeService.post_variances(session=session, approver=request.user, **payload.validated_data)
         except DjangoValidationError as exc:
             raise ValidationError({"detail": list(getattr(exc, "messages", [str(exc)]))}) from exc
         return Response(self.get_serializer(self._refresh_session(updated)).data)
+
+    @action(detail=True, methods=["post"], url_path="submit-review")
+    def submit_review(self, request, pk=None):
+        self._require_stocktake_authority(request)
+        try:
+            updated = StocktakeService.submit_for_review(session=self.get_object(), actor=request.user)
+        except DjangoValidationError as exc:
+            raise ValidationError({"detail": exc.messages}) from exc
+        return Response(self.get_serializer(self._refresh_session(updated)).data)
+
+    @action(detail=True, methods=["post"], url_path="return-to-counting")
+    def return_to_counting(self, request, pk=None):
+        self._require_stocktake_authority(request)
+        payload = StocktakeDecisionInputSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        try:
+            updated = StocktakeService.return_to_counting(session=self.get_object(), actor=request.user, **payload.validated_data)
+        except DjangoValidationError as exc:
+            raise ValidationError({"detail": exc.messages}) from exc
+        return Response(self.get_serializer(self._refresh_session(updated)).data)
+
+    @action(detail=True, methods=["get"], url_path="reconciliation-report")
+    def reconciliation_report(self, request, pk=None):
+        from django.http import HttpResponse
+
+        from apps.inventory.count_upload import stocktake_report
+
+        session = self.get_object()
+        try:
+            content = stocktake_report(session)
+        except DjangoValidationError as exc:
+            raise ValidationError({"detail": exc.messages}) from exc
+        response = HttpResponse(content, content_type="text/csv; charset=utf-8")
+        response["Content-Disposition"] = f'attachment; filename="stocktake-reconciliation-{session.pk}.csv"'
+        response["Cache-Control"] = "no-store"
+        return response
 
     def _revise_count(self, request, *, void=False):
         self._require_stocktake_authority(request)

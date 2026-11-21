@@ -24,13 +24,23 @@ it('requires preview of exact tenant counts and invalidates it after selecting a
   expect(button('Save validated counts').disabled).toBe(true);
   await choose('item_id,expected_updated_at,counted_quantity,counted_on\nitem-1,timestamp,0,2026-10-18\n');
   await act(async () => button('Validate counts').click());
-  expect(inventoryCommand).toHaveBeenLastCalledWith('/api/medicines/initial-setup/stocktake-upload/', { rows: [{ item_id: 'item-1', expected_updated_at: 'timestamp', counted_quantity: '0', counted_on: '2026-10-18' }], dry_run: true }, 'csrf', 'tenant-a');
+  expect(inventoryCommand).toHaveBeenLastCalledWith('/api/medicines/initial-setup/stocktake-upload/', { rows: [{ item_id: 'item-1', expected_updated_at: 'timestamp', counted_quantity: '0', counted_on: '2026-10-18', _source_row: '2' }], dry_run: true }, 'csrf', 'tenant-a');
   expect(button('Save validated counts').disabled).toBe(false);
   await choose('item_id,expected_updated_at,counted_quantity,counted_on\nitem-2,timestamp,2,2026-10-18\n');
   expect(button('Save validated counts').disabled).toBe(true);
   await act(async () => button('Validate counts').click());
   await act(async () => button('Save validated counts').click());
   expect(saved).toHaveBeenCalledOnce();
+});
+
+it('previews completed rows from a large opening sheet while preserving its printed row numbers', async () => {
+  vi.mocked(inventoryCommand).mockResolvedValue({ items: 1 });
+  const blank = Array.from({ length: 13161 }, (_, id) => `item-${id},timestamp,,\n`).join('');
+  await choose(`item_id,expected_updated_at,counted_quantity,counted_on\n${blank}counted,timestamp,0,2026-10-18\n`);
+  await act(async () => button('Validate counts').click());
+  expect(inventoryCommand).toHaveBeenCalledWith('/api/medicines/initial-setup/stocktake-upload/', {
+    rows: [{ item_id: 'counted', expected_updated_at: 'timestamp', counted_quantity: '0', counted_on: '2026-10-18', _source_row: '13163' }], dry_run: true,
+  }, 'csrf', 'tenant-a');
 });
 it('keeps the sheet open with server validation errors and prevents apply', async () => {
   vi.mocked(inventoryCommand).mockRejectedValue(new Error('Row 2: manager evidence changed. Download a new sheet.'));

@@ -332,6 +332,8 @@ class StockTransfer(TenantConsistencyMixin, TimestampedModel):
     
     reason = models.TextField(blank=True)
     document_reference = models.CharField(max_length=255, blank=True)
+    decision_reason = models.TextField(blank=True)
+    decided_by = models.ForeignKey("identity.User", on_delete=models.PROTECT, related_name="+", null=True, blank=True)
     
     objects = StrictTenantManager()
     all_objects = models.Manager()
@@ -398,6 +400,10 @@ class StocktakeSession(TenantConsistencyMixin, TimestampedModel):
     # reconstructing their historical scope from today's stock would be unsafe.
     scope_snapshot = models.JSONField(null=True, blank=True, default=None)
     empty_location_confirmations = models.JSONField(default=dict, blank=True)
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    review_note = models.TextField(blank=True)
+    posting_reason = models.TextField(blank=True)
+    posted_coverage = models.JSONField(null=True, blank=True)
     cancellation_reason = models.TextField(blank=True)
     cancelled_by = models.ForeignKey("identity.User", on_delete=models.PROTECT, related_name="+", null=True, blank=True)
     

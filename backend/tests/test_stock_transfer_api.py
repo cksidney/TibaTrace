@@ -9,6 +9,7 @@ from apps.identity.models import Role, User, UserRole
 from apps.inventory.models import (
     InventoryBalance,
     InventoryBatch,
+    InventoryLedgerEntry,
     InventoryLocation,
     StockTransfer,
     StockTransferLine,
@@ -169,6 +170,30 @@ def authenticated_client(user):
     )
     assert response.status_code == 200, response.content
     return client
+
+
+@pytest.mark.django_db
+def test_pre_dispatch_transfer_decisions_preserve_request_and_do_not_move_stock(transfer_world):
+    world = transfer_world
+    requester = authenticated_client(world["requester"])
+    reviewer = authenticated_client(world["approver"])
+    base = "/api/inventory/transfers/"
+    payload = {"source_location": str(world["source_location"].pk), "destination_location": str(world["destination_location"].pk),
+               "reason": "Rebalance branch stock", "lines": [{"sku": str(world["sku"].pk), "quantity": "2"}]}
+    for operation, result in (("reject", "REJECTED"), ("cancel", "CANCELLED")):
+        created = requester.post(base, {**payload, "transfer_number": f"TRF-{result}"}, format="json")
+        assert created.status_code == 201, created.content
+        path = base + created.json()["id"] + "/"
+        decision = {"reason": "Branch demand changed"}
+        if operation == "reject":
+            assert requester.post(path + "reject/", decision, format="json").status_code == 400
+        response = reviewer.post(path + operation + "/", decision, format="json")
+        assert response.status_code == 200, response.content
+        assert response.json()["status"] == result
+        assert response.json()["reason"] == payload["reason"]
+        assert response.json()["decision_reason"] == decision["reason"]
+        assert reviewer.post(path + operation + "/", decision, format="json").status_code == 200
+    assert not InventoryLedgerEntry.all_objects.filter(tenant=world["tenant"], entry_type__startswith="TRANSFER").exists()
 
 
 @pytest.mark.django_db

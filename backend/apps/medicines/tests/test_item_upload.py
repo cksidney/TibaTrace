@@ -20,6 +20,7 @@ from apps.tenancy.models import Tenant
 
 UPLOAD_URL = "/api/medicines/initial-setup/import/"
 TEMPLATE_URL = "/api/medicines/initial-setup/stocktake-template/"
+STARTER_URL = "/api/medicines/initial-setup/starter-item-template/"
 LOCK_URL = "/api/medicines/initial-setup/catalogue-lock/"
 
 
@@ -42,6 +43,46 @@ def post(client, tenant, payload):
 
 def sheet(response):
     return list(csv.DictReader(io.StringIO(response.content.decode("utf-8-sig"))))
+
+
+@pytest.mark.django_db
+def test_shared_starter_csv_can_be_imported_in_full_without_activating_items(upload_data):
+    tenant, _, client, payload = upload_data
+    selector = {"HTTP_X_TENANT_ID": str(tenant.pk), "HTTP_ACCEPT": "text/csv"}
+    assert client.get(STARTER_URL).status_code == 403
+    assert APIClient().get(STARTER_URL, **selector).status_code in (401, 403)
+
+    response = client.get(STARTER_URL, **selector)
+    assert response.status_code == 200
+    assert response["Content-Disposition"] == 'attachment; filename="tibatrace-starter-items-v1.csv"'
+    assert response["Cache-Control"] == "private, no-store"
+    data = b"".join(response.streaming_content)
+    rows = list(csv.DictReader(io.StringIO(data.decode("utf-8-sig"))))
+    assert len({row["item_code"].casefold() for row in rows}) == len(rows) == 13162
+    assert any(row["purchase_unit"] and row["sales_unit"] and row["pack_size"] for row in rows)
+    fields = ("cost_price", "selling_price", "source_quantity", "tax_category", "barcode", "master_catalogue_code", "item_kind")
+    assert all(not row[field] for row in rows for field in fields)
+    assert {"preferred_vendor_code", "supplier_name"}.isdisjoint(rows[0])
+    assert not LegacyCatalogueItem.all_objects.exists()
+
+    payload.update(rows=rows, source_filename="edited-starter-items.csv")
+    preview = post(client, tenant, payload)
+    assert preview.status_code == 200 and preview.data["valid"], preview.data.get("errors", [])[:3]
+    assert preview.data["ready_to_stage"] == 13162
+    assert not LegacyCatalogueItem.all_objects.exists()
+
+    payload["dry_run"] = False
+    applied = post(client, tenant, payload)
+    assert applied.status_code == 200 and applied.data["created"] == 13162
+    assert LegacyCatalogueItem.all_objects.filter(tenant=tenant, review={}, completion={}).count() == 13162
+    assert not CommercialSKU.all_objects.exists()
+    assert not PriceBookEntry.all_objects.exists()
+    assert not InventoryLedgerEntry.all_objects.exists()
+
+    listing = client.get("/api/medicines/initial-setup/", HTTP_X_TENANT_ID=str(tenant.pk))
+    assert listing.status_code == 200
+    assert listing.data["summary"] == dict(total=13162, positive_stock=0, negative_stock=0, details_complete=0, excluded=0)
+    assert len(listing.data["results"]) == 25
 
 
 @pytest.mark.django_db

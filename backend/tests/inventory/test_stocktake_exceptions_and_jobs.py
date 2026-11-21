@@ -1,15 +1,20 @@
+import csv
+import io
 from decimal import Decimal
 from unittest.mock import patch
+from uuid import uuid4
 
 import pytest
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.db import connection, transaction
 from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.audit.models import AuditEvent
 from apps.core.tenant_context import get_current_tenant_id, reset_current_tenant_id, set_current_tenant_id
 from apps.identity.models import Role, User, UserRole
+from apps.inventory.custody_lock import lock_custody
 from apps.inventory.models import (
     InventoryBalance,
     InventoryBatch,
@@ -52,6 +57,32 @@ def record(world, quantity=95):
     return StocktakeService.record_count(session=world["session"], location=world["location"], sku=world["sku"], batch=world["batch"], counted_quantity=quantity, counter=world["opener"])
 
 
+def approve(session, actor):
+    return StocktakeService.post_variances(session=session, approver=actor, reason="Reviewed physical observations",
+                                           expected_updated_at=session.updated_at)
+
+
+@pytest.mark.django_db
+def test_posting_custody_guard_excludes_other_writers_at_only_those_locations():
+    if connection.vendor != "postgresql":
+        pytest.skip("PostgreSQL advisory transaction locks")
+    locked, other_location = uuid4(), uuid4()
+    peer = connection.copy(alias="stocktake-peer")
+    peer.set_autocommit(False)
+    try:
+        with transaction.atomic():
+            lock_custody([locked], posting_stocktake=True)
+            lock_custody([locked])  # The approval transaction can post its own entries.
+            with patch("apps.inventory.custody_lock.connection", peer):
+                with pytest.raises(ValidationError, match="stocktake is posting"):
+                    lock_custody([locked])
+                lock_custody([other_location])
+            with pytest.raises(ValidationError, match="movement is in progress"):
+                lock_custody([other_location], posting_stocktake=True)
+    finally:
+        peer.close()
+
+
 @pytest.mark.django_db
 def test_recount_preserves_first_count_and_new_movement_basis(count_world):
     world = count_world
@@ -64,8 +95,9 @@ def test_recount_preserves_first_count_and_new_movement_basis(count_world):
     assert updated.expected_quantity == 110
     assert updated.variance == -2
     assert updated.counter_id == world["opener"].pk
-    StocktakeService.post_variances(session=world["session"], approver=world["approver"])
-    StocktakeService.post_variances(session=world["session"], approver=world["approver"])
+    review = StocktakeService.submit_for_review(session=world["session"], actor=world["opener"])
+    approve(review, world["approver"])
+    approve(review, world["approver"])
     balance = InventoryBalance.all_objects.get(tenant=world["tenant"], inventory_batch=world["batch"])
     assert balance.on_hand == 108
     updated.refresh_from_db()
@@ -112,31 +144,47 @@ def test_recount_supports_an_unbatched_zero_count_without_locking_a_null_join(co
     )
     assert revised.batch_id is None and revised.counted_quantity == 0 and revised.expected_quantity == 0
     assert StocktakeCountRevision.all_objects.get(count=revised).previous_quantity == 0
+    assert not InventoryBalance.all_objects.filter(tenant=world["tenant"], inventory_batch=None).exists()
+
+
+@pytest.mark.django_db
+def test_discovered_medicine_does_not_become_saleable_through_stocktake(count_world):
+    world = count_world
+    other = InventoryLocation.all_objects.create(tenant=world["tenant"], branch=world["branch"], location_code="OTHER", name="Other store")
+    session = StocktakeService.open_stocktake(tenant=world["tenant"], branch=world["branch"], locations=[other],
+                                              scope="PARTIAL", creator=world["opener"])
+    StocktakeService.record_count(session=session, location=other, sku=world["sku"], batch=world["batch"],
+                                  counted_quantity=4, counter=world["opener"])
+    review = StocktakeService.submit_for_review(session=session, actor=world["opener"])
+    with pytest.raises(ValidationError, match="quarantined adjustment"):
+        approve(review, world["approver"])
+    assert not InventoryBalance.all_objects.filter(tenant=world["tenant"], location=other).exists()
 
 
 @pytest.mark.django_db
 def test_every_count_contributor_is_excluded_from_approval(count_world):
     count = record(count_world)
     StocktakeService.revise_count(session=count_world["session"], count_id=count.pk, actor=count_world["recounter"], reason="Recount", expected_updated_at=count.updated_at, idempotency_key="recount-two", counted_quantity=95)
+    review = StocktakeService.submit_for_review(session=count_world["session"], actor=count_world["opener"])
     for actor in (count_world["opener"], count_world["recounter"]):
         with pytest.raises(ValidationError, match="different authorised operator"):
-            StocktakeService.post_variances(session=count_world["session"], approver=actor)
+            approve(review, actor)
 
 
 @pytest.mark.django_db
 def test_full_stocktake_cannot_post_missing_opening_scope(count_world):
     assert StocktakeService.completeness(count_world["session"])["required_lines"] == 1
     with pytest.raises(ValidationError):
-        StocktakeService.post_variances(session=count_world["session"], approver=count_world["approver"])
+        StocktakeService.submit_for_review(session=count_world["session"], actor=count_world["opener"])
     count = record(count_world)
     StocktakeService.revise_count(session=count_world["session"], count_id=count.pk, actor=count_world["recounter"], reason="Wrong observation", expected_updated_at=count.updated_at, idempotency_key="void-one", void=True)
     assert StocktakeService.completeness(count_world["session"])["complete"] is False
     with pytest.raises(ValidationError):
-        StocktakeService.post_variances(session=count_world["session"], approver=count_world["approver"])
+        StocktakeService.submit_for_review(session=count_world["session"], actor=count_world["opener"])
     new_count = record(count_world, 100)
     assert new_count.pk != count.pk
     assert StocktakeService.completeness(count_world["session"])["complete"] is True
-    StocktakeService.post_variances(session=count_world["session"], approver=count_world["approver"])
+    approve(StocktakeService.submit_for_review(session=count_world["session"], actor=count_world["opener"]), count_world["approver"])
     assert not InventoryLedgerEntry.all_objects.filter(source_document_type="STOCKTAKE").exists()
 
 
@@ -147,11 +195,12 @@ def test_empty_full_location_needs_explicit_physical_confirmation(count_world):
     session = StocktakeService.open_stocktake(tenant=world["tenant"], branch=world["branch"], locations=[empty], scope="FULL", creator=world["opener"])
     assert StocktakeService.completeness(session)["unconfirmed_empty_location_ids"] == [str(empty.pk)]
     with pytest.raises(ValidationError):
-        StocktakeService.post_variances(session=session, approver=world["approver"])
+        StocktakeService.submit_for_review(session=session, actor=world["opener"])
     session = StocktakeService.confirm_empty_location(session=session, location_id=empty.pk, actor=world["recounter"], reason="Shelves physically inspected; no stock")
+    session = StocktakeService.submit_for_review(session=session, actor=world["opener"])
     with pytest.raises(ValidationError, match="different authorised operator"):
-        StocktakeService.post_variances(session=session, approver=world["recounter"])
-    result = StocktakeService.post_variances(session=session, approver=world["approver"])
+        approve(session, world["recounter"])
+    result = approve(session, world["approver"])
     assert result.status == StocktakeSession.Status.POSTED
 
 
@@ -160,13 +209,14 @@ def test_legacy_full_session_is_not_silently_certified(count_world):
     record(count_world)
     StocktakeSession.all_objects.filter(pk=count_world["session"].pk).update(scope_snapshot=None)
     with pytest.raises(ValidationError, match="Pre-snapshot"):
-        StocktakeService.post_variances(session=count_world["session"], approver=count_world["approver"])
+        StocktakeService.submit_for_review(session=count_world["session"], actor=count_world["opener"])
 
 
 @pytest.mark.django_db
 def test_full_stocktake_requires_new_batches_received_after_opening(count_world):
     world = count_world
     record(world, 100)
+    review = StocktakeService.submit_for_review(session=world["session"], actor=world["opener"])
     new_batch = InventoryBatch.all_objects.create(tenant=world["tenant"], sku=world["sku"], manufactured_product=world["sku"].manufactured_product,
                                                 manufacturer_batch_number="ARRIVAL-AFTER-OPENING", expiry_date=timezone.localdate() + timezone.timedelta(days=50))
     InventoryLedgerService.post_entry(tenant=world["tenant"], branch=world["branch"], location=world["location"], sku=world["sku"], inventory_batch=new_batch,
@@ -176,9 +226,73 @@ def test_full_stocktake_requires_new_batches_received_after_opening(count_world)
     assert completeness["complete"] is False
     assert completeness["missing_lines"][0]["added_after_opening"] is True
     with pytest.raises(ValidationError, match="every opening-scope"):
-        StocktakeService.post_variances(session=world["session"], approver=world["approver"])
+        approve(review, world["approver"])
+    StocktakeService.return_to_counting(session=review, actor=world["approver"], expected_updated_at=review.updated_at, reason="Count newly received batch")
     StocktakeService.record_count(session=world["session"], location=world["location"], sku=world["sku"], batch=new_batch, counted_quantity=10, counter=world["opener"])
     assert StocktakeService.completeness(world["session"])["complete"] is True
+
+
+@pytest.mark.django_db
+def test_stocktake_api_blind_count_review_post_and_reconciliation_report(count_world):
+    world = count_world
+    count = record(world)
+    client = APIClient()
+    client.force_login(world["opener"])
+    path = f"/api/inventory/stocktakes/{world['session'].pk}/"
+    opened = client.get(path).json()
+    assert opened["counts"][0]["expected_quantity"] is None
+    assert opened["counts"][0]["variance"] is None
+    assert client.get(path + "reconciliation-report/").status_code == 400
+    assert client.post(path + "post-variances/", {"reason": "Reviewed", "expected_updated_at": opened["updated_at"]}, format="json").status_code == 400
+
+    response = client.post(path + "submit-review/", {}, format="json")
+    assert response.status_code == 200, response.content
+    review = response.json()
+    assert review["status"] == "REVIEW" and review["counts"][0]["expected_quantity"] == "100.0000"
+    assert review["counts"][0]["variance"] == "-5.0000"
+    assert "POST" not in review["actions"]
+    assert client.get(path + "count-template/").status_code == 400
+    with pytest.raises(ValidationError, match="not open"):
+        record(world)
+    decision = {"reason": "Checked the count and confirmed missing units", "expected_updated_at": review["updated_at"]}
+    assert client.post(path + "post-variances/", decision, format="json").status_code == 400
+    client.force_login(world["approver"])
+    assert "POST" in client.get(path).json()["actions"]
+    response = client.post(path + "post-variances/", decision, format="json")
+    assert response.status_code == 200, response.content
+    assert response.json()["status"] == "POSTED"
+    assert client.post(path + "post-variances/", decision, format="json").status_code == 200
+    entries = InventoryLedgerEntry.all_objects.filter(source_document_type="STOCKTAKE", source_line_id=str(count.pk))
+    entry = entries.get()
+    assert entry.base_quantity_delta == -5 and entry.notes == decision["reason"]
+    report = client.get(path + "reconciliation-report/")
+    row, = csv.DictReader(io.StringIO(report.content.decode("utf-8-sig")))
+    assert row["ledger_entry_id"] == str(entry.pk) and row["variance"] == "-5.0000"
+    assert row["approval_reason"] == decision["reason"]
+
+
+@pytest.mark.django_db
+def test_movements_with_same_ending_balance_require_a_fresh_count(count_world):
+    world = count_world
+    count = record(world, 100)
+    review = StocktakeService.submit_for_review(session=world["session"], actor=world["opener"])
+    world["receive"](5, "receipt-after-count")
+    InventoryLedgerService.post_entry(
+        tenant=world["tenant"], branch=world["branch"], location=world["location"], sku=world["sku"], inventory_batch=world["batch"],
+        entry_type=InventoryLedgerEntry.EntryType.ISSUE, quantity_delta=-5, unit="tablet", base_quantity_delta=-5,
+        effective_timestamp=timezone.now(), source_document_type="TEST", source_document_id="offset-issue", idempotency_key="offset-issue",
+    )
+    with pytest.raises(ValidationError, match="Stock moved after counting"):
+        approve(review, world["approver"])
+    count.refresh_from_db()
+    assert count.final_approved_count is None
+    StocktakeService.return_to_counting(session=review, actor=world["approver"], reason="Receipt and issue occurred", expected_updated_at=review.updated_at)
+    StocktakeService.revise_count(session=review, count_id=count.pk, actor=world["recounter"], reason="Fresh physical count",
+                                 expected_updated_at=count.updated_at, idempotency_key="after-offset", counted_quantity=100)
+    second_review = StocktakeService.submit_for_review(session=review, actor=world["recounter"])
+    with pytest.raises(ValidationError, match="review changed"):
+        approve(review, world["approver"])
+    assert approve(second_review, world["approver"]).status == "POSTED"
 
 
 @pytest.mark.django_db

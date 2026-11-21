@@ -1,12 +1,15 @@
 from decimal import Decimal
+from pathlib import Path
 
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db.models import Count, Q
-from django.http import HttpResponse
+from django.http import FileResponse, HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.text import slugify
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.renderers import JSONRenderer
@@ -20,6 +23,8 @@ from apps.medicines.onboarding_completion import release_opening_setup, stage_op
 from apps.medicines.onboarding_models import LegacyCatalogueImport, LegacyCatalogueItem
 from apps.medicines.onboarding_upload import import_item_upload, opening_stocktake_csv
 from apps.tenancy.models import Tenant
+
+STARTER_ITEM_CATALOGUE = Path(__file__).resolve().parents[1] / "data" / "tibatrace-starter-items-v1.csv"
 
 
 class BatchInput(serializers.Serializer):
@@ -85,14 +90,18 @@ class LegacyItemList(SetupScope):
         if not any(request.user.has_capability(cap, tenant_id=self.tenant_id(request))
                    for cap in ("inventory.manage", "pricing.manage", "catalogue.manage")):
             return Response({"detail": "Catalogue setup authority is required."}, status=403)
-        qs = self.scoped(request).select_related("import_batch")
+        qs = self.scoped(request)
         if request.query_params.get("include_discarded") != "true":
             qs = qs.filter(~Q(review__has_key="discarded") | Q(review__discarded=False))
-        summary_items = list(qs)
-        summary = {"total":len(summary_items), "positive_stock":sum(i.source_quantity > 0 for i in summary_items),
-                   "negative_stock":sum(i.source_quantity < 0 for i in summary_items),
-                   "details_complete":sum(setup_status(i) == "DETAILS_COMPLETE" for i in summary_items),
-                   "excluded":sum(setup_status(i) == "EXCLUDED" for i in summary_items)}
+        summary = qs.aggregate(
+            total=Count("pk"),
+            positive_stock=Count("pk", filter=Q(source_quantity__gt=0)),
+            negative_stock=Count("pk", filter=Q(source_quantity__lt=0)),
+            excluded=Count("pk", filter=Q(review__excluded=True)),
+        )
+        reviewed = qs.exclude(review={}).only("review").iterator()
+        summary["details_complete"] = sum(setup_status(item) == "DETAILS_COMPLETE" for item in reviewed)
+        source_date = qs.order_by("pk").values_list("import_batch__source_date", flat=True).first()
         query = request.query_params.get("q", "").strip()[:200]
         if query:
             qs = qs.filter(Q(source_name__icontains=query) | Q(legacy_code__icontains=query) | Q(proposed_sku_code__icontains=query))
@@ -102,8 +111,7 @@ class LegacyItemList(SetupScope):
             qs = qs.filter(source_quantity__lt=0)
         # Positive stock first. Source row is a stable tie-breaker.
         qs = qs.order_by("-source_quantity", "source_row")
-        page = Paginator(qs, 25).get_page(request.query_params.get("page", 1))
-        first = summary_items[0] if summary_items else None
+        page = Paginator(qs.select_related("import_batch"), 25).get_page(request.query_params.get("page", 1))
         imports = LegacyCatalogueImport.all_objects.filter(tenant_id=self.tenant_id(request)).annotate(item_count=Count("items", filter=~Q(items__review__discarded=True) | ~Q(items__review__has_key="discarded"))).filter(item_count__gt=0).order_by("-created_at", "id")
         return Response({"summary":summary, "count":page.paginator.count, "page":page.number,
                          "pages":page.paginator.num_pages, "can_edit":bool(self.tenant_id(request) and
@@ -112,7 +120,7 @@ class LegacyItemList(SetupScope):
                           request.user.has_capability("catalogue.manage", tenant_id=self.tenant_id(request))),
                          "catalogue_lock":catalogue_lock_state(self.tenant_id(request)) if self.tenant_id(request) else
                           {"is_locked":False, "version":0, "item_count":0, "content_sha256":"", "locked_at":None},
-                         "source_date":first.import_batch.source_date.isoformat() if first else None,
+                         "source_date":source_date.isoformat() if source_date else None,
                          "imports":[{"id":str(batch.pk), "code":batch.code, "source_date":batch.source_date.isoformat(),
                                      "source_filename":batch.provenance.get("source_filename", ""), "item_count":batch.item_count} for batch in imports],
                          "results":[serialise(i) for i in page]})
@@ -184,7 +192,7 @@ class LegacyItemCatalogueLock(SetupScope):
         return Response(catalogue_lock_state(control.tenant_id), headers={"Cache-Control":"no-store"})
 
 
-class LegacyOpeningStocktakeTemplate(SetupScope):
+class CsvSetupDownload(SetupScope):
     renderer_classes = [JSONRenderer]
 
     def perform_content_negotiation(self, request, force=False):
@@ -192,6 +200,21 @@ class LegacyOpeningStocktakeTemplate(SetupScope):
         # CSV attachment request while retaining JSON for permission/API errors.
         return super().perform_content_negotiation(request, force=True)
 
+
+class StarterItemCatalogueDownload(CsvSetupDownload):
+    @extend_schema(responses={(200, "text/csv"): OpenApiTypes.BINARY})
+    def get(self, request):
+        tenant_id = self.tenant_id(request)
+        if tenant_id is None:
+            return Response({"detail": "Select a tenant workspace before downloading the starter item list."}, status=403)
+        assert_setup_access(request.user, tenant_id)
+        response = FileResponse(STARTER_ITEM_CATALOGUE.open("rb"), as_attachment=True,
+                                content_type="text/csv; charset=utf-8")
+        response["Cache-Control"] = "private, no-store"
+        return response
+
+
+class LegacyOpeningStocktakeTemplate(CsvSetupDownload):
     def get(self, request):
         tenant_id = self.tenant_id(request)
         if tenant_id is None:
