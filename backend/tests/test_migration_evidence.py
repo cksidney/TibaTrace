@@ -41,13 +41,6 @@ def test_only_exact_reviewed_commercial_quantity_break_replacement_is_acknowledg
 #: The scalar release migration reference for baseline testing.
 RELEASE_MIGRATION = "backend/apps/platform/migrations/0002_posrelease_client_alignment.py"
 
-#: The full list of migrations this release introduces over the deployed baseline.
-RELEASE_MIGRATIONS = [
-    "backend/apps/identity/migrations/0003_mfacredential.py",
-    "backend/apps/medicines/migrations/0007_tenant_item_catalogue_control.py",
-]
-
-
 def run(new_files: str | None, out: Path, *extra: str) -> subprocess.CompletedProcess:
     env = {
         "PATH": "/usr/bin:/bin:/usr/local/bin",
@@ -238,37 +231,27 @@ def test_recall_acknowledgement_rejects_changed_or_unrelated_operations():
         operations[2].constraint.condition = original_condition
 
 
-def test_git_baseline_matches_the_declared_release_migration():
-    """The inventory input must agree with what Git says the release adds.
-
-    Guards the case where MIGRATIONS.json is populated from a stale or wrong
-    baseline and silently omits a migration that is really in the release.
-    """
-
-    # The deployed baseline moves as releases ship. This test pins the
-    # *mechanism* -- that git and the declared list agree -- not a frozen list,
-    # which went stale the moment the next release added a migration.
+def test_migration_inventory_matches_an_immutable_git_range(tmp_path):
+    # Test generation against known migrations. The release workflow compares
+    # its own immutable source to the actual deployment baseline independently.
     baseline = "27469e1993d85606001787fb058052fe1cb6b4b6"
-    result = subprocess.run(
-        ["git", "diff", "--name-only", "--diff-filter=A", baseline,
-         "--", "backend/apps/*/migrations/*.py"],
+    release = "8c553aa47eace2aa46c2eeb2dfb8c4cd797af2d0"
+    files = subprocess.run(
+        ["git", "diff", "--name-only", "--diff-filter=A", f"{baseline}..{release}",
+         "--", "backend/apps/**/migrations/*.py", ":(exclude)backend/apps/**/migrations/__init__.py"],
         cwd=REPO_ROOT, capture_output=True, text=True,
     )
-    if result.returncode != 0:
-        pytest.skip("baseline commit not present in this checkout")
-    added = [line.strip() for line in result.stdout.splitlines() if line.strip()]
-
-    # Also check untracked migration files if working tree is uncommitted
-    untracked = subprocess.run(
-        ["git", "ls-files", "--others", "--exclude-standard", "--", "backend/apps/*/migrations/*.py"],
-        cwd=REPO_ROOT, capture_output=True, text=True,
-    )
-    if untracked.returncode == 0:
-        for u in untracked.stdout.splitlines():
-            if u.strip() and u.strip() not in added:
-                added.append(u.strip())
-
-    assert sorted(added) == sorted(RELEASE_MIGRATIONS), added
+    if files.returncode != 0:
+        pytest.skip("historical release commits are not present in this checkout")
+    expected = [
+        "backend/apps/identity/migrations/0003_mfacredential.py",
+        "backend/apps/medicines/migrations/0007_tenant_item_catalogue_control.py",
+    ]
+    assert sorted(files.stdout.splitlines()) == expected
+    out = tmp_path / "MIGRATIONS.json"
+    result = run(files.stdout, out)
+    assert result.returncode == 0, result.stderr
+    assert sorted(entry["source_path"] for entry in json.loads(out.read_text())) == expected
 
 
 def test_checkout_constraint_replacement_inventory_preserves_reviewed_removal_evidence(tmp_path):
