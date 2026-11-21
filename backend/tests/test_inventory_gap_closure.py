@@ -144,15 +144,17 @@ def test_count_upload_preview_atomicity_retry_and_no_overwrite(world):
         "reason": "Physical observation",
     }
     assert "expected_quantity" not in stocktake_template(session)
-    upload_counts(session=session, actor=world["operator"], rows=[row], dry_run=True)
+    observation = {"session": session, "actor": world["operator"], "observed_at": timezone.now()}
+    upload_counts(**observation, rows=[row], dry_run=True)
     assert not StocktakeCount.all_objects.filter(session=session).exists()
     with pytest.raises(ValidationError):
-        upload_counts(session=session, actor=world["operator"], rows=[row, {**row, "batch_id": "bad"}], dry_run=False)
+        upload_counts(**observation, rows=[row, {**row, "batch_id": "bad"}], dry_run=False)
     assert not StocktakeCount.all_objects.filter(session=session).exists()
-    assert upload_counts(session=session, actor=world["operator"], rows=[row], dry_run=False)["new_counts"] == 1
-    assert upload_counts(session=session, actor=world["operator"], rows=[row], dry_run=False)["existing_counts"] == 1
+    assert upload_counts(**observation, rows=[row], dry_run=False)["new_counts"] == 1
+    assert StocktakeCount.all_objects.get(session=session).timestamp == observation["observed_at"]
+    assert upload_counts(**observation, rows=[row], dry_run=False)["existing_counts"] == 1
     with pytest.raises(ValidationError, match="recount"):
-        upload_counts(session=session, actor=world["operator"], rows=[{**row, "counted_quantity": "8"}], dry_run=False)
+        upload_counts(**observation, rows=[{**row, "counted_quantity": "8"}], dry_run=False)
     review = StocktakeService.submit_for_review(session=session, actor=world["operator"])
     StocktakeService.post_variances(session=review, approver=reviewer(world), reason="Verified count sheet", expected_updated_at=review.updated_at)
     assert InventoryBalance.all_objects.get(location=world["store"]).on_hand == 7

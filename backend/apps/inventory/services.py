@@ -7,6 +7,7 @@ from django.db import transaction
 from django.db.models import F, Max, Q, Sum
 from django.utils import timezone
 
+from apps.audit.models import AuditEvent
 from apps.audit.service import log_audit
 from apps.inventory.custody_lock import lock_custody
 from apps.inventory.models import (
@@ -1178,7 +1179,7 @@ class StocktakeService:
 
     @staticmethod
     @transaction.atomic
-    def record_count(*, session, location, sku, batch, counted_quantity, counter, reason=""):
+    def record_count(*, session, location, sku, batch, counted_quantity, counter, reason="", observed_at=None):
         StocktakeService._require_authority(session.tenant_id, counter)
         session = StocktakeSession.all_objects.select_for_update().get(tenant_id=session.tenant_id, pk=session.pk)
         if session.status != StocktakeSession.Status.OPEN:
@@ -1231,7 +1232,7 @@ class StocktakeService:
             variance=counted_quantity - expected,
             reason=str(reason or "").strip(),
             counter=counter,
-            timestamp=timezone.now()
+            timestamp=observed_at or timezone.now(),
         )
         log_audit(
             tenant_id=session.tenant_id,
@@ -1376,6 +1377,10 @@ class StocktakeService:
             or StocktakeCount.all_objects.filter(tenant_id=session.tenant_id, session=session, counter=actor).exists()
             or StocktakeCountRevision.all_objects.filter(tenant_id=session.tenant_id, count__session=session, actor=actor).exists()
             or any(item["actor_id"] == str(actor.pk) for item in session.empty_location_confirmations.values())
+            or AuditEvent.all_objects.filter(
+                tenant_id=session.tenant_id, model_name="StocktakeSession", object_id=str(session.pk),
+                action="INVENTORY_STOCKTAKE_SUBMITTED", actor_id=actor.pk, outcome="SUCCESS",
+            ).exists()
         )
 
     @staticmethod

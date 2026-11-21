@@ -384,6 +384,7 @@ class StocktakeViewSet(mixins.CreateModelMixin, TenantScopedQuerysetMixin, views
         from apps.inventory.count_upload import upload_counts
         class Input(serializers.Serializer):
             rows = serializers.ListField(child=serializers.DictField(), min_length=1, max_length=5000)
+            observed_at = serializers.DateTimeField()
             dry_run = serializers.BooleanField(default=True)
         payload = Input(data=request.data)
         payload.is_valid(raise_exception=True)

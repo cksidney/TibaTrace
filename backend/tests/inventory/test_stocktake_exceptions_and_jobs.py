@@ -172,6 +172,41 @@ def test_every_count_contributor_is_excluded_from_approval(count_world):
 
 
 @pytest.mark.django_db
+def test_earlier_submitter_cannot_approve_another_users_resubmission(count_world):
+    world = count_world
+    record(world)
+    review = StocktakeService.submit_for_review(session=world["session"], actor=world["recounter"])
+    reopened = StocktakeService.return_to_counting(
+        session=review, actor=world["approver"], reason="Verify the written evidence", expected_updated_at=review.updated_at,
+    )
+    review = StocktakeService.submit_for_review(session=reopened, actor=world["opener"])
+    assert StocktakeService.is_participant(review, world["recounter"])
+    with pytest.raises(ValidationError, match="different authorised operator"):
+        approve(review, world["recounter"])
+    assert approve(review, world["approver"]).status == StocktakeSession.Status.POSTED
+
+
+@pytest.mark.django_db
+def test_stocktake_csv_requires_observation_time_and_rechecks_movement_on_apply(count_world):
+    world = count_world
+    client = APIClient()
+    client.force_login(world["opener"])
+    path = f"/api/inventory/stocktakes/{world['session'].pk}/upload-counts/"
+    row = {
+        "session_id": str(world["session"].pk), "location_id": str(world["location"].pk),
+        "sku_id": str(world["sku"].pk), "batch_id": str(world["batch"].pk), "counted_quantity": "95", "_source_row": "15",
+    }
+    assert client.post(path, {"rows": [row]}, format="json").status_code == 400
+    payload = {"rows": [row], "observed_at": timezone.now().isoformat(), "dry_run": True}
+    assert client.post(path, payload, format="json").status_code == 200
+    world["receive"](5, "movement-after-physical-observation")
+    response = client.post(path, {**payload, "dry_run": False}, format="json")
+    assert response.status_code == 400
+    assert "Row 15: stock moved after the declared observation time" in str(response.json())
+    assert not StocktakeCount.all_objects.filter(session=world["session"]).exists()
+
+
+@pytest.mark.django_db
 def test_full_stocktake_cannot_post_missing_opening_scope(count_world):
     assert StocktakeService.completeness(count_world["session"])["required_lines"] == 1
     with pytest.raises(ValidationError):

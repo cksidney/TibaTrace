@@ -49,3 +49,29 @@ it('keeps the sheet open with server validation errors and prevents apply', asyn
   expect(document.body.textContent).toContain('manager evidence changed');
   expect(button('Save validated counts').disabled).toBe(true); expect(saved).not.toHaveBeenCalled();
 });
+
+it('requires the physical observation time for a recurring count and revalidates after it changes', async () => {
+  const path = '/api/inventory/stocktakes/session-one/upload-counts/';
+  act(() => root.render(<CountSheetUpload path={path} csrfToken="csrf" tenantId="tenant-a" onClose={vi.fn()} onSaved={saved} />));
+  vi.mocked(inventoryCommand).mockResolvedValue({ new_counts: 1 });
+  await choose('session_id,location_id,sku_id,batch_id,counted_quantity\nsession-one,store,sku,,0\n');
+  expect(button('Validate counts').disabled).toBe(true);
+  const input = document.body.querySelector<HTMLInputElement>('input[type=datetime-local]')!;
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+  const firstTime = '2026-10-18T10:15';
+  act(() => {
+    setValue.call(input, firstTime);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => button('Validate counts').click());
+  expect(inventoryCommand).toHaveBeenCalledWith(path, {
+    rows: [{ session_id: 'session-one', location_id: 'store', sku_id: 'sku', batch_id: '', counted_quantity: '0', _source_row: '2' }],
+    observed_at: new Date(firstTime).toISOString(), dry_run: true,
+  }, 'csrf', 'tenant-a');
+  expect(button('Save validated counts').disabled).toBe(false);
+  act(() => {
+    setValue.call(input, '2026-10-18T10:30');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(button('Save validated counts').disabled).toBe(true);
+});

@@ -17,12 +17,15 @@ export function CountSheetUpload({ path, opening = false, csrfToken, tenantId, o
   const [error, setError] = useState('');
   const [preview, setPreview] = useState(false);
   const [result, setResult] = useState('');
+  const [observationTime, setObservationTime] = useState('');
   const version = useRef(0);
+  const hasObservationTime = opening || Number.isFinite(Date.parse(observationTime));
   const run = async (dryRun: boolean) => {
-    if (busy || !rows.length || !dryRun && !preview) return;
+    if (busy || !rows.length || !hasObservationTime || !dryRun && !preview) return;
     setBusy(true); setError('');
     try {
-      const response = await inventoryCommand<{ items?: number; new_counts?: number; existing_counts?: number }>(path, { rows, dry_run: dryRun }, csrfToken, tenantId);
+      const observation = opening ? {} : { observed_at: new Date(observationTime).toISOString() };
+      const response = await inventoryCommand<{ items?: number; new_counts?: number; existing_counts?: number }>(path, { rows, dry_run: dryRun, ...observation }, csrfToken, tenantId);
       setPreview(dryRun); setResult(`${rows.length} rows validated${response.items ? ` for ${response.items} items` : ''}. ${response.existing_counts ? `${response.existing_counts} unchanged counts recognised.` : ''}`);
       if (!dryRun) onSaved();
     } catch (cause) { setPreview(false); setError(cause instanceof Error ? cause.message : 'The count sheet could not be processed.'); }
@@ -46,8 +49,15 @@ export function CountSheetUpload({ path, opening = false, csrfToken, tenantId, o
         setRows(completed.map(({ line, values }) => ({ ...values, _source_row: String(line) })));
       }).catch(() => setError('The CSV could not be read.')).finally(() => setBusy(false));
     }} /></label>
+    {!opening && <label className="business-field">
+      Earliest physical observation (local time)
+      <input type="datetime-local" step="1" value={observationTime} disabled={busy} onChange={(event) => {
+        setObservationTime(event.target.value); setPreview(false); setResult(''); setError('');
+      }} />
+      <small>Use the time when counting began for these rows. Recount any item that moved after that time and upload it separately.</small>
+    </label>}
     {rows.length > 0 && <p>{rows.length} rows ready for validation.</p>}
     {result && <p role="status">{result}</p>}{error && <p className="business-dialog-error" role="alert">{error}</p>}
-    <footer><button className="secondary-button" type="button" disabled={busy} onClick={onClose}>Close</button><button className="secondary-button" type="button" disabled={busy || !rows.length} onClick={() => void run(true)}>Validate counts</button><button className="primary-button" type="button" disabled={busy || !preview} onClick={() => void run(false)}>{busy ? 'Working…' : 'Save validated counts'}</button></footer>
+    <footer><button className="secondary-button" type="button" disabled={busy} onClick={onClose}>Close</button><button className="secondary-button" type="button" disabled={busy || !rows.length || !hasObservationTime} onClick={() => void run(true)}>Validate counts</button><button className="primary-button" type="button" disabled={busy || !preview} onClick={() => void run(false)}>{busy ? 'Working…' : 'Save validated counts'}</button></footer>
   </IntakeModal>, document.body);
 }

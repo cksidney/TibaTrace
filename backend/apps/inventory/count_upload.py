@@ -4,6 +4,7 @@ from decimal import Decimal
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.utils import timezone
 
 from apps.inventory.models import (
     InventoryBalance,
@@ -13,6 +14,7 @@ from apps.inventory.models import (
     StocktakeCount,
     StocktakeSession,
 )
+from apps.inventory.reconciliation import PHYSICAL_TYPES
 from apps.inventory.services import StocktakeService
 from apps.medicines.models import CommercialSKU
 
@@ -119,11 +121,14 @@ def stocktake_report(session):
 
 
 @transaction.atomic
-def upload_counts(*, session, actor, rows, dry_run):
+def upload_counts(*, session, actor, rows, dry_run, observed_at):
     StocktakeService._require_authority(session.tenant_id, actor)
     session = StocktakeSession.all_objects.select_for_update().get(pk=session.pk, tenant_id=session.tenant_id)
     if session.status != "OPEN" or not isinstance(rows, list) or not 0 < len(rows) <= 5000:
         raise ValidationError("Upload 1–5,000 count rows to an open stocktake.")
+    opened_at = (session.start_time or session.created_at).replace(microsecond=0)
+    if not timezone.is_aware(observed_at) or not opened_at <= observed_at <= timezone.now():
+        raise ValidationError("Enter the earliest physical observation time for the uploaded rows, between opening the stocktake and now.")
     seen = set()
     prepared = []
     for index, row in enumerate(rows, 2):
@@ -178,14 +183,26 @@ def upload_counts(*, session, actor, rows, dry_run):
         ).first()
         if existing and (
             existing.counted_quantity != quantity or existing.reason != reason or existing.counter_id != actor.pk
+            or existing.timestamp != observed_at
         ):
             raise ValidationError(
                 f"Row {index}: this line has already been counted. Use the audited recount workflow to change it."
             )
         if not existing:
-            prepared.append((location, sku, batch, quantity, reason))
+            prepared.append((index, location, sku, batch, quantity, reason))
+    if prepared:
+        moved = set(InventoryLedgerEntry.all_objects.filter(
+            tenant_id=session.tenant_id, branch_id=session.branch_id, entry_type__in=PHYSICAL_TYPES,
+            transaction_timestamp__gt=observed_at, location_id__in={row[1].pk for row in prepared},
+            sku_id__in={row[2].pk for row in prepared},
+        ).order_by().values_list("location_id", "sku_id", "inventory_batch_id").distinct())
+        for index, location, sku, batch, _, _ in prepared:
+            if (location.pk, sku.pk, batch.pk if batch else None) in moved:
+                raise ValidationError(
+                    f"Row {index}: stock moved after the declared observation time. Recount it and upload that observation separately."
+                )
     if not dry_run:
-        for location, sku, batch, quantity, reason in prepared:
+        for _, location, sku, batch, quantity, reason in prepared:
             StocktakeService.record_count(
                 session=session,
                 location=location,
@@ -194,6 +211,7 @@ def upload_counts(*, session, actor, rows, dry_run):
                 counted_quantity=quantity,
                 counter=actor,
                 reason=reason,
+                observed_at=observed_at,
             )
     return {
         "dry_run": dry_run,
