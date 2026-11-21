@@ -25,7 +25,8 @@ permissions:
 
 jobs:
   recovery-rehearsal:
-    runs-on: ubuntu-latest
+    # Ubuntu 24.04 supplies the PostgreSQL 16 binaries used in production.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,10 +38,10 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements*.lock
       - run: pip install -r backend/requirements.lock
-      - name: Install production-major PostgreSQL tools
+      - name: Check production-major PostgreSQL tools
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y postgresql-16
+          /usr/lib/postgresql/16/bin/postgres --version
+          /usr/lib/postgresql/16/bin/pg_dump --version
       - name: Synthetic coordinated recovery without production configuration
         env:
           EXPECTED_SOURCE_SHA: ${{ inputs.expected_sha }}
