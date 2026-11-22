@@ -18,7 +18,7 @@ RUN npm run build --workspace @dawatrace/shared
 COPY apps/hq-web apps/hq-web
 RUN npm run build --workspace @dawatrace/hq-web
 
-FROM nginx:1.30.6-alpine3.24-slim@sha256:dede8895648b461178c3bc604f7eed4423efe5220b2c4d839f5eb3d34ac3f8f7
+FROM nginx:1.30.7-alpine3.24-slim@sha256:8c950211a641ec5b23f265450517001f6bcca533666120ebe36cb4cff3d00a55
 
 # Alpine's stable repository rolls forward patched package revisions and removes
 # superseded pins. Upgrade runtime libraries before scanning the built image.
