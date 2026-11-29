@@ -9,6 +9,7 @@ import './legacyItemSetup.css';
 import { LegacySetupCompletion } from './LegacySetupCompletion.js';
 import { CountSheetUpload } from './CountSheetUpload.js';
 import { TenantItemUploadDialog } from './TenantItemUploadDialog.js';
+import { OpeningStockFileDialog } from './OpeningStockFileDialog.js';
 
 const labels: Record<string, string> = { AWAITING_MANAGER: 'Awaiting manager', IN_PROGRESS: 'In progress', DETAILS_COMPLETE: 'Details complete', EXCLUDED: 'Excluded' };
 
@@ -25,6 +26,7 @@ export function LegacyItemSetup({ csrfToken, tenantId = '' }: { readonly csrfTok
   const [completionItem, setCompletionItem] = useState<LegacySetupItem | null>(null);
   const [countUploadOpen, setCountUploadOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [openingFileMode, setOpeningFileMode] = useState<'upload' | 'release' | null>(null);
   const [importId, setImportId] = useState('');
   const [downloading, setDownloading] = useState(false);
   const [downloadingStarter, setDownloadingStarter] = useState(false);
@@ -92,6 +94,10 @@ export function LegacyItemSetup({ csrfToken, tenantId = '' }: { readonly csrfTok
   return <article className="panel legacy-setup" id="catalogue-initial-setup">
     <header className="legacy-heading"><div><p className="eyebrow">Initial catalogue & stock setup</p><h2>Upload items & prepare stock take</h2></div>
       <div className="legacy-heading-actions">
+        {data?.can_stage_opening_file && <button className="primary-button" type="button" disabled={loading}
+          onClick={() => setOpeningFileMode('upload')}>Upload opening stock</button>}
+        {data?.can_release_opening_file && <button className="secondary-button" type="button" disabled={loading}
+          onClick={() => setOpeningFileMode('release')}>Release opening stock</button>}
         <button className="secondary-button" type="button" disabled={!data?.can_edit || downloadingStarter || loading}
           onClick={() => void downloadStarter()}>{downloadingStarter ? 'Preparing list…' : 'Download starter item list'}</button>
         {data?.can_lock_catalogue && data.summary.total > 0 ? <button className="secondary-button" type="button" disabled={loading}
@@ -128,7 +134,14 @@ export function LegacyItemSetup({ csrfToken, tenantId = '' }: { readonly csrfTok
     {data && data.summary.total > 0 && <><div className="table-scroll" aria-busy={loading}><table><thead><tr><th>Item / source code</th><th>Source unit</th><th>Source quantity</th><th>Cost / selling price (KES)</th><th>Setup status</th><th>Action</th></tr></thead><tbody>
       {data.results.map((item) => <tr key={item.id}><td><strong>{item.source_name}</strong><small className="legacy-code">Legacy: {item.legacy_code || 'missing'} · Proposed: {item.proposed_sku_code}</small></td>
         <td>{item.source_uom || 'Not supplied'}</td><td>{sourceValue(item, 'source_quantity', item.source_quantity)}</td><td>{sourceValue(item, 'cost_price', item.source_cost)} / {sourceValue(item, 'selling_price', item.source_price)}</td>
-        <td><span className="status-badge status-warning">{item.completion?.phase || labels[item.status] || item.status}</span><small className="legacy-code">{item.completion?.sku_code || (item.source_issues.length ? `${item.source_issues.length} source issue(s)` : 'Awaiting confirmation')}</small></td>
+        <td>
+          <span className="status-badge status-warning">{item.completion?.phase || labels[item.status] || item.status}</span>
+          {item.completion?.sku_code && <small className="legacy-code">{item.completion.sku_code}</small>}
+          {!item.completion?.phase && item.status === 'IN_PROGRESS' && item.missing_details.length > 0 &&
+            <ul className="legacy-code legacy-setup-blockers" aria-label="Still needed before staging">
+              {item.missing_details.map((detail) => <li key={detail}>{detail}</li>)}
+            </ul>}
+        </td>
         <td>{!item.completion?.phase && <button type="button" className="secondary-button" disabled={!data.can_edit || loading} onClick={() => { setSelected(item); setNotice(''); }}>Complete details</button>}
           {(item.status === 'DETAILS_COMPLETE' && !item.completion?.phase || item.completion?.phase === 'QUARANTINED') && <button type="button" className="secondary-button" disabled={!data.can_edit || loading} onClick={() => { setSelected(null); setCompletionItem(item); }}>{item.completion?.phase === 'QUARANTINED' ? 'Independent release' : 'Stage opening setup'}</button>}
           {item.completion?.price_version_id && <small className="legacy-code">Linked price version: {item.completion.price_version_id}. Review and publish in Pricing.</small>}
@@ -137,6 +150,8 @@ export function LegacyItemSetup({ csrfToken, tenantId = '' }: { readonly csrfTok
     </tbody></table></div><div className="legacy-pagination"><span>{data.count} matching items · Page {data.page} of {data.pages}{loading ? ' · Loading…' : ''}</span>
       <div><button type="button" className="secondary-button" disabled={loading || data.page <= 1} onClick={() => setPage(data.page - 1)}>Previous</button> <button type="button" className="secondary-button" disabled={loading || data.page >= data.pages} onClick={() => setPage(data.page + 1)}>Next</button></div></div></>}
     {countUploadOpen && <CountSheetUpload opening path="/api/medicines/initial-setup/stocktake-upload/" csrfToken={csrfToken} tenantId={tenantId} onClose={() => setCountUploadOpen(false)} onSaved={() => { setCountUploadOpen(false); setRefresh((value) => value + 1); setNotice('Physical counts saved. Complete manager details, product mapping, prices and independent release next.'); }} />}
+    {openingFileMode && <OpeningStockFileDialog mode={openingFileMode} csrfToken={csrfToken} tenantId={tenantId}
+      onClose={() => setOpeningFileMode(null)} onApplied={() => setRefresh((value) => value + 1)} />}
     {uploadOpen && createPortal(<TenantItemUploadDialog csrfToken={csrfToken} tenantId={tenantId} onClose={() => setUploadOpen(false)} onImported={(result) => {
       setImportId(result.import_id ?? ''); setQuery(''); setStock(''); setPage(1); setRefresh((current) => current + 1);
       setNotice(`${result.created} items imported; ${result.existing} existing items retained. Download the stock-take sheet for a current physical count.`);
@@ -153,7 +168,11 @@ export function LegacyItemSetup({ csrfToken, tenantId = '' }: { readonly csrfTok
       </form>
     </IntakeModal>, document.body)}
     {selected && createPortal(<ItemDetails key={selected.id} item={selected} csrfToken={csrfToken} tenantId={tenantId} onCancel={() => setSelected(null)} onSaved={(item) => {
-      setSelected(null); setNotice(`${item.source_name}: details saved. ${item.missing_details.length ? `Still needed: ${item.missing_details.join('; ')}.` : 'Ready for governed catalogue review, not yet saleable.'}`); setRefresh((r) => r + 1);
+      setSelected(null);
+      setNotice(`${item.source_name}: details saved. ${item.status === 'DETAILS_COMPLETE'
+        ? 'Select Stage opening setup to continue.'
+        : item.status === 'EXCLUDED' ? 'Item excluded from opening setup.' : 'See the item row for details still needed.'}`);
+      setRefresh((r) => r + 1);
     }} />, document.body)}
     {completionItem && createPortal(<LegacySetupCompletion key={completionItem.id} item={completionItem} csrfToken={csrfToken} tenantId={tenantId} onClose={() => setCompletionItem(null)} onSaved={() => { setCompletionItem(null); setRefresh((current) => current + 1); setNotice('Governed setup step recorded. Price approval/publication and independent quality release remain separate decisions.'); }} />, document.body)}
   </article>;
@@ -190,7 +209,15 @@ function ItemDetails({ item, csrfToken, tenantId, onCancel, onSaved }: { readonl
   return <IntakeModal title={`Complete item details — ${item.source_name}`} busy={busy} onClose={onCancel}><section className="legacy-detail" aria-labelledby="legacy-item-title"><header className="legacy-heading"><div><p className="eyebrow">Manager confirmation</p><h3 id="legacy-item-title" tabIndex={-1}>{item.source_name}</h3></div><button type="button" className="secondary-button" disabled={busy} onClick={onCancel}>Close</button></header>
     <p>Source: {item.source_product.filename || item.source_product.file || 'Product source'}{item.source_product.page ? ` · page ${item.source_product.page}` : ''}{item.source_product.source_row ? ` · row ${item.source_product.source_row}` : ''}{item.source_stock.page ? `; stock source page ${item.source_stock.page}` : ''}{item.source_date ? ` · ${item.source_date}` : ''}. Original values remain unchanged. The proposed item code is an internal reference, not a barcode.</p>
     {item.source_product.upload_canonical ? <p>Uploaded fields are shown as suggestions. Check them against the actual pack and sales unit before saving this review.</p> : null}
-    {item.source_issues.length > 0 && <ul className="legacy-issues">{item.source_issues.map((issue) => <li key={issue}>{issue}</li>)}</ul>}
+    {item.status !== 'EXCLUDED' && item.missing_details.length > 0 &&
+      <section aria-label="Still needed before staging">
+        <strong>Still needed before staging</strong>
+        <ul className="legacy-issues">{item.missing_details.map((detail) => <li key={detail}>{detail}</li>)}</ul>
+      </section>}
+    {item.source_issues.length > 0 && <details className="item-upload-help">
+      <summary>Original import warnings</summary>
+      <ul>{item.source_issues.map((issue) => <li key={issue}>{issue}</li>)}</ul>
+    </details>}
     <form onSubmit={(e) => { void save(e); }}><fieldset disabled={busy}><p><button type="button" className="secondary-button" disabled={sourceValue(item, 'selling_price', item.source_price) === 'Not supplied' && sourceValue(item, 'cost_price', item.source_cost) === 'Not supplied'} onClick={() => setReview((r) => ({ ...r,
       ...(sourceValue(item, 'selling_price', item.source_price) !== 'Not supplied' ? { confirmed_price: item.source_price } : {}),
       ...(sourceValue(item, 'cost_price', item.source_cost) !== 'Not supplied' ? { confirmed_cost: item.source_cost } : {}),
@@ -202,7 +229,7 @@ function ItemDetails({ item, csrfToken, tenantId, onCancel, onSaved }: { readonl
       <label>Verified acquisition cost (KES per sales unit)<input required={review.item_kind !== 'SERVICE'} type="number" min="0" step="0.0001" value={review.confirmed_cost ?? ''} placeholder={`Source: ${sourceValue(item, 'cost_price', item.source_cost)}`} onChange={(e) => edit('confirmed_cost', e.target.value)} /></label>
       <label>Tax treatment<select value={review.tax_category ?? ''} onChange={(e) => edit('tax_category', e.target.value)}><option value="">Needs confirmation</option><option value="STANDARD">Standard rated</option><option value="ZERO_RATED">Zero rated</option><option value="EXEMPT">Exempt</option></select></label>
       <label>Current physical count (sales units)<input type="number" min="0" step="0.0001" value={review.counted_quantity ?? ''} placeholder="Enter today’s observed quantity" onChange={(e) => edit('counted_quantity', e.target.value)} /></label>
-      <label>Physical count date<input type="date" value={review.counted_on ?? ''} onChange={(e) => edit('counted_on', e.target.value)} /></label>
+      <label>Physical count date<input type="date" value={review.counted_on ?? ''} onChange={(e) => edit('counted_on', e.target.value)} /><small>Reconfirm the physical count on the day you stage opening setup.</small></label>
       <label>Reviewed national medicine code<input value={review.master_catalogue_code ?? ''} placeholder="Confirm exact product in national catalogue" maxLength={120} onChange={(e) => edit('master_catalogue_code', e.target.value)} /><small>For medicines. A similar name alone is not a confirmed match.</small></label>
       <label>Actual manufacturer barcode (optional)<input value={review.barcode ?? ''} maxLength={100} onChange={(e) => edit('barcode', e.target.value)} /><small>Leave blank if none. Name and internal code lookup can be used after activation.</small></label>
     </div><ReferenceSearch sourceName={item.source_name} onChoose={(code) => edit('master_catalogue_code', code)} /><div className="legacy-batches"><h4>Actual opening-stock batches</h4><p>Split the physical count by batch. Quantities are in the confirmed sales unit. Do not copy a guessed batch number or expiry.</p>

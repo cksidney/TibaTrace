@@ -106,10 +106,14 @@ export function downloadCsvTemplate(
   headers: readonly string[],
   example: readonly string[],
 ): void {
+  downloadCsvRows(filename, [headers, example]);
+}
+
+export function downloadCsvRows(filename: string, rows: readonly (readonly string[])[]): void {
   const escape = (value: string) => /[",\r\n]/.test(value)
     ? `"${value.replace(/"/g, '""')}"`
     : value;
-  const text = `${headers.map(escape).join(',')}\r\n${example.map(escape).join(',')}\r\n`;
+  const text = `${rows.map((row) => row.map(escape).join(',')).join('\r\n')}\r\n`;
   const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
   const link = document.createElement('a');
   link.href = url;

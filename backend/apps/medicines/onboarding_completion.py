@@ -12,6 +12,7 @@ from decimal import Decimal
 
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -24,6 +25,7 @@ from apps.medicines.onboarding_models import LegacyCatalogueItem
 from apps.medicines.services import BranchAssortmentService
 from apps.pricing.models import PriceBookEntry, PriceBookVersion
 from apps.pricing.versioning import PriceBookVersionService
+from apps.tenancy.models import Tenant
 
 
 def _require(actor, tenant_id, *capabilities):
@@ -66,6 +68,7 @@ def _check_storage(sku, location, storage_requirement):
 @transaction.atomic
 def stage_opening_setup(*, item, actor, expected_updated_at, values):
     _require(actor, item.tenant_id, "inventory.manage", "catalogue.manage", "pricing.price_book.manage")
+    Tenant.objects.select_for_update().get(pk=item.tenant_id)
     fingerprint = hashlib.sha256(json.dumps(values, sort_keys=True, default=str).encode()).hexdigest()
     locked = LegacyCatalogueItem.all_objects.select_for_update().get(pk=item.pk, tenant_id=item.tenant_id)
     if locked.completion:
@@ -77,6 +80,12 @@ def stage_opening_setup(*, item, actor, expected_updated_at, values):
     if blockers:
         raise ValidationError("Manager details are incomplete: " + "; ".join(blockers))
     review = locked.review
+    if review.get("opening_branch") and review["opening_branch"] != str(values["branch_id"]):
+        raise ValidationError("The verified opening count belongs to a different branch.")
+    price = Decimal(str(review["confirmed_price"]))
+    price_for_book = price.quantize(Decimal("0.01"))
+    if price_for_book != price or price >= Decimal("10000000000000"):
+        raise ValidationError("Enter a selling price that fits a two-decimal KES amount.")
     if not values.get("product_match_confirmed") or not values.get("unit_match_confirmed"):
         raise ValidationError("Explicit product and one-to-one sales-unit confirmation is required.")
     if not values.get("sku_id") and review["item_kind"] in {"SUPPLY", "SERVICE"}:
@@ -113,7 +122,7 @@ def stage_opening_setup(*, item, actor, expected_updated_at, values):
         batches.append((batch, Decimal(details["quantity"])))
     assortment = BranchAssortmentService.enable_sku_for_branch(tenant=locked.tenant, location=location.branch, sku=sku, actor=actor)
     price_entry, _ = PriceBookVersionService.save_tenant_retail_draft(tenant_id=locked.tenant_id, sku_code=sku.sku_code,
-        unit_price=review["confirmed_price"], tax_inclusive=values["tax_inclusive"], actor=actor)
+        unit_price=price_for_book, tax_inclusive=values["tax_inclusive"], actor=actor)
     lineage = []
     for batch, batch_quantity in batches:
         batch.save()
@@ -136,6 +145,7 @@ def stage_opening_setup(*, item, actor, expected_updated_at, values):
 @transaction.atomic
 def release_opening_setup(*, item, actor, expected_updated_at, destination_location_id, reason):
     _require(actor, item.tenant_id, "inventory.manage", "quality.release")
+    Tenant.objects.select_for_update().get(pk=item.tenant_id)
     locked = LegacyCatalogueItem.all_objects.select_for_update().get(pk=item.pk, tenant_id=item.tenant_id)
     completion = dict(locked.completion)
     if completion.get("phase") == "RELEASED":
@@ -147,8 +157,24 @@ def release_opening_setup(*, item, actor, expected_updated_at, destination_locat
         raise ValidationError("Only staged quarantined opening stock can be released.")
     if str(actor.pk) in (completion["staged_by"], str(locked.reviewed_by_id)):
         raise ValidationError("An independent quality reviewer must release opening stock, not its Manager/author.")
-    version = PriceBookVersion.all_objects.filter(tenant_id=locked.tenant_id, pk=completion["price_version_id"]).first()
-    if version is None or not version.applies_on(timezone.localdate()) or version.status not in {"ACTIVE", "SCHEDULED"} or not PriceBookEntry.all_objects.filter(tenant_id=locked.tenant_id, version=version, sku_id=completion["sku_id"]).exists():
+    entry = PriceBookEntry.all_objects.select_related("version").filter(
+        tenant_id=locked.tenant_id, version_id=completion["price_version_id"], sku_id=completion["sku_id"], minimum_quantity=1,
+    ).first()
+    if entry is None:
+        raise ValidationError("The linked draft has no price for this SKU.")
+    if entry.version.status not in {*PriceBookVersion.PUBLISHED_STATES, PriceBookVersion.Status.SUPERSEDED}:
+        raise ValidationError("The linked price draft must be independently approved, published and effective before opening stock release.")
+    effective_date = timezone.localdate()
+    effective = PriceBookVersion.all_objects.filter(
+        Q(effective_to__isnull=True) | Q(effective_to__gte=effective_date),
+        tenant_id=locked.tenant_id, price_book_id=entry.version.price_book_id,
+        effective_from__lte=effective_date, status__in=(PriceBookVersion.Status.ACTIVE, PriceBookVersion.Status.SCHEDULED),
+    ).order_by("-effective_from", "-version_number").first()
+    carried_price = PriceBookEntry.all_objects.filter(
+        tenant_id=locked.tenant_id, version=effective, sku_id=completion["sku_id"], minimum_quantity=1,
+        unit_price=entry.unit_price, tax_inclusive=entry.tax_inclusive,
+    )
+    if effective is None or (effective.pk != entry.version_id and not carried_price.exists()):
         raise ValidationError("The linked price draft must be independently approved, published and effective before opening stock release.")
     sku = _sku(locked.tenant_id, completion["sku_id"])
     source = _storage(locked.tenant_id, completion["branch_id"], completion["quarantine_location_id"], quarantine=True)

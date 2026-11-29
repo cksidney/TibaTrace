@@ -776,6 +776,11 @@ export interface LegacySetupReview {
   readonly barcode?: string;
   readonly notes?: string;
   readonly excluded?: boolean;
+  readonly opening_sku_code?: string;
+  readonly opening_storage?: 'AMBIENT' | 'COLD_CHAIN';
+  readonly opening_tax_inclusive?: boolean;
+  readonly opening_branch?: string;
+  readonly opening_quarantine?: string;
   readonly batches?: readonly { readonly batch_number: string; readonly expiry_date: string; readonly quantity: string }[];
 }
 
@@ -828,6 +833,8 @@ export interface LegacySetupPage {
   readonly source_date: string | null;
   readonly can_edit: boolean;
   readonly can_lock_catalogue: boolean;
+  readonly can_stage_opening_file?: boolean;
+  readonly can_release_opening_file?: boolean;
   readonly catalogue_lock: {
     readonly is_locked: boolean;
     readonly version: number;
@@ -901,6 +908,41 @@ export async function downloadStarterItemCatalogue(tenantId = ''): Promise<void>
     'tibatrace-starter-items-v1.csv', 'The starter item list could not be downloaded.',
   );
 }
+
+export interface OpeningStockResult {
+  readonly preview_token: string;
+  readonly dry_run: boolean;
+  readonly replayed?: boolean;
+  readonly staged?: number;
+  readonly pending?: number;
+  readonly corrections?: number;
+  readonly ready?: number;
+  readonly items: readonly {
+    readonly id?: string;
+    readonly row?: number;
+    readonly code: string;
+    readonly name?: string;
+    readonly status: string;
+    readonly issues: readonly string[];
+    readonly counted_quantity?: string;
+    readonly sales_unit?: string;
+    readonly batches?: LegacySetupReview['batches'];
+  }[];
+}
+
+export async function downloadOpeningFileTemplate(tenantId: string, prefill: boolean): Promise<void> {
+  await downloadItemSetupCsv(
+    `/api/medicines/initial-setup/opening-file/template/?prefill=${prefill}`,
+    tenantId, 'tibatrace-opening-stock-upload.csv', 'The opening-stock template could not be downloaded.',
+  );
+}
+
+export const runOpeningStockFile = (
+  mode: 'upload' | 'release', payload: Readonly<Record<string, unknown>>, csrfToken: string, tenantId: string,
+) => mutateJson<OpeningStockResult>(
+  `/api/medicines/initial-setup/opening-file/${mode === 'release' ? 'release/' : ''}`,
+  'POST', payload, csrfToken, tenantId,
+);
 
 async function downloadItemSetupCsv(path: string, tenantId: string, fallbackFilename: string, errorMessage: string, accept = 'text/csv'): Promise<void> {
   const response = await fetch(path, {

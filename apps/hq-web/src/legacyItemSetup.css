@@ -13,6 +13,10 @@
 .legacy-setup select, .legacy-detail select { padding-right: 34px; }
 .legacy-setup input:focus, .legacy-setup select:focus, .legacy-setup textarea:focus, .legacy-detail input:focus, .legacy-detail select:focus, .legacy-detail textarea:focus { outline: 2px solid #0d9488; outline-offset: 2px; }
 .legacy-code { display: block; margin-top: 5px; color: var(--muted, #64748b); font-size: .75rem; }
+.legacy-setup-blockers { max-inline-size: 30ch; margin-block: 6px 0; padding-inline-start: 1rem; line-height: 1.4; }
+.legacy-setup-blockers li + li { margin-top: 3px; }
+.opening-file-results { max-height: 290px; overflow: auto; }
+.opening-file-confirm { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; }
 .legacy-pagination { display: flex; justify-content: space-between; gap: 16px; align-items: center; margin-top: 16px; font-size: .82rem; }
 .legacy-detail { margin-top: 24px; padding: 24px; background: color-mix(in srgb, var(--panel, #fff) 97%, var(--ink, #0f172a) 3%); border: 1px solid var(--line, #cbd5e1); border-radius: 12px; scroll-margin-top: 20px; }
 .legacy-detail p { font-size: .85rem; line-height: 1.6; color: var(--muted, #475569); }

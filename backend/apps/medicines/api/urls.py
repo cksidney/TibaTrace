@@ -9,6 +9,9 @@ from apps.medicines.api.onboarding import (
     LegacyItemStage,
     LegacyItemUpload,
     LegacyOpeningStocktakeTemplate,
+    OpeningStockFile,
+    OpeningStockFileRelease,
+    OpeningStockFileTemplate,
     StarterItemCatalogueDownload,
 )
 from apps.medicines.api.views import (
@@ -53,6 +56,9 @@ router.register("catalog", MedicineViewSet, basename="catalog")
 
 
 urlpatterns = [
+    path("initial-setup/opening-file/", OpeningStockFile.as_view(), name="opening-stock-file"),
+    path("initial-setup/opening-file/release/", OpeningStockFileRelease.as_view(), name="opening-stock-file-release"),
+    path("initial-setup/opening-file/template/", OpeningStockFileTemplate.as_view(), name="opening-stock-file-template"),
     path("initial-setup/stocktake-upload/", LegacyOpeningCountUpload.as_view(), name="legacy-opening-count-upload"),
     path("initial-setup/catalogue-lock/", LegacyItemCatalogueLock.as_view(), name="legacy-item-catalogue-lock"),
     path("initial-setup/imports/<uuid:pk>/discard/", LegacyImportDiscard.as_view(), name="legacy-import-discard"),

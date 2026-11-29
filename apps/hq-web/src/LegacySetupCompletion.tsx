@@ -8,12 +8,12 @@ export function LegacySetupCompletion({ item, tenantId, csrfToken, onClose, onSa
   const [skus, setSkus] = useState<readonly HQSku[]>([]);
   const [locations, setLocations] = useState<readonly HQInventoryLocationItem[]>([]);
   const [skuId, setSkuId] = useState('');
-  const [branchId, setBranchId] = useState(item.completion?.branch_id ?? '');
-  const [locationId, setLocationId] = useState('');
+  const [branchId, setBranchId] = useState(item.completion?.branch_id ?? item.review.opening_branch ?? '');
+  const [locationId, setLocationId] = useState(item.completion?.phase === 'QUARANTINED' ? '' : item.review.opening_quarantine ?? '');
   const [productConfirmed, setProductConfirmed] = useState(false);
   const [unitConfirmed, setUnitConfirmed] = useState(false);
-  const [storage, setStorage] = useState('');
-  const [taxInclusive, setTaxInclusive] = useState(true);
+  const [storage, setStorage] = useState<string>(item.review.opening_storage ?? '');
+  const [taxInclusive, setTaxInclusive] = useState(item.review.opening_tax_inclusive ?? true);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -23,11 +23,17 @@ export function LegacySetupCompletion({ item, tenantId, csrfToken, onClose, onSa
     const controller = new AbortController();
     setBusy(true);
     Promise.all([loadTenantSkus(tenantId, controller.signal), loadInventoryLocations(tenantId, controller.signal)])
-      .then(([products, places]) => { if (!controller.signal.aborted) { setSkus(products.filter((sku) => sku.status === 'ACTIVE' && (sku.product_kind ?? 'MEDICINE') === item.review.item_kind)); setLocations(places.filter((place) => place.status === 'ACTIVE')); } })
+      .then(([products, places]) => {
+        if (controller.signal.aborted) return;
+        const active = products.filter((sku) => sku.status === 'ACTIVE' && (sku.product_kind ?? 'MEDICINE') === item.review.item_kind);
+        setSkus(active);
+        setSkuId(active.find((sku) => sku.sku_code === item.review.opening_sku_code)?.id ?? '');
+        setLocations(places.filter((place) => place.status === 'ACTIVE'));
+      })
       .catch((cause: unknown) => { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Setup options could not be loaded.'); })
       .finally(() => { if (!controller.signal.aborted) setBusy(false); });
     return () => controller.abort();
-  }, [tenantId]);
+  }, [tenantId, item.review.item_kind, item.review.opening_sku_code]);
   const branches = [...new Map(locations.map((location) => [location.branch, location.branch_name ?? location.branch])).entries()];
   const selectedSku = skus.find((sku) => sku.id === skuId);
   const storageChoices = locations.filter((place) => place.branch === branchId && Boolean(place.quarantine_capability) !== releasing && !place.returns_capability && !['DAMAGED', 'EXPIRED', 'TRANSIT'].includes(place.location_type));

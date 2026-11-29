@@ -47,6 +47,11 @@ class ReviewInput(serializers.Serializer):
     notes = serializers.CharField(max_length=4000, default="", allow_blank=True)
     excluded = serializers.BooleanField(default=False)
     batches = BatchInput(many=True, default=list)
+    opening_sku_code = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    opening_storage = serializers.ChoiceField(choices=["AMBIENT", "COLD_CHAIN"], required=False)
+    opening_tax_inclusive = serializers.BooleanField(required=False)
+    opening_branch = serializers.UUIDField(required=False)
+    opening_quarantine = serializers.UUIDField(required=False)
 
     def validate(self, attrs):
         if len(attrs["batches"]) > 100:
@@ -118,6 +123,12 @@ class LegacyItemList(SetupScope):
                           request.user.has_capability("inventory.manage", tenant_id=self.tenant_id(request))),
                          "can_lock_catalogue":bool(self.tenant_id(request) and
                           request.user.has_capability("catalogue.manage", tenant_id=self.tenant_id(request))),
+                         "can_stage_opening_file":bool(self.tenant_id(request) and all(
+                             request.user.has_capability(cap, tenant_id=self.tenant_id(request))
+                             for cap in ("inventory.manage", "catalogue.manage", "pricing.price_book.manage"))),
+                         "can_release_opening_file":bool(self.tenant_id(request) and all(
+                             request.user.has_capability(cap, tenant_id=self.tenant_id(request))
+                             for cap in ("inventory.manage", "quality.release"))),
                          "catalogue_lock":catalogue_lock_state(self.tenant_id(request)) if self.tenant_id(request) else
                           {"is_locked":False, "version":0, "item_count":0, "content_sha256":"", "locked_at":None},
                          "source_date":source_date.isoformat() if source_date else None,
@@ -330,6 +341,82 @@ class LegacyOpeningCountUpload(SetupScope):
         except ValidationError as exc:
             return Response({'detail': ' '.join(exc.messages)}, status=400)
         return Response(result)
+
+
+class OpeningStockFileInput(serializers.Serializer):
+    rows = serializers.ListField(child=serializers.DictField(), min_length=1, max_length=5000)
+    source_filename = serializers.CharField(max_length=255)
+    branch_id = serializers.UUIDField()
+    quarantine_location_id = serializers.UUIDField()
+    reason = serializers.CharField(max_length=2000)
+    preview_token = serializers.CharField(max_length=64, required=False)
+
+
+class OpeningStockFile(SetupScope):
+    def post(self, request):
+        from apps.medicines.opening_file import process_opening_file
+
+        payload = OpeningStockFileInput(data=request.data)
+        payload.is_valid(raise_exception=True)
+        try:
+            result = process_opening_file(
+                tenant_id=self.tenant_id(request), actor=request.user, **payload.validated_data,
+            )
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=403)
+        except StaleSetupReview as exc:
+            return Response({"detail": str(exc)}, status=409)
+        except ValidationError as exc:
+            return Response({"detail": " ".join(exc.messages)}, status=400)
+        return Response(result, headers={"Cache-Control": "no-store"})
+
+
+class OpeningStockFileTemplate(CsvSetupDownload):
+    @extend_schema(responses={(200, "text/csv"): OpenApiTypes.BINARY})
+    def get(self, request):
+        from apps.medicines.opening_file import opening_file_csv
+
+        tenant_id = self.tenant_id(request)
+        if tenant_id is None:
+            return Response({"detail": "Select a tenant workspace."}, status=403)
+        assert_setup_access(request.user, tenant_id)
+        items = self.scoped(request).filter(completion={}).filter(
+            ~Q(review__has_key="excluded") | Q(review__excluded=False),
+        )
+        content = opening_file_csv(
+            items.order_by("source_name", "id").iterator() if request.query_params.get("prefill") == "true" else (),
+        )
+        response = HttpResponse(content, content_type="text/csv; charset=utf-8")
+        response["Content-Disposition"] = 'attachment; filename="tibatrace-opening-stock-upload.csv"'
+        response["Cache-Control"] = "private, no-store"
+        return response
+
+
+class OpeningStockFileRelease(SetupScope):
+    def post(self, request):
+        from apps.medicines.opening_file import release_opening_file_stock
+
+        class Input(serializers.Serializer):
+            branch_id = serializers.UUIDField()
+            quarantine_location_id = serializers.UUIDField()
+            destination_location_id = serializers.UUIDField()
+            reason = serializers.CharField(max_length=2000)
+            preview_token = serializers.CharField(max_length=64, required=False)
+            selected_ids = serializers.ListField(child=serializers.UUIDField(), max_length=5000, required=False)
+
+        payload = Input(data=request.data)
+        payload.is_valid(raise_exception=True)
+        try:
+            result = release_opening_file_stock(
+                tenant_id=self.tenant_id(request), actor=request.user, **payload.validated_data,
+            )
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=403)
+        except StaleSetupReview as exc:
+            return Response({"detail": str(exc)}, status=409)
+        except ValidationError as exc:
+            return Response({"detail": " ".join(exc.messages)}, status=400)
+        return Response(result, headers={"Cache-Control": "no-store"})
 
 
 class LegacyImportDiscard(SetupScope):

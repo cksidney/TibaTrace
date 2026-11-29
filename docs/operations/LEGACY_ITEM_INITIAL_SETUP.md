@@ -1,5 +1,34 @@
 # Initial catalogue and stock setup
 
+## One-file opening stock
+
+For a branch with verified stock evidence, use **Medicine catalogue → Upload
+items & prepare stock take → Upload opening stock**. Download the blank template
+for new items or **Download with pending items** to reuse existing codes and saved
+manager details. The template uses CSV UTF-8 and a maximum of 5,000 item or batch
+rows per upload. Choose the branch and quarantine location once in HQ.
+
+- Use one row per supply or service and one row per actual medicine batch. Repeat
+  the same item code for all batches of an item. The counted quantity is the
+  quantity in the selling unit for that row. Enter an explicit zero only for a
+  verified zero. Record dates as YYYY-MM-DD. Leave unknown values blank.
+- Confirm the item type, selling unit and pack, acquisition cost and selling price
+  per selling unit, tax category, whether the price includes tax, and ambient or
+  cold-chain storage. For a medicine, provide the exact national reference and
+  the active governed SKU for that selling pack. Use an actual barcode where
+  supplied. Keep the version column unchanged on a prefilled file.
+- Preview, verify the evidence and apply. Ready items create a draft price and
+  place their physical stock in quarantine. Missing details stay in the setup
+  queue. Use **Download exceptions CSV** for items that need follow-up. Correct
+  the listed source errors before resubmitting those rows.
+- Independently approve and publish the price version in **Pricing**. In
+  **Release opening stock**, a different authorized reviewer selects the same
+  quarantine location and the saleable destination, previews the eligible lots,
+  confirms the inspection and releases them together. Each completed group can
+  trade while later items remain in setup.
+
+## Separate item list and count sheet
+
 Legacy exports are imported into a separate source-review queue. They do not
 create clinical medicines, commercial SKUs, published prices, available stock,
 or fabricated barcodes. This also supports non-medicine merchandise and services

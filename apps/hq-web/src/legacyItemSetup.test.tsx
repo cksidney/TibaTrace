@@ -24,9 +24,15 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); container.remove(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 it('keeps imported stock separate and allows an auditable partial manager save', async () => {
+  const saved = {
+    ...page.results[0]!,
+    status: 'IN_PROGRESS',
+    missing_details: ['Reconfirm physical count today', 'Reviewed national medicine reference', 'Actual batches and expiry dates'],
+    source_issues: ['Item type was not supplied; Manager classification is required.'],
+  };
   const fetchMock = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify(page), { status: 200 }))
-    .mockResolvedValueOnce(new Response(JSON.stringify({ ...page.results[0], status: 'IN_PROGRESS' }), { status: 200 }))
-    .mockResolvedValue(new Response(JSON.stringify(page), { status: 200 }));
+    .mockResolvedValueOnce(new Response(JSON.stringify(saved), { status: 200 }))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ ...page, results: [saved] }), { status: 200 }));
   vi.stubGlobal('fetch', fetchMock);
   await act(async () => { root.render(<LegacyItemSetup csrfToken="csrf-test" />); });
   await act(async () => { await vi.advanceTimersByTimeAsync(250); });
@@ -44,6 +50,15 @@ it('keeps imported stock separate and allows an auditable partial manager save',
     confirmed_price: null, confirmed_cost: null, counted_quantity: null, counted_on: null,
   } });
   expect(container.textContent).toContain('details saved');
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  const blockers = container.querySelector('tr [aria-label="Still needed before staging"]');
+  expect([...blockers!.querySelectorAll('li')].map((field) => field.textContent)).toEqual(saved.missing_details);
+  expect(container.textContent).not.toContain(saved.source_issues[0]);
+  expect([...container.querySelectorAll('button')].some((b) => b.textContent === 'Stage opening setup')).toBe(false);
+  act(() => [...container.querySelectorAll('button')].find((b) => b.textContent === 'Complete details')?.click());
+  const dialog = document.body.querySelector('[role=dialog]')!;
+  expect(dialog.querySelector('section[aria-label="Still needed before staging"]')?.textContent).toContain('Reconfirm physical count today');
+  expect(dialog.querySelector('details:not([open])')?.textContent).toContain(saved.source_issues[0]);
 });
 
 it('does not expose edit controls to a reader', async () => {
