@@ -11,8 +11,69 @@ from apps.medicines.models import CommercialSKU, Medicine
 from apps.medicines.onboarding_models import LegacyCatalogueImport, LegacyCatalogueItem
 from apps.pricing.models import PriceBookVersion
 from apps.pricing.versioning import PriceBookVersionService
+from apps.workflows.models import DomainEvent
 
 URL = "/api/medicines/initial-setup/opening-file/"
+
+
+def test_manager_can_rename_pending_item_without_changing_source_or_count(client, world):
+    tenant, operator, branch = (world[key] for key in ("tenant", "operator", "branch"))
+    source = LegacyCatalogueImport.all_objects.create(
+        tenant=tenant, code="RENAME-SOURCE", source_date=timezone.localdate(), imported_by=operator,
+    )
+    item = LegacyCatalogueItem.all_objects.create(
+        tenant=tenant, import_batch=source, source_key="RX-66", source_row=2, legacy_code="RX-66",
+        proposed_sku_code="RX-66", source_name="Meloxicam tabs", source_uom="tablet",
+        source_cost=2, source_price=3, source_quantity=42,
+    )
+    client.force_login(operator)
+    root = "/api/medicines/initial-setup/"
+    rename = f"{root}{item.pk}/display-name/"
+    previous = item.updated_at.isoformat()
+    same = client.post(rename, {"display_name": "Meloxicam tabs", "expected_updated_at": previous},
+                       content_type="application/json")
+    assert same.status_code == 200
+    assert same.json()["updated_at"] == previous
+    response = client.post(rename, {"display_name": "  Meloxicam 7.5 mg tablets ", "expected_updated_at": previous},
+                           content_type="application/json")
+    assert response.status_code == 200, response.json()
+    body = response.json()
+    assert body["display_name"] == "Meloxicam 7.5 mg tablets"
+    assert body["source_name"] == "Meloxicam tabs"
+    assert body["legacy_code"] == "RX-66" and body["status"] == "AWAITING_MANAGER"
+    result = client.get(root, {"q": "7.5 mg"}).json()
+    assert [row["id"] for row in result["results"]] == [str(item.pk)]
+    assert client.get(root, {"q": "Meloxicam tabs"}).json()["count"] == 1
+    event = DomainEvent.all_objects.get(tenant=tenant, aggregate_id=str(item.pk),
+                                        event_type="LegacyCatalogueDisplayNameChanged")
+    assert event.payload == {"actor_id": str(operator.pk), "before": "Meloxicam tabs",
+                             "after": "Meloxicam 7.5 mg tablets"}
+    assert client.post(rename, {"display_name": "Stale name", "expected_updated_at": previous},
+                       content_type="application/json").status_code == 409
+    item.refresh_from_db()
+    assert item.reviewed_by_id is None and item.source_quantity == 42 and not item.completion
+    review = client.post(f"{root}{item.pk}/review/", {
+        "expected_updated_at": body["updated_at"], "review": {"sales_unit": "tablet", "counted_quantity": "3"},
+    }, content_type="application/json")
+    assert review.status_code == 200
+    assert review.json()["display_name"] == body["display_name"]
+    exported = client.get(f"{URL}template/", {"prefill": "true"}).content.decode("utf-8-sig")
+    assert "Meloxicam 7.5 mg tablets" in exported
+    quarantine = InventoryLocation.all_objects.create(
+        tenant=tenant, branch=branch, location_code="RENAME-Q", name="Opening quarantine",
+        location_type="QUARANTINE", quarantine_capability=True,
+    )
+    for name in ("Meloxicam tabs", body["display_name"]):
+        upload = client.post(URL, {
+            "branch_id": str(branch.pk), "quarantine_location_id": str(quarantine.pk),
+            "source_filename": "pending.csv", "reason": "Check the matched setup row",
+            "rows": [{"item_code": "RX-66", "item_name": name}],
+        }, content_type="application/json")
+        assert upload.status_code == 200 and upload.json()["pending"] == 1
+    restored = client.post(rename, {"display_name": "", "expected_updated_at": review.json()["updated_at"]},
+                           content_type="application/json")
+    assert restored.status_code == 200 and restored.json()["display_name"] == item.source_name
+    assert restored.json()["review"]["counted_quantity"] == "3.0000"
 
 
 def test_verified_opening_file_releases_ready_rows_while_other_items_remain_pending(client, world):

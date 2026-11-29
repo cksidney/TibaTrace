@@ -49,7 +49,7 @@ def opening_file_csv(items=()):
             existing["tax_inclusive"] = str(existing["tax_inclusive"]).lower()
         existing.update(
             item_code=item.legacy_code or item.proposed_sku_code,
-            item_name=item.source_name,
+            item_name=item.display_name,
             expected_updated_at=item.updated_at.isoformat(),
         )
         if review.get("counted_on") == timezone.localdate().isoformat():
@@ -255,8 +255,12 @@ def process_opening_file(*, tenant_id, actor, rows, source_filename, branch_id, 
                 if expected != item.updated_at:
                     raise ValidationError("Saved details changed since the template was downloaded. Use the latest template for this item.")
             name = supplied.get("item_name", "")
-            if item and name and name.casefold() != item.source_name.strip().casefold():
-                raise ValidationError("The item name differs from the catalogue row with this code.")
+            if item and name:
+                known_names = (item.source_name, item.display_name)
+                matches_name = any(name.casefold() in (value.strip().casefold(), spreadsheet_literal(value).strip().casefold())
+                                   for value in known_names)
+                if not matches_name:
+                    raise ValidationError("The item name differs from the catalogue row with this code.")
             if not item and (locked or not name or len(name) > 255):
                 raise ValidationError("Unlock the item list before adding new codes." if locked else "Enter an item name of up to 255 characters.")
             reference = review["master_catalogue_code"]
@@ -331,7 +335,7 @@ def release_opening_file_stock(*, tenant_id, actor, branch_id, quarantine_locati
     for item in items:
         item_id = str(item.pk)
         result = {
-            "id": item_id, "code": item.completion["sku_code"], "name": item.source_name, "status": "READY",
+            "id": item_id, "code": item.completion["sku_code"], "name": item.display_name, "status": "READY",
             "issues": [], "counted_quantity": item.review.get("counted_quantity", ""),
             "sales_unit": item.review.get("sales_unit", ""), "batches": item.review.get("batches", []),
         }

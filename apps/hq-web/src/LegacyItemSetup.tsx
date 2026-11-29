@@ -2,7 +2,7 @@ import { IntakeModal } from './IntakeModal.js';
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { downloadOpeningStocktakeTemplate, downloadStarterItemCatalogue, loadGovernmentCatalogue, loadLegacySetup, saveLegacySetupReview, setTenantItemCatalogueLock } from './api.js';
+import { downloadOpeningStocktakeTemplate, downloadStarterItemCatalogue, loadGovernmentCatalogue, loadLegacySetup, saveLegacySetupDisplayName, saveLegacySetupReview, setTenantItemCatalogueLock } from './api.js';
 import type { GovernmentCatalogueMedicine } from './api.js';
 import type { LegacySetupItem, LegacySetupPage, LegacySetupReview } from './api.js';
 import './legacyItemSetup.css';
@@ -132,7 +132,7 @@ export function LegacyItemSetup({ csrfToken, tenantId = '' }: { readonly csrfTok
     {error && <p role="alert" className="legacy-error">{error}</p>}{notice && <p role="status" className="legacy-notice">{notice}</p>}
     {!data?.can_edit && data && <p className="legacy-explainer">Read-only. A tenant administrator with inventory management access can complete these details.</p>}
     {data && data.summary.total > 0 && <><div className="table-scroll" aria-busy={loading}><table><thead><tr><th>Item / source code</th><th>Source unit</th><th>Source quantity</th><th>Cost / selling price (KES)</th><th>Setup status</th><th>Action</th></tr></thead><tbody>
-      {data.results.map((item) => <tr key={item.id}><td><strong>{item.source_name}</strong><small className="legacy-code">Legacy: {item.legacy_code || 'missing'} · Proposed: {item.proposed_sku_code}</small></td>
+      {data.results.map((item) => <tr key={item.id}><td><strong>{item.display_name ?? item.source_name}</strong><small className="legacy-code">Legacy: {item.legacy_code || 'missing'} · Proposed: {item.proposed_sku_code}</small></td>
         <td>{item.source_uom || 'Not supplied'}</td><td>{sourceValue(item, 'source_quantity', item.source_quantity)}</td><td>{sourceValue(item, 'cost_price', item.source_cost)} / {sourceValue(item, 'selling_price', item.source_price)}</td>
         <td>
           <span className="status-badge status-warning">{item.completion?.phase || labels[item.status] || item.status}</span>
@@ -167,9 +167,13 @@ export function LegacyItemSetup({ csrfToken, tenantId = '' }: { readonly csrfTok
           <button className="primary-button" type="submit" disabled={catalogueBusy || !catalogueReason.trim()}>{catalogueBusy ? 'Saving…' : catalogueAction === 'lock' ? 'Lock item list' : 'Unlock item list'}</button></footer>
       </form>
     </IntakeModal>, document.body)}
-    {selected && createPortal(<ItemDetails key={selected.id} item={selected} csrfToken={csrfToken} tenantId={tenantId} onCancel={() => setSelected(null)} onSaved={(item) => {
+    {selected && createPortal(<ItemDetails key={selected.id} item={selected} csrfToken={csrfToken} tenantId={tenantId}
+      onCancel={() => setSelected(null)} onRenamed={(item) => {
+        setSelected(item);
+        setData((current) => current && { ...current, results: current.results.map((row) => row.id === item.id ? item : row) });
+      }} onSaved={(item) => {
       setSelected(null);
-      setNotice(`${item.source_name}: details saved. ${item.status === 'DETAILS_COMPLETE'
+      setNotice(`${item.display_name ?? item.source_name}: details saved. ${item.status === 'DETAILS_COMPLETE'
         ? 'Select Stage opening setup to continue.'
         : item.status === 'EXCLUDED' ? 'Item excluded from opening setup.' : 'See the item row for details still needed.'}`);
       setRefresh((r) => r + 1);
@@ -183,7 +187,14 @@ function sourceValue(item: LegacySetupItem, field: string, fallback: string): st
   return uploaded && uploaded[field] == null ? 'Not supplied' : fallback;
 }
 
-function ItemDetails({ item, csrfToken, tenantId, onCancel, onSaved }: { readonly item: LegacySetupItem; readonly csrfToken: string; readonly tenantId: string; readonly onCancel: () => void; readonly onSaved: (item: LegacySetupItem) => void }) {
+function ItemDetails({ item, csrfToken, tenantId, onCancel, onRenamed, onSaved }: {
+  readonly item: LegacySetupItem;
+  readonly csrfToken: string;
+  readonly tenantId: string;
+  readonly onCancel: () => void;
+  readonly onRenamed: (item: LegacySetupItem) => void;
+  readonly onSaved: (item: LegacySetupItem) => void;
+}) {
   const [review, setReview] = useState<LegacySetupReview>(() => {
     const source = item.source_product.upload_canonical;
     const sourceCode = source?.item_code ?? item.legacy_code;
@@ -196,6 +207,25 @@ function ItemDetails({ item, csrfToken, tenantId, onCancel, onSaved }: { readonl
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const savedName = item.display_name ?? item.source_name;
+  const [name, setName] = useState(savedName);
+  const [nameNotice, setNameNotice] = useState('');
+  const [nameError, setNameError] = useState('');
+  const saveName = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy || (name.trim() || item.source_name) === savedName) return;
+    setBusy(true); setNameError(''); setNameNotice('');
+    try {
+      const saved = await saveLegacySetupDisplayName(item, name.trim(), csrfToken, tenantId);
+      setName(saved.display_name ?? saved.source_name);
+      onRenamed(saved);
+      setNameNotice('Display name saved.');
+    } catch (err) {
+      setNameError(err instanceof Error ? err.message : 'Could not save the display name.');
+    } finally {
+      setBusy(false);
+    }
+  };
   const edit = (key: keyof LegacySetupReview, value: string) => setReview((r) => ({ ...r, [key]: value }));
   const batches = review.batches ?? [];
   const save = async (event: FormEvent) => {
@@ -206,7 +236,15 @@ function ItemDetails({ item, csrfToken, tenantId, onCancel, onSaved }: { readonl
     catch (err: unknown) { setError(err instanceof Error ? err.message : 'Could not save details.'); }
     finally { setBusy(false); }
   };
-  return <IntakeModal title={`Complete item details — ${item.source_name}`} busy={busy} onClose={onCancel}><section className="legacy-detail" aria-labelledby="legacy-item-title"><header className="legacy-heading"><div><p className="eyebrow">Manager confirmation</p><h3 id="legacy-item-title" tabIndex={-1}>{item.source_name}</h3></div><button type="button" className="secondary-button" disabled={busy} onClick={onCancel}>Close</button></header>
+  return <IntakeModal title={`Complete item details — ${savedName}`} busy={busy} onClose={onCancel}><section className="legacy-detail" aria-labelledby="legacy-item-title"><header className="legacy-heading"><div><p className="eyebrow">Manager confirmation</p><h3 id="legacy-item-title" tabIndex={-1}>{savedName}</h3><small className="legacy-code">{item.legacy_code || item.proposed_sku_code}</small></div><button type="button" className="secondary-button" disabled={busy} onClick={onCancel}>Close</button></header>
+    <form aria-label="Item display name" className="legacy-rename" onSubmit={(event) => void saveName(event)}>
+      <label>Display name<input maxLength={255} value={name} disabled={busy} onChange={(event) => {
+        setName(event.target.value); setNameNotice(''); setNameError('');
+      }} /><small>Imported name · {item.source_name}. Clear the field to restore it.</small></label>
+      <button className="secondary-button" type="submit" disabled={busy || (name.trim() || item.source_name) === savedName}>Save display name</button>
+      {nameNotice ? <p role="status">{nameNotice}</p> : null}
+      {nameError ? <p role="alert" className="legacy-error">{nameError}</p> : null}
+    </form>
     <p>Source: {item.source_product.filename || item.source_product.file || 'Product source'}{item.source_product.page ? ` · page ${item.source_product.page}` : ''}{item.source_product.source_row ? ` · row ${item.source_product.source_row}` : ''}{item.source_stock.page ? `; stock source page ${item.source_stock.page}` : ''}{item.source_date ? ` · ${item.source_date}` : ''}. Original values remain unchanged. The proposed item code is an internal reference, not a barcode.</p>
     {item.source_product.upload_canonical ? <p>Uploaded fields are shown as suggestions. Check them against the actual pack and sales unit before saving this review.</p> : null}
     {item.status !== 'EXCLUDED' && item.missing_details.length > 0 &&
@@ -218,7 +256,7 @@ function ItemDetails({ item, csrfToken, tenantId, onCancel, onSaved }: { readonl
       <summary>Original import warnings</summary>
       <ul>{item.source_issues.map((issue) => <li key={issue}>{issue}</li>)}</ul>
     </details>}
-    <form onSubmit={(e) => { void save(e); }}><fieldset disabled={busy}><p><button type="button" className="secondary-button" disabled={sourceValue(item, 'selling_price', item.source_price) === 'Not supplied' && sourceValue(item, 'cost_price', item.source_cost) === 'Not supplied'} onClick={() => setReview((r) => ({ ...r,
+    <form aria-label="Setup details" onSubmit={(e) => { void save(e); }}><fieldset disabled={busy}><p><button type="button" className="secondary-button" disabled={sourceValue(item, 'selling_price', item.source_price) === 'Not supplied' && sourceValue(item, 'cost_price', item.source_cost) === 'Not supplied'} onClick={() => setReview((r) => ({ ...r,
       ...(sourceValue(item, 'selling_price', item.source_price) !== 'Not supplied' ? { confirmed_price: item.source_price } : {}),
       ...(sourceValue(item, 'cost_price', item.source_cost) !== 'Not supplied' ? { confirmed_cost: item.source_cost } : {}),
     }))}>Confirm source cost and price</button> Only use supplied values after confirming the sales unit.</p><div className="legacy-fields">

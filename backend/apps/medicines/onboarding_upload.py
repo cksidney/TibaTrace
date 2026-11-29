@@ -314,6 +314,6 @@ def opening_stocktake_csv(items):
         review = item.review or {}
         source = (item.source_product or {}).get("upload_canonical", {})
         writer.writerow([str(item.pk), item.updated_at.isoformat(), spreadsheet_literal(item.legacy_code or item.proposed_sku_code),
-            spreadsheet_literal(item.source_name), spreadsheet_literal(review.get("sales_unit") or item.source_uom),
+            spreadsheet_literal(item.display_name), spreadsheet_literal(review.get("sales_unit") or item.source_uom),
             spreadsheet_literal(review.get("item_kind") or source.get("item_kind", "")), "", "", "", "", ""])
     return "\ufeff" + output.getvalue()

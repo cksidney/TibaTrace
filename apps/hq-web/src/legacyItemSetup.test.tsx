@@ -42,7 +42,7 @@ it('keeps imported stock separate and allows an auditable partial manager save',
   act(() => button?.click());
   expect(document.body.textContent).toContain('Actual opening-stock batches');
   expect(document.body.querySelectorAll('.legacy-batch').length).toBe(0);
-  await act(async () => { document.body.querySelector('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+  await act(async () => { document.body.querySelector('form[aria-label="Setup details"]')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
   const [url, options] = fetchMock.mock.calls[1] as [string, RequestInit];
   expect(url).toContain('/item-1/review/');
   expect(options.headers).toMatchObject({ 'X-CSRFToken': 'csrf-test' });
@@ -59,6 +59,34 @@ it('keeps imported stock separate and allows an auditable partial manager save',
   const dialog = document.body.querySelector('[role=dialog]')!;
   expect(dialog.querySelector('section[aria-label="Still needed before staging"]')?.textContent).toContain('Reconfirm physical count today');
   expect(dialog.querySelector('details:not([open])')?.textContent).toContain(saved.source_issues[0]);
+});
+
+it('saves an editable display name separately from setup fields and shows it in the list', async () => {
+  const item = page.results[0]!;
+  const renamed = { ...item, display_name: 'Meloxicam 7.5 mg tablets', updated_at: '2026-11-29T09:31:00Z' };
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(new Response(JSON.stringify(page), { status: 200 }))
+    .mockResolvedValueOnce(new Response(JSON.stringify(renamed), { status: 200 }));
+  vi.stubGlobal('fetch', fetchMock);
+  await act(async () => { root.render(<LegacyItemSetup csrfToken="csrf-test" tenantId="tenant-a" />); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  act(() => [...container.querySelectorAll('button')].find((button) => button.textContent === 'Complete details')?.click());
+  const form = document.body.querySelector('form[aria-label="Item display name"]')!;
+  const field = form.querySelector('input')!;
+  expect(field.value).toBe(item.source_name);
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, renamed.display_name);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+  expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/medicines/initial-setup/item-1/display-name/');
+  expect(fetchMock.mock.calls[1]?.[1]?.headers).toMatchObject({ 'X-Tenant-ID': 'tenant-a' });
+  expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+    display_name: renamed.display_name, expected_updated_at: item.updated_at,
+  });
+  expect(container.querySelector('tbody strong')?.textContent).toBe(renamed.display_name);
+  expect(form.textContent).toContain(item.source_name);
+  expect(form.textContent).toContain('Display name saved.');
 });
 
 it('does not expose edit controls to a reader', async () => {

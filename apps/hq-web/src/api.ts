@@ -803,6 +803,7 @@ export interface LegacySetupItem {
   readonly legacy_code: string;
   readonly proposed_sku_code: string;
   readonly source_name: string;
+  readonly display_name?: string;
   readonly source_uom: string;
   readonly source_cost: string;
   readonly source_price: string;
@@ -964,6 +965,10 @@ async function downloadItemSetupCsv(path: string, tenantId: string, fallbackFile
 export const saveLegacySetupReview = (item: LegacySetupItem, review: LegacySetupReview, csrfToken: string, tenantId = '') =>
   mutateJson<LegacySetupItem>(`/api/medicines/initial-setup/${encodeURIComponent(item.id)}/review/`, 'POST',
     { review, expected_updated_at: item.updated_at }, csrfToken, tenantId);
+
+export const saveLegacySetupDisplayName = (item: LegacySetupItem, displayName: string, csrfToken: string, tenantId = '') =>
+  mutateJson<LegacySetupItem>(`/api/medicines/initial-setup/${encodeURIComponent(item.id)}/display-name/`, 'POST',
+    { display_name: displayName, expected_updated_at: item.updated_at }, csrfToken, tenantId);
 
 export const stageLegacySetup = (item: LegacySetupItem, values: { readonly sku_id?: string | null; readonly branch_id: string; readonly quarantine_location_id: string; readonly product_match_confirmed: boolean; readonly unit_match_confirmed: boolean; readonly storage_requirement: string; readonly tax_inclusive: boolean; readonly reason: string }, csrfToken: string, tenantId = '') =>
   mutateJson<LegacySetupItem>(`/api/medicines/initial-setup/${encodeURIComponent(item.id)}/stage/`, 'POST', { ...values, expected_updated_at: item.updated_at }, csrfToken, tenantId);

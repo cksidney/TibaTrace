@@ -5,6 +5,7 @@ from apps.medicines.api.onboarding import (
     LegacyItemCatalogueLock,
     LegacyItemList,
     LegacyItemRelease,
+    LegacyItemRename,
     LegacyItemReview,
     LegacyItemStage,
     LegacyItemUpload,
@@ -67,6 +68,7 @@ urlpatterns = [
     path("initial-setup/starter-item-template/", StarterItemCatalogueDownload.as_view(), name="starter-item-catalogue-download"),
     path("initial-setup/stocktake-template/", LegacyOpeningStocktakeTemplate.as_view(), name="legacy-opening-stocktake-template"),
     path("initial-setup/<uuid:pk>/review/", LegacyItemReview.as_view(), name="legacy-item-review"),
+    path("initial-setup/<uuid:pk>/display-name/", LegacyItemRename.as_view(), name="legacy-item-rename"),
     path("initial-setup/<uuid:pk>/stage/", LegacyItemStage.as_view(), name="legacy-item-stage"),
     path("initial-setup/<uuid:pk>/release/", LegacyItemRelease.as_view(), name="legacy-item-release"),
     path(

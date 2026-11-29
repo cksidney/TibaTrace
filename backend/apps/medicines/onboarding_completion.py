@@ -94,7 +94,7 @@ def stage_opening_setup(*, item, actor, expected_updated_at, values):
         if review.get("barcode") and CommercialSKU.all_objects.filter(tenant_id=locked.tenant_id, default_barcode=review["barcode"]).exists():
             raise ValidationError("This barcode already identifies a tenant SKU. Verify and select the existing SKU instead.")
         package, _ = PackageDefinition.objects.get_or_create(code="UNIT-" + hashlib.sha256((review["sales_unit"] + "|" + review["pack_description"]).encode()).hexdigest()[:24], defaults={"description": review["pack_description"], "unit_of_measure": review["sales_unit"]})
-        sku, created = CommercialSKU.all_objects.get_or_create(tenant_id=locked.tenant_id, sku_code=locked.proposed_sku_code, defaults={"display_name": locked.source_name, "product_kind": review["item_kind"], "package_definition": package,
+        sku, created = CommercialSKU.all_objects.get_or_create(tenant_id=locked.tenant_id, sku_code=locked.proposed_sku_code, defaults={"display_name": locked.display_name, "product_kind": review["item_kind"], "package_definition": package,
             "default_barcode": review.get("barcode", ""), "tax_category": review["tax_category"], "stock_tracking_required": review["item_kind"] == "SUPPLY", "batch_tracking_required": False, "expiry_tracking_required": False, "is_dispensable": False, "status": "ACTIVE"})
         if not created:
             raise ValidationError("That SKU code already exists. Select and verify the existing product instead.")

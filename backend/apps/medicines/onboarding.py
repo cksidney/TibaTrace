@@ -54,7 +54,7 @@ def missing_details(item):
 def setup_status(item):
     if (item.review or {}).get("excluded"):
         return "EXCLUDED"
-    if not item.review:
+    if not (item.review or {}).keys() - {"display_name"}:
         return "AWAITING_MANAGER"
     return "DETAILS_COMPLETE" if not missing_details(item) else "IN_PROGRESS"
 
@@ -63,17 +63,42 @@ class StaleSetupReview(Exception):
     pass
 
 
-@transaction.atomic
-def save_review(*, item, actor, review, expected_updated_at):
+def _lock_editable_item(item, actor, expected_updated_at):
     assert_setup_access(actor, item.tenant_id)
     locked = LegacyCatalogueItem.all_objects.select_for_update().get(pk=item.pk, tenant_id=item.tenant_id)
     if locked.review.get("discarded"):
         raise ValidationError("This unverified source was discarded. Upload a corrected item list to restart setup.")
-    expected = parse_datetime(expected_updated_at or "")
+    try:
+        expected = parse_datetime(expected_updated_at or "")
+    except (TypeError, ValueError):
+        expected = None
     if expected is None or expected != locked.updated_at:
         raise StaleSetupReview("This item changed since you opened it. Reload before saving.")
     if locked.completion:
         raise ValidationError("Opening setup has already been staged. Its Manager evidence is immutable; use audited stock corrections for later changes.")
+    return locked
+
+
+@transaction.atomic
+def rename_setup_item(*, item, actor, display_name, expected_updated_at):
+    locked = _lock_editable_item(item, actor, expected_updated_at)
+    before = locked.display_name
+    if (display_name or locked.source_name) == before:
+        return locked
+    if display_name and display_name != locked.source_name:
+        locked.review["display_name"] = display_name
+    else:
+        locked.review.pop("display_name", None)
+    locked.save(update_fields=["review", "updated_at"])
+    emit_event(tenant_id=locked.tenant_id, aggregate_type="LEGACY_CATALOGUE_SETUP", aggregate_id=str(locked.pk),
+               event_type="LegacyCatalogueDisplayNameChanged",
+               payload={"actor_id": str(actor.pk), "before": before, "after": locked.display_name})
+    return locked
+
+
+@transaction.atomic
+def save_review(*, item, actor, review, expected_updated_at):
+    locked = _lock_editable_item(item, actor, expected_updated_at)
     code = review.get("master_catalogue_code", "")
     if code and not Medicine.all_objects.filter(is_global=True, tenant__isnull=True, code=code).exists():
         raise ValidationError("The national reference code does not exist. Leave it blank until reviewed.")
@@ -81,6 +106,9 @@ def save_review(*, item, actor, review, expected_updated_at):
     if review.get("counted_on") and date.fromisoformat(review["counted_on"]) > today:
         raise ValidationError("A physical count cannot be dated in the future.")
     before = locked.review
+    review = dict(review)
+    if "display_name" in before:
+        review["display_name"] = before["display_name"]
     locked.review = review
     locked.reviewed_by = actor
     locked.save(update_fields=["review", "reviewed_by", "updated_at"])

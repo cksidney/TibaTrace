@@ -18,7 +18,14 @@ from rest_framework.views import APIView
 
 from apps.core.tenant_context import get_current_tenant_id
 from apps.medicines.item_catalogue_control import catalogue_lock_state, set_catalogue_lock
-from apps.medicines.onboarding import StaleSetupReview, assert_setup_access, missing_details, save_review, setup_status
+from apps.medicines.onboarding import (
+    StaleSetupReview,
+    assert_setup_access,
+    missing_details,
+    rename_setup_item,
+    save_review,
+    setup_status,
+)
 from apps.medicines.onboarding_completion import release_opening_setup, stage_opening_setup
 from apps.medicines.onboarding_models import LegacyCatalogueImport, LegacyCatalogueItem
 from apps.medicines.onboarding_upload import import_item_upload, opening_stocktake_csv
@@ -69,7 +76,7 @@ def serialise(item):
             "import_id":str(item.import_batch_id), "import_code":item.import_batch.code,
             "source_date":item.import_batch.source_date.isoformat(),
             "legacy_code":item.legacy_code, "proposed_sku_code":item.proposed_sku_code,
-            "source_name":item.source_name, "source_uom":item.source_uom,
+            "source_name":item.source_name, "display_name":item.display_name, "source_uom":item.source_uom,
             "source_cost":str(item.source_cost), "source_price":str(item.source_price),
             "source_quantity":str(item.source_quantity), "source_product":item.source_product,
             "source_stock":item.source_stock, "source_issues":item.source_issues,
@@ -109,7 +116,8 @@ class LegacyItemList(SetupScope):
         source_date = qs.order_by("pk").values_list("import_batch__source_date", flat=True).first()
         query = request.query_params.get("q", "").strip()[:200]
         if query:
-            qs = qs.filter(Q(source_name__icontains=query) | Q(legacy_code__icontains=query) | Q(proposed_sku_code__icontains=query))
+            qs = qs.filter(Q(source_name__icontains=query) | Q(review__display_name__icontains=query)
+                           | Q(legacy_code__icontains=query) | Q(proposed_sku_code__icontains=query))
         if request.query_params.get("stock") == "positive":
             qs = qs.filter(source_quantity__gt=0)
         elif request.query_params.get("stock") == "negative":
@@ -269,6 +277,28 @@ class LegacyItemReview(SetupScope):
             return Response({"detail":str(exc)}, status=409)
         except ValidationError as exc:
             return Response({"detail":" ".join(exc.messages)}, status=400)
+        return Response(serialise(item))
+
+
+class RenameSetupItemInput(serializers.Serializer):
+    display_name = serializers.CharField(max_length=255, allow_blank=True)
+    expected_updated_at = serializers.CharField(max_length=64)
+
+
+class LegacyItemRename(SetupScope):
+    @extend_schema(request=RenameSetupItemInput)
+    def post(self, request, pk):
+        item = get_object_or_404(self.scoped(request), pk=pk)
+        payload = RenameSetupItemInput(data=request.data)
+        payload.is_valid(raise_exception=True)
+        try:
+            item = rename_setup_item(item=item, actor=request.user, **payload.validated_data)
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=403)
+        except StaleSetupReview as exc:
+            return Response({"detail": str(exc)}, status=409)
+        except ValidationError as exc:
+            return Response({"detail": " ".join(exc.messages)}, status=400)
         return Response(serialise(item))
 
 
