@@ -4,14 +4,33 @@ from decimal import Decimal
 
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
+from apps.audit.models import AuditEvent
 from apps.medicines.government_catalogue import SOURCE_NAME
-from apps.medicines.models import Medicine
-from apps.medicines.onboarding_models import LegacyCatalogueImport, LegacyCatalogueItem
+from apps.medicines.models import CommercialSKU, Medicine
+from apps.medicines.onboarding_models import LegacyCatalogueImport, LegacyCatalogueItem, TenantItemCatalogueControl
 from apps.medicines.services import TenantCatalogueService
+from apps.tenancy.models import Tenant
 from apps.workflows.service import emit_event
+
+SKU_ASSIGNMENT_ACTION = "LEGACY_OPENING_SKU_CODE_ASSIGNED"
+
+
+def assigned_setup_skus(tenant_id, item_ids=None):
+    assignments = AuditEvent.all_objects.filter(
+        tenant_id=tenant_id, action=SKU_ASSIGNMENT_ACTION, model_name="LegacyCatalogueItem", outcome="SUCCESS",
+    )
+    if item_ids is not None:
+        assignments = assignments.filter(object_id__in=map(str, item_ids))
+    result = {}
+    for item_id, metadata in assignments.order_by("created_at", "pk").values_list("object_id", "metadata"):
+        code = metadata.get("sku_code")
+        if isinstance(code, str) and code:
+            result[item_id] = code
+    return result
 
 
 def assert_setup_access(actor, tenant_id):
@@ -19,7 +38,73 @@ def assert_setup_access(actor, tenant_id):
         raise PermissionDenied("Inventory management permission is required to complete initial item setup.")
 
 
-def missing_details(item):
+@transaction.atomic
+def add_setup_item(*, tenant_id, actor, request_id, name, item_kind, sales_unit, pack_description,
+                   barcode="", ppb_registration_number=""):
+    assert_setup_access(actor, tenant_id)
+    tenant = Tenant.objects.select_for_update().get(pk=tenant_id)
+    if tenant.status != Tenant.STATUS_ACTIVE:
+        raise ValidationError("Select an active tenant workspace to add an item.")
+    entered = {"name": name, "item_kind": item_kind, "sales_unit": sales_unit,
+               "pack_description": pack_description, "barcode": barcode,
+               "ppb_registration_number": ppb_registration_number}
+    code = f"HQ-ITEM-{request_id}"
+    items = LegacyCatalogueItem.all_objects.filter(tenant=tenant)
+    existing = items.filter(import_batch__code=code).select_related("import_batch").first()
+    if existing:
+        if existing.review.get("discarded") or existing.import_batch.provenance.get("entered") != entered:
+            raise ValidationError("This add-item request was already used. Reopen Add item to start a new entry.")
+        return existing, False
+    if TenantItemCatalogueControl.all_objects.filter(tenant=tenant, is_locked=True).exists():
+        raise ValidationError("A catalogue manager must unlock the tenant item list before you can add an item.")
+
+    items = items.filter(~Q(review__has_key="discarded") | Q(review__discarded=False))
+    skus = CommercialSKU.all_objects.filter(tenant=tenant)
+    same_item = items.filter(Q(source_name__iexact=name) | Q(review__display_name__iexact=name)).filter(
+        Q(review__sales_unit__iexact=sales_unit, review__pack_description__iexact=pack_description)
+        | Q(source_uom__iexact=sales_unit, source_product__upload_canonical__pack_description__iexact=pack_description)
+    )
+    same_sku = skus.filter(display_name__iexact=name, package_definition__unit_of_measure__iexact=sales_unit,
+                           package_definition__description__iexact=pack_description)
+    if same_item.exists() or same_sku.exists():
+        raise ValidationError("This name and selling pack already exist. Find and review the existing item.")
+    if barcode and (skus.filter(default_barcode__iexact=barcode).exists() or items.filter(
+        Q(review__barcode__iexact=barcode) | Q(source_product__upload_canonical__barcode__iexact=barcode),
+    ).exists()):
+        raise ValidationError("This barcode is already recorded in the tenant catalogue. Check the existing item.")
+
+    prefix = "".join(char for char in name.upper() if char.isalnum())[:3]
+    if not prefix:
+        raise ValidationError("Enter an item name containing a letter or number.")
+    used = {value.casefold() for value in skus.filter(sku_code__istartswith=prefix).values_list("sku_code", flat=True)}
+    used.update(value.casefold() for pair in items.filter(
+        Q(legacy_code__istartswith=prefix) | Q(proposed_sku_code__istartswith=prefix),
+    ).values_list("legacy_code", "proposed_sku_code") for value in pair)
+    used.update(code.casefold() for code in assigned_setup_skus(tenant.pk).values())
+    sku_code, suffix = prefix, 0
+    while sku_code.casefold() in used:
+        suffix += 1
+        sku_code = f"{prefix}{suffix}"
+    today = timezone.localdate()
+    review = {"item_kind": item_kind, "sales_unit": sales_unit, "pack_description": pack_description,
+              "barcode": barcode, "ppb_registration_number": ppb_registration_number}
+    provenance = {"format": "HQ_SINGLE_ITEM_V1", "source_filename": "HQ manual entry", "entered": entered}
+    import_source(tenant=tenant, actor=actor, apply=True, payload={
+        "tenant_slug": tenant.slug, "tenant_name": tenant.name, "import_code": code, "source_date": today,
+        "provenance": provenance, "expected_rows": 1,
+        "items": [{
+            "source_key": sku_code, "source_row": 1, "legacy_code": sku_code, "proposed_sku_code": sku_code,
+            "source_name": name, "source_uom": sales_unit, "source_cost": 0, "source_price": 0, "source_quantity": 0,
+            "source_product": {"format": provenance["format"], "filename": "HQ manual entry",
+                               "upload_canonical": {"item_code": sku_code, **review}},
+            "source_stock": {"format": "NO_OPENING_COUNT"}, "source_issues": [],
+        }],
+    })
+    item = items.get(import_batch__code=code)
+    return save_review(item=item, actor=actor, review=review, expected_updated_at=item.updated_at.isoformat()), True
+
+
+def missing_details(item, *, previous_count=None):
     review = item.review or {}
     if review.get("excluded"):
         return ["Excluded from initial setup"]
@@ -35,7 +120,7 @@ def missing_details(item):
     quantity = review.get("counted_quantity")
     if quantity is None or not review.get("counted_on"):
         missing.append("Current physical count and count date")
-    elif date.fromisoformat(review["counted_on"]) != timezone.localdate():
+    elif date.fromisoformat(review["counted_on"]) != timezone.localdate() and previous_count is None:
         missing.append("Reconfirm physical count today")
     if review.get("item_kind") in {"MEDICINE", "SUPPLY"}:
         if review.get("item_kind") == "MEDICINE":
@@ -56,12 +141,12 @@ def missing_details(item):
     return missing
 
 
-def setup_status(item):
+def setup_status(item, *, previous_count=None):
     if (item.review or {}).get("excluded"):
         return "EXCLUDED"
     if not (item.review or {}).keys() - {"display_name"}:
         return "AWAITING_MANAGER"
-    return "DETAILS_COMPLETE" if not missing_details(item) else "IN_PROGRESS"
+    return "DETAILS_COMPLETE" if not missing_details(item, previous_count=previous_count) else "IN_PROGRESS"
 
 
 class StaleSetupReview(Exception):
@@ -82,6 +167,33 @@ def _lock_editable_item(item, actor, expected_updated_at):
     if locked.completion:
         raise ValidationError("Opening setup has already been staged. Its Manager evidence is immutable; use audited stock corrections for later changes.")
     return locked
+
+
+def lock_medicine_sku_setup(*, tenant, actor, item_id, expected_updated_at, sku_code, manufacturer, package, tax_category):
+    """Bind a reviewed opening pack to its reserved code when creating a draft."""
+    codes = assigned_setup_skus(tenant.pk)
+    if any(code.casefold() == sku_code.casefold() and pk != str(item_id) for pk, code in codes.items()):
+        raise ValidationError("This SKU is reserved for another opening item. Open that item's setup to use it.")
+    reserved = codes.get(str(item_id))
+    if reserved and sku_code != reserved:
+        raise ValidationError(f"Use the reserved SKU {reserved} for this opening item.")
+    if item_id is None:
+        return None
+    item = LegacyCatalogueItem.all_objects.filter(tenant=tenant, pk=item_id).first()
+    if item is None:
+        raise ValidationError("This opening item does not exist in the selected tenant.")
+    item = _lock_editable_item(item, actor, expected_updated_at)
+    review = item.review
+    if (review.get("excluded") or review.get("item_kind") != "MEDICINE" or
+            not review.get("master_catalogue_code") or review.get("national_match_issue")):
+        raise ValidationError("Review the medicine's exact National Catalogue match before creating its SKU.")
+    if review.get("opening_sku_code"):
+        raise ValidationError(f"The item already has a linked SKU ({review['opening_sku_code']}). Review that SKU.")
+    if not manufacturer or review.get("sales_unit", "").strip().casefold() != package.unit_of_measure.strip().casefold():
+        raise ValidationError("Select the verified manufacturer and a package with the reviewed selling unit.")
+    if review.get("tax_category") != tax_category:
+        raise ValidationError("The SKU must use the reviewed VAT category.")
+    return item
 
 
 @transaction.atomic

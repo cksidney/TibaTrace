@@ -18,6 +18,7 @@ from apps.medicines.onboarding import StaleSetupReview, missing_details, save_re
 from apps.medicines.onboarding_completion import _require, _storage, release_opening_setup, stage_opening_setup
 from apps.medicines.onboarding_models import LegacyCatalogueImport, LegacyCatalogueItem, TenantItemCatalogueControl
 from apps.medicines.onboarding_upload import _decimal, spreadsheet_literal
+from apps.medicines.opening_count_confirmation import count_confirmation, opening_count_evidence
 from apps.pos_shift.business_days import require_branch_access
 from apps.tenancy.models import Tenant
 from apps.workflows.service import emit_event
@@ -37,6 +38,14 @@ OPENING_COLUMNS = (
     "notes", "expected_updated_at", "ppb_registration_number",
 )
 COUNT_COLUMNS = ("counted_on", "counted_quantity", "batch_number", "expiry_date")
+
+
+def _batch_totals_disagree(review):
+    quantity = review.get("counted_quantity")
+    batches = review.get("batches", [])
+    return quantity is not None and bool(batches) and Decimal(str(quantity)) != sum(
+        (Decimal(str(batch["quantity"])) for batch in batches), Decimal(0),
+    )
 
 
 def opening_file_csv(items=(), *, starter_rows=()):
@@ -59,7 +68,7 @@ def opening_file_csv(items=(), *, starter_rows=()):
             item_name=item.display_name,
             expected_updated_at=item.updated_at.isoformat(),
         )
-        if review.get("counted_on") == timezone.localdate().isoformat():
+        if review.get("counted_on") == timezone.localdate().isoformat() and not _batch_totals_disagree(review):
             existing["counted_on"] = review["counted_on"]
             batches = review.get("batches", [])
             if batches:
@@ -153,6 +162,12 @@ def _review_for(entries, item, branch_id, location_id):
                 pending.append(f"Row {number}: Enter a distinct actual batch, expiry and positive quantity.")
         if len(dates) > 1:
             raise ValidationError("All batches for an item must have the same physical count date.")
+        if not pending and _batch_totals_disagree(review) and review.get("counted_on") in dates:
+            def entries_by_lot(rows):
+                return sorted((b["batch_number"], b["expiry_date"] or "", Decimal(str(b["quantity"]))) for b in rows)
+
+            if entries_by_lot(batches) == entries_by_lot(review["batches"]):
+                raise ValidationError("The saved physical count and batch totals disagree. Reconcile the verified count or batch quantities in HQ.")
         # Incomplete observations must not become an apparent zero or reuse an old count.
         review.update(counted_on=next(iter(dates), None), counted_quantity=None, batches=batches)
         if not pending:
@@ -164,7 +179,7 @@ def _review_for(entries, item, branch_id, location_id):
     return dict(validator.data), supplied, pending
 
 
-def _stage_from_review(item, actor, reason):
+def _stage_from_review(item, actor, reason, count_evidence):
     review = item.review
     sku = None
     code = review.get("opening_sku_code", "")
@@ -172,13 +187,8 @@ def _stage_from_review(item, actor, reason):
         sku = CommercialSKU.all_objects.filter(tenant_id=item.tenant_id, sku_code=code).first()
         if sku is None:
             raise ValidationError("The governed SKU code does not match a SKU in this tenant.")
-    if sku and LegacyCatalogueItem.all_objects.filter(
-        tenant_id=item.tenant_id, completion__sku_id=str(sku.pk),
-        completion__branch_id=review["opening_branch"],
-    ).exclude(pk=item.pk).exists():
-        raise ValidationError("This SKU already has opening setup for this branch. Use an inventory movement for later stock.")
     return stage_opening_setup(
-        item=item, actor=actor, expected_updated_at=item.updated_at.isoformat(),
+        item=item, actor=actor, expected_updated_at=item.updated_at.isoformat(), count_evidence=count_evidence,
         values={
             "sku_id": str(sku.pk) if sku else None,
             "branch_id": review["opening_branch"], "quarantine_location_id": review["opening_quarantine"],
@@ -208,6 +218,7 @@ def process_opening_file(*, tenant_id, actor, rows, source_filename, branch_id, 
             raise StaleSetupReview("Preview the current file before importing.")
         return {**prior.provenance["result"], "replayed": True}
 
+    count_evidence = opening_count_evidence(tenant, branch_id, lock_stock=True)
     groups, outcomes = _group_rows(rows)
     matches = defaultdict(set)
     existing = {}
@@ -289,10 +300,12 @@ def process_opening_file(*, tenant_id, actor, rows, source_filename, branch_id, 
             if "opening_tax_inclusive" not in item.review:
                 pending.append("Confirm whether the selling price includes tax.")
             result["status"] = "PENDING"
-            result["issues"] = list(dict.fromkeys(pending + missing_details(item)))
+            result["issues"] = list(dict.fromkeys(pending + missing_details(
+                item, previous_count=count_confirmation(item, count_evidence),
+            )))
             if result["issues"]:
                 continue
-            staged = _stage_from_review(item, actor, reason)
+            staged = _stage_from_review(item, actor, reason, count_evidence)
             result["status"] = "STAGED" if staged.completion["phase"] == "QUARANTINED" else "PRICE_REVIEW"
             if preview_token:
                 result["price_version_id"] = staged.completion["price_version_id"]

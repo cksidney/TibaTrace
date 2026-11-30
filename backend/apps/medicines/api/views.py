@@ -49,6 +49,7 @@ from apps.medicines.models import (
     TenantCatalogueProduct,
     TherapeuticClassification,
 )
+from apps.medicines.onboarding import StaleSetupReview, lock_medicine_sku_setup, save_review
 from apps.medicines.services import (
     BranchAssortmentService,
     BulkTenantCatalogueSelectionService,
@@ -262,6 +263,13 @@ class CommercialSKUViewSet(TenantScopedQuerysetMixin, viewsets.ReadOnlyModelView
 
         try:
             with transaction.atomic():
+                tenant = Tenant.objects.select_for_update().get(pk=tenant.pk)
+                opening_item = lock_medicine_sku_setup(
+                    tenant=tenant, actor=request.user, item_id=values.get("opening_item_id"),
+                    expected_updated_at=values.get("opening_expected_updated_at"),
+                    sku_code=values["sku_code"], manufacturer=manufacturer, package=package,
+                    tax_category=values["tax_category"],
+                )
                 sku = MedicineCatalogueService.create_tenant_sku(
                     tenant=tenant,
                     clinical_code=values["clinical_code"],
@@ -281,6 +289,14 @@ class CommercialSKUViewSet(TenantScopedQuerysetMixin, viewsets.ReadOnlyModelView
                     tax_category=values["tax_category"],
                     actor=request.user,
                 )
+                if opening_item is not None:
+                    save_review(item=opening_item, actor=request.user,
+                                review={**opening_item.review, "opening_sku_code": sku.sku_code},
+                                expected_updated_at=opening_item.updated_at.isoformat())
+        except StaleSetupReview as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_409_CONFLICT)
+        except ValidationError as exc:
+            raise serializers.ValidationError({"detail": exc.messages}) from exc
         except IntegrityError as exc:
             raise serializers.ValidationError({"sku_code": "A clinical, manufactured or SKU code already exists."}) from exc
         return Response(self.get_serializer(sku).data, status=status.HTTP_201_CREATED)

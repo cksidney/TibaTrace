@@ -1,8 +1,8 @@
 import { IntakeModal } from './IntakeModal.js';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { downloadOpeningStocktakeTemplate, downloadStarterItemCatalogue, loadGovernmentCatalogue, loadLegacySetup, saveLegacySetupDisplayName, saveLegacySetupReview, setTenantItemCatalogueLock } from './api.js';
+import { addTenantSetupItem, confirmPreviousOpeningCount, downloadOpeningStocktakeTemplate, downloadStarterItemCatalogue, loadGovernmentCatalogue, loadInventoryLocations, loadLegacySetup, saveLegacySetupDisplayName, saveLegacySetupReview, setTenantItemCatalogueLock } from './api.js';
 import type { GovernmentCatalogueMedicine } from './api.js';
 import type { LegacySetupItem, LegacySetupPage, LegacySetupReview } from './api.js';
 import './legacyItemSetup.css';
@@ -14,7 +14,11 @@ import { formatStockQuantity } from './stockQuantity.js';
 
 const labels: Record<string, string> = { AWAITING_MANAGER: 'Awaiting manager', IN_PROGRESS: 'In progress', DETAILS_COMPLETE: 'Details complete', EXCLUDED: 'Excluded' };
 
-export function LegacyItemSetup({ csrfToken, tenantId = '' }: { readonly csrfToken: string; readonly tenantId?: string }) {
+export function LegacyItemSetup({ csrfToken, tenantId = '', catalogueRevision = 0, onCreateMedicineSku }: {
+  readonly csrfToken: string; readonly tenantId?: string;
+  readonly catalogueRevision?: number;
+  readonly onCreateMedicineSku?: (item: LegacySetupItem) => void;
+}) {
   const [data, setData] = useState<LegacySetupPage | null>(null);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
@@ -26,7 +30,9 @@ export function LegacyItemSetup({ csrfToken, tenantId = '' }: { readonly csrfTok
   const [loading, setLoading] = useState(false);
   const [completionItem, setCompletionItem] = useState<LegacySetupItem | null>(null);
   const [countUploadOpen, setCountUploadOpen] = useState(false);
+  const [confirmCountOpen, setConfirmCountOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
   const [openingFileMode, setOpeningFileMode] = useState<'upload' | 'release' | null>(null);
   const [importId, setImportId] = useState('');
   const [downloading, setDownloading] = useState(false);
@@ -55,7 +61,7 @@ export function LegacyItemSetup({ csrfToken, tenantId = '' }: { readonly csrfTok
       }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     }, 200);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [query, stock, page, refresh, tenantId]);
+  }, [query, stock, page, refresh, tenantId, catalogueRevision]);
 
   const downloadStocktake = async () => {
     if (downloading) return;
@@ -93,9 +99,10 @@ export function LegacyItemSetup({ csrfToken, tenantId = '' }: { readonly csrfTok
   if (!data && !error) return <article className="panel legacy-setup"><p>Loading initial item setup…</p></article>;
   const catalogueLocked = data?.catalogue_lock.is_locked ?? false;
   return <article className="panel legacy-setup" id="catalogue-initial-setup">
-    <header className="legacy-heading"><div><p className="eyebrow">Initial catalogue & stock setup</p><h2>Upload items & prepare stock take</h2></div>
+    <header className="legacy-heading"><div><h2>Items &amp; opening stock</h2></div>
       <div className="legacy-heading-actions">
-        {data?.can_stage_opening_file && <button className="primary-button" type="button" disabled={loading}
+        <button className="primary-button" type="button" disabled={!data?.can_edit || loading || catalogueLocked} onClick={() => setAddOpen(true)}>Add item</button>
+        {data?.can_stage_opening_file && <button className="secondary-button" type="button" disabled={loading}
           onClick={() => setOpeningFileMode('upload')}>Upload opening stock</button>}
         {data?.can_release_opening_file && <button className="secondary-button" type="button" disabled={loading}
           onClick={() => setOpeningFileMode('release')}>Release opening stock</button>}
@@ -105,10 +112,9 @@ export function LegacyItemSetup({ csrfToken, tenantId = '' }: { readonly csrfTok
           onClick={() => { setCatalogueAction(catalogueLocked ? 'unlock' : 'lock'); setCatalogueReason(''); }}>
           {catalogueLocked ? `Unlock list v${data.catalogue_lock.version}` : 'Lock item list'}
         </button> : null}
-        <button className="primary-button" type="button" disabled={!data?.can_edit || loading || catalogueLocked} onClick={() => setUploadOpen(true)}>Upload item list</button>
+        <button className="secondary-button" type="button" disabled={!data?.can_edit || loading || catalogueLocked} onClick={() => setUploadOpen(true)}>Upload item list</button>
       </div></header>
-    <ol className="item-onboarding-steps" aria-label="Item onboarding workflow"><li><strong>Upload item list</strong><span>Names, codes, units and optional source prices.</span></li><li><strong>Download & count</strong><span>A populated sheet with blank physical-count fields.</span></li><li><strong>Review opening setup</strong><span>Confirm units, batches and prices before trading.</span></li></ol>
-    <p className="legacy-explainer">Download the shared starter list or use your own item CSV. Keep the items you carry and confirm their packs, selling units and prices before uploading. Then download an opening stock-take sheet and enter verified counts. Medicine stock needs actual batches and expiry dates. Catalogue mapping, price publication and stock release follow review.</p>
+    <p className="legacy-explainer">Add one item or upload a list, then confirm prices and physical counts. Staging sends stock to quarantine for independent release.</p>
     <span className="status-badge status-warning">Setup only · not saleable stock</span>
     {data && data.summary.total > 0 ? <div className={`item-catalogue-lock ${catalogueLocked ? 'is-locked' : ''}`} role="status">
       <strong>{catalogueLocked ? `Item list locked · version ${data.catalogue_lock.version}` : 'Item list open for additions'}</strong>
@@ -121,41 +127,55 @@ export function LegacyItemSetup({ csrfToken, tenantId = '' }: { readonly csrfTok
       <label><span>Item source</span><select value={importId} onChange={(event) => setImportId(event.target.value)} disabled={downloading}><option value="">All imported items</option>{data.imports?.map((batch) => <option key={batch.id} value={batch.id}>{batch.source_filename || batch.code} · {batch.source_date} · {batch.item_count} items</option>)}</select></label>
       <button className="secondary-button" type="button" disabled={!data.can_edit || downloading || loading} onClick={() => void downloadStocktake()}>{downloading ? 'Preparing sheet…' : 'Download stock-take sheet'}</button>
       <button className="secondary-button" type="button" disabled={!data.can_edit || loading} onClick={() => setCountUploadOpen(true)}>Upload completed count sheet</button>
+      {data.can_edit && <button className="secondary-button" type="button" disabled={loading}
+        onClick={() => setConfirmCountOpen(true)}>Confirm yesterday’s count</button>}
     </div> : null}
     {data && data.summary.total > 0 ? <div className="legacy-stats" aria-label="Initial setup progress">
       <div><strong>{data.summary.total}</strong><span>Imported items</span></div><div><strong>{data.summary.positive_stock}</strong><span>Positive source balances</span></div>
       <div><strong>{data.summary.negative_stock}</strong><span>Negative balances to recount</span></div><div><strong>{data.summary.details_complete}</strong><span>Details complete for catalogue review</span></div>
     </div> : null}
-    {data && data.summary.total > 0 ? <div className="legacy-tools"><label>Find an item<input type="search" value={query} placeholder="Name or legacy code" onChange={(e) => { setQuery(e.target.value); setPage(1); }} /></label>
+    {data && data.summary.total > 0 ? <div className="legacy-tools"><label>Find an item<input type="search" value={query} placeholder="Name, SKU or legacy code" onChange={(e) => { setQuery(e.target.value); setPage(1); }} /></label>
       <label>Source balance<select value={stock} onChange={(e) => { setStock(e.target.value); setPage(1); }}><option value="">All items</option><option value="positive">Positive balances</option><option value="negative">Negative balances</option></select></label>
       <button type="button" className="secondary-button" disabled={loading} onClick={() => setRefresh((r) => r + 1)}>Refresh</button></div>
-      : data ? <p className="item-onboarding-empty">No item list has been imported yet. Download the starter item list above, or use the blank template in <strong>Upload item list</strong>.</p> : null}
+      : data ? <p className="item-onboarding-empty">No items to review yet.</p> : null}
     {error && <p role="alert" className="legacy-error">{error}</p>}{notice && <p role="status" className="legacy-notice">{notice}</p>}
     {!data?.can_edit && data && <p className="legacy-explainer">Read-only. A tenant administrator with inventory management access can complete these details.</p>}
     {data && data.summary.total > 0 && <><div className="table-scroll" aria-busy={loading}><table><thead><tr><th>Item / source code</th><th>Source unit</th><th>Source quantity</th><th>Cost / selling price (KES)</th><th>Setup status</th><th>Action</th></tr></thead><tbody>
-      {data.results.map((item) => <tr key={item.id}><td><strong>{item.display_name ?? item.source_name}</strong><small className="legacy-code">Legacy: {item.legacy_code || 'missing'} · Proposed: {item.proposed_sku_code}</small></td>
+      {data.results.map((item) => <tr key={item.id}><td><strong>{item.display_name ?? item.source_name}</strong>
+        <small className="legacy-code">Item code {item.legacy_code || item.proposed_sku_code}{item.assigned_sku_code && !item.completion?.phase ? ` · Reserved SKU ${item.assigned_sku_code}` : ''}</small></td>
         <td>{item.source_uom || 'Not supplied'}</td><td>{sourceValue(item, 'source_quantity', formatStockQuantity(item.source_quantity))}</td><td>{sourceValue(item, 'cost_price', item.source_cost)} / {sourceValue(item, 'selling_price', item.source_price)}</td>
         <td>
           <span className="status-badge status-warning">{item.completion?.phase || labels[item.status] || item.status}</span>
           {item.completion?.sku_code && <small className="legacy-code">{item.completion.sku_code}</small>}
+          {item.count_confirmation && !item.completion?.phase && <small className="legacy-code">Count from {item.count_confirmation.counted_on} confirmed</small>}
           {!item.completion?.phase && item.status === 'IN_PROGRESS' && item.missing_details.length > 0 &&
             <ul className="legacy-code legacy-setup-blockers" aria-label="Still needed before staging">
               {item.missing_details.map((detail) => <li key={detail}>{detail}</li>)}
             </ul>}
         </td>
         <td>{!item.completion?.phase && <button type="button" className="secondary-button" disabled={!data.can_edit || loading} onClick={() => { setSelected(item); setNotice(''); }}>Complete details</button>}
-          {(item.status === 'DETAILS_COMPLETE' && !item.completion?.phase || item.completion?.phase === 'QUARANTINED') && <button type="button" className="secondary-button" disabled={!data.can_edit || loading} onClick={() => { setSelected(null); setCompletionItem(item); }}>{item.completion?.phase === 'QUARANTINED' ? 'Independent release' : 'Stage opening setup'}</button>}
+          {((data.can_stage_opening_file && item.status === 'DETAILS_COMPLETE' && !item.completion?.phase) || (data.can_release_opening_file && item.completion?.phase === 'QUARANTINED')) && <button type="button" className="secondary-button" disabled={loading} onClick={() => { setSelected(null); setCompletionItem(item); }}>{item.completion?.phase === 'QUARANTINED' ? 'Independent release' : 'Stage opening setup'}</button>}
           {item.completion?.price_version_id && <small className="legacy-code">Linked price version: {item.completion.price_version_id}. Review and publish in Pricing.</small>}
         </td></tr>)}
       {data.results.length === 0 && <tr><td colSpan={6}>No items match this search.</td></tr>}
     </tbody></table></div><div className="legacy-pagination"><span>{data.count} matching items · Page {data.page} of {data.pages}{loading ? ' · Loading…' : ''}</span>
       <div><button type="button" className="secondary-button" disabled={loading || data.page <= 1} onClick={() => setPage(data.page - 1)}>Previous</button> <button type="button" className="secondary-button" disabled={loading || data.page >= data.pages} onClick={() => setPage(data.page + 1)}>Next</button></div></div></>}
     {countUploadOpen && <CountSheetUpload opening path="/api/medicines/initial-setup/stocktake-upload/" csrfToken={csrfToken} tenantId={tenantId} onClose={() => setCountUploadOpen(false)} onSaved={() => { setCountUploadOpen(false); setRefresh((value) => value + 1); setNotice('Physical counts saved. Complete manager details, product mapping, prices and independent release next.'); }} />}
+    {confirmCountOpen && createPortal(<ConfirmCountDialog csrfToken={csrfToken} tenantId={tenantId}
+      onClose={() => setConfirmCountOpen(false)} onSaved={(message) => {
+        setConfirmCountOpen(false); setNotice(message); setRefresh((value) => value + 1);
+      }} />, document.body)}
     {openingFileMode && <OpeningStockFileDialog mode={openingFileMode} csrfToken={csrfToken} tenantId={tenantId}
       onClose={() => setOpeningFileMode(null)} onApplied={() => setRefresh((value) => value + 1)} />}
     {uploadOpen && createPortal(<TenantItemUploadDialog csrfToken={csrfToken} tenantId={tenantId} onClose={() => setUploadOpen(false)} onImported={(result) => {
       setImportId(result.import_id ?? ''); setQuery(''); setStock(''); setPage(1); setRefresh((current) => current + 1);
       setNotice(`${result.created} items imported; ${result.existing} existing items retained. Download the stock-take sheet for a current physical count.`);
+    }} />, document.body)}
+    {addOpen && createPortal(<AddItemDialog csrfToken={csrfToken} tenantId={tenantId} onClose={() => setAddOpen(false)} onSaved={(item) => {
+      setAddOpen(false);
+      setQuery(item.legacy_code); setStock(''); setPage(1); setRefresh((current) => current + 1);
+      setNotice(`${item.display_name ?? item.source_name} added with item code ${item.proposed_sku_code}.`);
+      if (!item.completion?.phase) setSelected(item);
     }} />, document.body)}
     {catalogueAction && createPortal(<IntakeModal title={catalogueAction === 'lock' ? 'Lock tenant item list' : 'Unlock tenant item list'} busy={catalogueBusy} onClose={() => setCatalogueAction(null)}>
       <form className="catalogue-lock-form" onSubmit={(event) => { void changeCatalogueLock(event); }}>
@@ -174,13 +194,116 @@ export function LegacyItemSetup({ csrfToken, tenantId = '' }: { readonly csrfTok
         setData((current) => current && { ...current, results: current.results.map((row) => row.id === item.id ? item : row) });
       }} onSaved={(item) => {
       setSelected(null);
+      if (item.status === 'DETAILS_COMPLETE' && data?.can_stage_opening_file) setCompletionItem(item);
       setNotice(`${item.display_name ?? item.source_name}: details saved. ${item.status === 'DETAILS_COMPLETE'
-        ? 'Select Stage opening setup to continue.'
+        ? 'Opening details are ready for staging.'
         : item.status === 'EXCLUDED' ? 'Item excluded from opening setup.' : 'See the item row for details still needed.'}`);
       setRefresh((r) => r + 1);
     }} />, document.body)}
-    {completionItem && createPortal(<LegacySetupCompletion key={completionItem.id} item={completionItem} csrfToken={csrfToken} tenantId={tenantId} onClose={() => setCompletionItem(null)} onSaved={() => { setCompletionItem(null); setRefresh((current) => current + 1); setNotice('Governed setup step recorded. Price approval/publication and independent quality release remain separate decisions.'); }} />, document.body)}
+    {completionItem && createPortal(<LegacySetupCompletion key={completionItem.id} item={completionItem} csrfToken={csrfToken} tenantId={tenantId}
+      onClose={() => setCompletionItem(null)}
+      onCreateMedicineSku={onCreateMedicineSku ? () => { setCompletionItem(null); onCreateMedicineSku(completionItem); } : undefined}
+      onSaved={() => { setCompletionItem(null); setRefresh((current) => current + 1); setNotice('Opening stock step recorded. See the item’s status.'); }} />, document.body)}
   </article>;
+}
+
+function ConfirmCountDialog({ csrfToken, tenantId, onClose, onSaved }: {
+  readonly csrfToken: string; readonly tenantId: string; readonly onClose: () => void;
+  readonly onSaved: (message: string) => void;
+}) {
+  const [branches, setBranches] = useState<readonly [string, string][]>([]);
+  const [branch, setBranch] = useState('');
+  const [countedOn, setCountedOn] = useState('');
+  const [reason, setReason] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    loadInventoryLocations(tenantId, controller.signal).then((locations) => {
+      if (controller.signal.aborted) return;
+      const options = [...new Map(locations.filter((location) => location.status === 'ACTIVE')
+        .map((location) => [location.branch, location.branch_name ?? location.branch])).entries()];
+      setBranches(options);
+      if (options.length === 1) setBranch(options[0]![0]);
+    }).catch((cause: unknown) => {
+      if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Branches could not be loaded.');
+    }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [tenantId]);
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!branch || !countedOn || !reason.trim() || busy) return;
+    setBusy(true); setError('');
+    try {
+      const result = await confirmPreviousOpeningCount({ branch_id: branch, counted_on: countedOn, reason: reason.trim() }, csrfToken, tenantId);
+      onSaved(`${result.confirmed} opening counts confirmed from ${result.counted_on}.${result.skipped ? ` ${result.skipped} need count or batch corrections.` : ''}`);
+    } catch (cause: unknown) {
+      setError(cause instanceof Error ? cause.message : 'The opening counts could not be confirmed.');
+    } finally { setBusy(false); }
+  };
+  return <IntakeModal title="Confirm yesterday’s opening count" busy={busy} onClose={onClose}>
+    <form onSubmit={(event) => void submit(event)}><fieldset className="intake-fields" disabled={loading || busy}>
+      <div className="legacy-fields">
+        <label>Branch<select required value={branch} onChange={(event) => setBranch(event.target.value)}>
+          <option value="">{loading ? 'Loading branches…' : 'Select branch'}</option>
+          {branches.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+        </select></label>
+        <label>Actual count date<input required type="date" value={countedOn} onChange={(event) => setCountedOn(event.target.value)} /></label>
+      </div>
+      <label className="legacy-notes">Verification note<textarea required maxLength={2000} rows={3} value={reason}
+        placeholder="Who verified the count and when?" onChange={(event) => setReason(event.target.value)} /></label>
+      <label className="legacy-exclude"><input required type="checkbox" />The saved quantities and batches still reflect the stock at this branch.</label>
+      {error && <p className="legacy-error" role="alert">{error}</p>}
+      <footer className="legacy-actions"><button className="secondary-button" type="button" onClick={onClose}>Cancel</button>
+        <button className="primary-button" type="submit">{busy ? 'Checking stock…' : 'Confirm saved counts'}</button></footer>
+    </fieldset></form>
+  </IntakeModal>;
+}
+
+function AddItemDialog({ csrfToken, tenantId, onClose, onSaved }: {
+  readonly csrfToken: string; readonly tenantId: string; readonly onClose: () => void;
+  readonly onSaved: (item: LegacySetupItem) => void;
+}) {
+  const [requestId] = useState(() => crypto.randomUUID());
+  const [kind, setKind] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const inFlight = useRef(false);
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (inFlight.current) return;
+    const values = new FormData(event.currentTarget);
+    const value = (key: string) => String(values.get(key) ?? '').trim();
+    inFlight.current = true; setBusy(true); setError('');
+    try {
+      onSaved(await addTenantSetupItem({
+        request_id: requestId, name: value('name'), item_kind: kind, sales_unit: value('sales_unit'),
+        pack_description: value('pack_description'), barcode: value('barcode'),
+        ppb_registration_number: value('ppb_registration_number'),
+      }, csrfToken, tenantId));
+    } catch (cause: unknown) {
+      setError(cause instanceof Error ? cause.message : 'The item could not be added.');
+    } finally { inFlight.current = false; setBusy(false); }
+  };
+  return <IntakeModal title="Add item" busy={busy} onClose={onClose}>
+    <form onSubmit={(event) => void submit(event)}><fieldset className="intake-fields" disabled={busy}>
+      <div className="legacy-fields">
+        <label>Item name<input name="name" maxLength={255} required /></label>
+        <label>Item type<select name="item_kind" value={kind} required onChange={(event) => setKind(event.target.value)}>
+          <option value="">Select item type</option><option value="MEDICINE">Medicine</option><option value="SUPPLY">Supply / merchandise</option><option value="SERVICE">Service</option>
+        </select></label>
+        <label>Selling unit<input name="sales_unit" placeholder="e.g. tablet, bottle, box" maxLength={50} required /></label>
+        <label>Selling pack<input name="pack_description" placeholder="e.g. bottle of 60 ml" maxLength={255} required /></label>
+        {kind !== 'SERVICE' && <label>Pack barcode (optional)<input name="barcode" maxLength={100} /></label>}
+        {kind === 'MEDICINE' && <label>PPB registration number (optional)<input name="ppb_registration_number" maxLength={160} /><small>Copy it from the pack to look up a national match.</small></label>}
+      </div>
+      <p className="legacy-explainer">HQ assigns the item code and opens the form for prices and stock counts.</p>
+      {error && <p className="legacy-error" role="alert">{error}</p>}
+      <footer className="legacy-actions"><button type="button" className="secondary-button" onClick={onClose}>Cancel</button>
+        <button type="submit" className="primary-button">{busy ? 'Adding…' : 'Add and continue'}</button></footer>
+    </fieldset></form>
+  </IntakeModal>;
 }
 
 function sourceValue(item: LegacySetupItem, field: string, fallback: string): string {
@@ -241,7 +364,7 @@ function ItemDetails({ item, csrfToken, tenantId, onCancel, onRenamed, onSaved }
     catch (err: unknown) { setError(err instanceof Error ? err.message : 'Could not save details.'); }
     finally { setBusy(false); }
   };
-  return <IntakeModal title={`Complete item details — ${savedName}`} busy={busy} onClose={onCancel}><section className="legacy-detail" aria-labelledby="legacy-item-title"><header className="legacy-heading"><div><p className="eyebrow">Manager confirmation</p><h3 id="legacy-item-title" tabIndex={-1}>{savedName}</h3><small className="legacy-code">{item.legacy_code || item.proposed_sku_code}</small></div><button type="button" className="secondary-button" disabled={busy} onClick={onCancel}>Close</button></header>
+  return <IntakeModal title={`Complete item details — ${savedName}`} busy={busy} onClose={onCancel}><section className="legacy-detail" aria-labelledby="legacy-item-title"><header className="legacy-heading"><div><p className="eyebrow">Manager confirmation</p><h3 id="legacy-item-title" tabIndex={-1}>{savedName}</h3><small className="legacy-code">{item.legacy_code || item.proposed_sku_code}{item.assigned_sku_code ? ` · Reserved SKU ${item.assigned_sku_code}` : ''}</small></div><button type="button" className="secondary-button" disabled={busy} onClick={onCancel}>Close</button></header>
     <form aria-label="Item display name" className="legacy-rename" onSubmit={(event) => void saveName(event)}>
       <label>Display name<input maxLength={255} value={name} disabled={busy} onChange={(event) => {
         setName(event.target.value); setNameNotice(''); setNameError('');
@@ -251,7 +374,7 @@ function ItemDetails({ item, csrfToken, tenantId, onCancel, onRenamed, onSaved }
       {nameError ? <p role="alert" className="legacy-error">{nameError}</p> : null}
     </form>
     <p>Source: {item.source_product.filename || item.source_product.file || 'Product source'}{item.source_product.page ? ` · page ${item.source_product.page}` : ''}{item.source_product.source_row ? ` · row ${item.source_product.source_row}` : ''}{item.source_stock.page ? `; stock source page ${item.source_stock.page}` : ''}{item.source_date ? ` · ${item.source_date}` : ''}. Original values remain unchanged. The proposed item code is an internal reference, not a barcode.</p>
-    {item.source_product.upload_canonical ? <p>Uploaded fields are shown as suggestions. Check them against the actual pack and sales unit before saving this review.</p> : null}
+    {item.source_product.upload_canonical && item.source_product.format !== 'HQ_SINGLE_ITEM_V1' ? <p>Uploaded fields are shown as suggestions. Check them against the actual pack and sales unit before saving this review.</p> : null}
     {item.status !== 'EXCLUDED' && item.missing_details.length > 0 &&
       <section aria-label="Still needed before staging">
         <strong>Still needed before staging</strong>
@@ -269,8 +392,16 @@ function ItemDetails({ item, csrfToken, tenantId, onCancel, onRenamed, onSaved }
       <label>Confirmed sales unit<input value={review.sales_unit ?? ''} placeholder="e.g. tablet, strip, box, bottle" maxLength={80} onChange={(e) => edit('sales_unit', e.target.value)} /></label>
       <label>Pack description / unit conversion<input value={review.pack_description ?? ''} placeholder="e.g. box of 100 tablets, sold per tablet" maxLength={255} onChange={(e) => edit('pack_description', e.target.value)} /></label>
       <label>Confirmed selling price (KES per sales unit)<input type="number" min="0" step="0.0001" value={review.confirmed_price ?? ''} placeholder={`Source: ${sourceValue(item, 'selling_price', item.source_price)}`} onChange={(e) => edit('confirmed_price', e.target.value)} /></label>
-      <label>Verified acquisition cost (KES per sales unit)<input required={review.item_kind !== 'SERVICE'} type="number" min="0" step="0.0001" value={review.confirmed_cost ?? ''} placeholder={`Source: ${sourceValue(item, 'cost_price', item.source_cost)}`} onChange={(e) => edit('confirmed_cost', e.target.value)} /></label>
+      <label>Verified acquisition cost (KES per sales unit)<input type="number" min="0" step="0.0001" value={review.confirmed_cost ?? ''} placeholder={`Source: ${sourceValue(item, 'cost_price', item.source_cost)}`} onChange={(e) => edit('confirmed_cost', e.target.value)} /></label>
       <label>Tax treatment<select value={review.tax_category ?? ''} onChange={(e) => edit('tax_category', e.target.value)}><option value="">Needs confirmation</option><option value="STANDARD">Standard rated</option><option value="ZERO_RATED">Zero rated</option><option value="EXEMPT">Exempt</option></select></label>
+      <label>Does the selling price include applicable tax?<select value={review.opening_tax_inclusive == null ? '' : String(review.opening_tax_inclusive)} onChange={(event) => {
+        const value = event.target.value;
+        setReview(({ opening_tax_inclusive: _, ...current }) => value ? { ...current, opening_tax_inclusive: value === 'true' } : current);
+      }}><option value="">Needs confirmation</option><option value="true">Yes</option><option value="false">No</option></select></label>
+      <label>Pack storage<select value={review.opening_storage ?? ''} onChange={(event) => {
+        const value = event.target.value;
+        setReview(({ opening_storage: _, ...current }) => value === 'AMBIENT' || value === 'COLD_CHAIN' ? { ...current, opening_storage: value } : current);
+      }}><option value="">Confirm from the pack</option><option value="AMBIENT">Ambient</option><option value="COLD_CHAIN">Cold chain</option></select></label>
       <label>Current physical count (sales units)<input type="number" min="0" step="0.0001" value={review.counted_quantity ?? ''} placeholder="Enter today’s observed quantity" onChange={(e) => edit('counted_quantity', e.target.value)} onBlur={(e) => edit('counted_quantity', formatStockQuantity(e.currentTarget.value))} /></label>
       <label>Physical count date<input type="date" value={review.counted_on ?? ''} onChange={(e) => edit('counted_on', e.target.value)} /><small>Reconfirm the physical count on the day you stage opening setup.</small></label>
       <label>Reviewed national medicine code<input value={review.master_catalogue_code ?? ''} placeholder="Exact code from the national catalogue" maxLength={120} onChange={(e) => edit('master_catalogue_code', e.target.value)} /><small>Use the exact code to confirm a match when registration is shared.</small></label>

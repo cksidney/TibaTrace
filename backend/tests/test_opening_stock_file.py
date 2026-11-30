@@ -3,16 +3,21 @@ import csv
 import io
 from datetime import timedelta
 from decimal import Decimal
+from uuid import uuid4
 
+import pytest
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.utils import timezone
 from tests.test_pos_retail_transactions import world  # noqa: F401
 
+from apps.audit.service import log_audit
 from apps.inventory.models import InventoryBalance, InventoryLedgerEntry, InventoryLocation
+from apps.inventory.services import InventoryLedgerService
 from apps.medicines.government_catalogue import SOURCE_NAME
 from apps.medicines.models import CommercialSKU, Medicine, TenantCatalogueProduct
 from apps.medicines.national_matching import candidate_cache_key
+from apps.medicines.onboarding import SKU_ASSIGNMENT_ACTION
 from apps.medicines.onboarding_models import LegacyCatalogueImport, LegacyCatalogueItem
 from apps.medicines.opening_file import opening_file_csv
 from apps.medicines.tasks import match_tenant_national_catalogue
@@ -22,6 +27,138 @@ from apps.tenancy.models import Tenant
 from apps.workflows.models import DomainEvent
 
 URL = "/api/medicines/initial-setup/opening-file/"
+
+
+@pytest.mark.parametrize("entry", ["item", "file"])
+def test_yesterdays_opening_count_is_preserved_and_invalidated_by_movement(client, world, entry):
+    tenant, operator, branch = (world[key] for key in ("tenant", "operator", "branch"))
+    quarantine = InventoryLocation.all_objects.create(
+        tenant=tenant, branch=branch, location_code="OVERNIGHT-Q", name="Opening quarantine",
+        location_type="QUARANTINE", quarantine_capability=True,
+    )
+    yesterday = timezone.localdate() - timedelta(days=1)
+    source = LegacyCatalogueImport.all_objects.create(tenant=tenant, code="OVERNIGHT", source_date=yesterday, imported_by=operator)
+    reviewed = {"item_kind": "SUPPLY", "sales_unit": "piece", "pack_description": "Sold individually",
+                "confirmed_price": "12", "confirmed_cost": "5", "tax_category": "EXEMPT",
+                "counted_on": yesterday.isoformat(), "counted_quantity": "2", "batches": [],
+                "opening_tax_inclusive": True, "opening_storage": "AMBIENT"}
+    first, second = [
+        LegacyCatalogueItem.all_objects.create(
+            tenant=tenant, import_batch=source, source_key=code, source_row=index, legacy_code=code,
+            proposed_sku_code=code, source_name=name, source_cost=5, source_price=12, source_quantity=0,
+            review=reviewed, reviewed_by=operator,
+        )
+        for index, (code, name) in enumerate([("OVN", "Overnight supply"), ("OVN1", "Second overnight supply")], start=1)
+    ]
+    client.force_login(operator)
+    root = "/api/medicines/initial-setup/"
+    settings = {"branch_id": str(branch.pk), "quarantine_location_id": str(quarantine.pk),
+                "reason": "Checked the closing stock and transactions"}
+    stage = {**settings, "expected_updated_at": first.updated_at.isoformat(), "storage_requirement": "AMBIENT",
+             "product_match_confirmed": True, "unit_match_confirmed": True, "tax_inclusive": True}
+    assert client.post(f"{root}{first.pk}/stage/", stage, content_type="application/json").status_code == 400
+    confirmation_request = {"branch_id": str(branch.pk), "counted_on": yesterday.isoformat(), "reason": settings["reason"]}
+    confirmed = client.post(root + "confirm-count/", confirmation_request, content_type="application/json")
+    assert confirmed.status_code == 200, confirmed.json()
+    assert confirmed.json()["confirmed"] == 2
+    repeat = client.post(root + "confirm-count/", confirmation_request, content_type="application/json")
+    assert repeat.json()["event_id"] == confirmed.json()["event_id"]
+    rows = client.get(root).json()["results"]
+    assert all(row["count_confirmation"]["counted_on"] == yesterday.isoformat() for row in rows)
+
+    second.review = {**second.review, "counted_quantity": "3"}
+    second.save(update_fields=["review", "updated_at"])
+    second_stage = {**stage, "expected_updated_at": second.updated_at.isoformat()}
+    blocked = client.post(f"{root}{second.pk}/stage/", second_stage, content_type="application/json")
+    assert blocked.status_code == 400 and "Reconfirm physical count" in blocked.json()["detail"]
+    second.review = reviewed
+    second.save(update_fields=["review", "updated_at"])
+
+    if entry == "item":
+        posted = client.post(f"{root}{first.pk}/stage/", stage, content_type="application/json")
+    else:
+        payload = {**settings, "source_filename": "previous-day-setup.csv",
+                   "rows": [{"item_code": first.legacy_code, "expected_updated_at": first.updated_at.isoformat()}]}
+        preview = client.post(URL, payload, content_type="application/json")
+        assert preview.status_code == 200 and preview.json()["staged"] == 1, preview.json()
+        posted = client.post(URL, {**payload, "preview_token": preview.json()["preview_token"]}, content_type="application/json")
+    assert posted.status_code == 200, posted.json()
+    first.refresh_from_db()
+    assert first.review["counted_on"] == yesterday.isoformat()
+    assert first.completion["phase"] == "QUARANTINED"
+    assert first.completion["counted_on"] == yesterday.isoformat()
+    assert first.completion["opening_count_confirmation"] == confirmed.json()["event_id"]
+    assert InventoryBalance.all_objects.get(tenant=tenant, location=quarantine, sku__sku_code="OVN").available == 0
+
+    movement_sku = CommercialSKU.all_objects.get(tenant=tenant, sku_code="OVN")
+    movement_batch = InventoryBalance.all_objects.get(tenant=tenant, location=quarantine, sku=movement_sku).inventory_batch
+    InventoryLedgerService.post_entry(
+        tenant=tenant, branch=branch, location=quarantine, sku=movement_sku, inventory_batch=movement_batch,
+        entry_type="RECEIPT", quantity_delta=1, base_quantity_delta=1, unit="piece", effective_timestamp=timezone.now(),
+        source_document_type="GOODS_RECEIPT", source_document_id="OVERNIGHT-RECEIPT",
+        idempotency_key="overnight-receipt", actor=operator,
+    )
+    blocked = client.post(f"{root}{second.pk}/stage/", {
+        **stage, "expected_updated_at": second.updated_at.isoformat(),
+    }, content_type="application/json")
+    assert blocked.status_code == 400 and "Reconfirm physical count" in blocked.json()["detail"]
+    refused = client.post(root + "confirm-count/", confirmation_request, content_type="application/json")
+    assert refused.status_code == 400 and "stock movements" in refused.json()["detail"]
+
+
+def test_add_single_item_allocates_tenant_code_and_keeps_approval_separate(client, world):
+    tenant, operator, branch = (world[key] for key in ("tenant", "operator", "branch"))
+    quarantine = InventoryLocation.all_objects.create(
+        tenant=tenant, branch=branch, location_code="MANUAL-Q", name="Opening quarantine",
+        location_type="QUARANTINE", quarantine_capability=True,
+    )
+    client.force_login(operator)
+    root = "/api/medicines/initial-setup/"
+    payload = {"request_id": str(uuid4()), "name": "Cotton pads", "item_kind": "SUPPLY",
+               "sales_unit": "piece", "pack_description": "One cotton pad", "barcode": "MANUAL-PACK"}
+    created = client.post(root + "add/", payload, content_type="application/json")
+    assert created.status_code == 201, created.json()
+    item = created.json()
+    assert item["legacy_code"] == item["proposed_sku_code"] == "COT"
+    assert item["review"]["sales_unit"] == "piece" and not item["completion"]
+    assert not CommercialSKU.all_objects.filter(tenant=tenant, sku_code="COT").exists()
+    retry = client.post(root + "add/", payload, content_type="application/json")
+    assert retry.status_code == 200 and retry.json()["id"] == item["id"]
+    duplicate = client.post(root + "add/", {**payload, "request_id": str(uuid4())}, content_type="application/json")
+    assert duplicate.status_code == 400
+    next_pack = client.post(root + "add/", {**payload, "request_id": str(uuid4()), "name": "Cotton rolls",
+                            "pack_description": "Small roll", "barcode": ""}, content_type="application/json")
+    assert next_pack.status_code == 201 and next_pack.json()["legacy_code"] == "COT1"
+    log_audit(tenant_id=tenant.pk, actor_id=operator.pk, action=SKU_ASSIGNMENT_ACTION,
+              model_name="LegacyCatalogueItem", object_id=item["id"], metadata={"sku_code": "COT2"})
+    matched = client.get(root, {"q": "COT2"}).json()["results"]
+    assert [row["assigned_sku_code"] for row in matched] == ["COT2"]
+
+    result = client.post(f"{root}{item['id']}/review/", {
+        "expected_updated_at": item["updated_at"],
+        "review": {**item["review"], "tax_category": "EXEMPT", "confirmed_price": "7", "confirmed_cost": "3",
+                   "counted_quantity": "8", "counted_on": timezone.localdate().isoformat()},
+    }, content_type="application/json")
+    assert result.status_code == 200, result.json()
+    assert result.json()["status"] == "DETAILS_COMPLETE"
+    posted = client.post(f"{root}{item['id']}/stage/", {
+        "expected_updated_at": result.json()["updated_at"], "branch_id": str(branch.pk),
+        "quarantine_location_id": str(quarantine.pk), "storage_requirement": "AMBIENT",
+        "product_match_confirmed": True, "unit_match_confirmed": True, "tax_inclusive": True,
+        "reason": "Verified physical count and selling pack",
+    }, content_type="application/json")
+    assert posted.status_code == 200, posted.json()
+    assert posted.json()["completion"]["phase"] == "QUARANTINED"
+    stock = InventoryBalance.all_objects.get(tenant=tenant, location=quarantine, sku__sku_code="COT2")
+    assert stock.on_hand == 8 and stock.available == 0
+    assert LegacyCatalogueItem.all_objects.get(pk=item["id"]).proposed_sku_code == "COT"
+    assert PriceBookVersion.all_objects.get(pk=posted.json()["completion"]["price_version_id"]).status == "DRAFT"
+    lock = client.post(root + "catalogue-lock/", {"action": "lock", "reason": "Reviewed item list"},
+                       content_type="application/json")
+    assert lock.status_code == 200
+    locked = client.post(root + "add/", {**payload, "request_id": str(uuid4()), "name": "Another supply"},
+                         content_type="application/json")
+    assert locked.status_code == 400 and "unlock" in locked.json()["detail"]
 
 
 def test_background_reconciles_reviewed_identifiers_and_suggests_name_matches(client, world):
@@ -104,6 +241,33 @@ def test_opening_export_preserves_fractional_counts_without_padding():
     item.review = {"counted_on": today, "counted_quantity": "0.0000"}
     row, = csv.DictReader(io.StringIO(opening_file_csv([item]).lstrip("\ufeff")))
     assert row["counted_quantity"] == "0"
+
+
+def test_opening_template_and_old_exports_preserve_a_saved_batch_discrepancy():
+    from types import SimpleNamespace
+
+    import pytest
+    from django.core.exceptions import ValidationError
+
+    from apps.medicines.opening_file import _group_rows, _review_for
+
+    today = timezone.localdate().isoformat()
+    expiry = (timezone.localdate() + timedelta(days=30)).isoformat()
+    item = SimpleNamespace(legacy_code="LOT-1", display_name="Test pack", updated_at=timezone.now(), review={
+        "counted_on": today, "counted_quantity": "8", "batches": [
+            {"batch_number": "LOT-A", "expiry_date": expiry, "quantity": "7"},
+        ],
+    })
+    row, = csv.DictReader(io.StringIO(opening_file_csv([item]).lstrip("\ufeff")))
+    assert not any(row[field] for field in ("counted_on", "counted_quantity", "batch_number", "expiry_date"))
+    branch, quarantine = uuid4(), uuid4()
+    rows, _ = _group_rows([row])
+    review, _, _ = _review_for(rows["lot-1"], item, branch, quarantine)
+    assert review["counted_quantity"] == "8.0000"
+    unchanged_old_export = {**row, "counted_on": today, "counted_quantity": "7", "expiry_date": expiry, "batch_number": "LOT-A"}
+    rows, _ = _group_rows([unchanged_old_export])
+    with pytest.raises(ValidationError, match="saved physical count and batch totals disagree"):
+        _review_for(rows["lot-1"], item, branch, quarantine)
 
 
 def test_exact_registration_links_pending_medicine_without_activating_stock(client, world):

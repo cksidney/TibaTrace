@@ -13,10 +13,13 @@ pass a "writes are blocked" test while proving nothing.
 Pricing is deliberately still writable; see the last class.
 """
 import pytest
+from django.utils import timezone
 from rest_framework.test import APIClient
 
+from apps.audit.service import log_audit
 from apps.customers.models import Customer
 from apps.identity.models import User
+from apps.medicines.government_catalogue import SOURCE_NAME
 from apps.medicines.models import (
     ActiveSubstance,
     ClinicalMedicinalProduct,
@@ -24,11 +27,60 @@ from apps.medicines.models import (
     DoseForm,
     ManufacturedMedicinalProduct,
     Manufacturer,
+    Medicine,
     PackageDefinition,
 )
+from apps.medicines.onboarding import SKU_ASSIGNMENT_ACTION
+from apps.medicines.onboarding_models import LegacyCatalogueImport, LegacyCatalogueItem
 from apps.tenancy.models import Tenant
 
 PASSWORD = "governance-password-long"
+
+
+@pytest.mark.django_db
+def test_reserved_medicine_sku_links_only_to_its_reviewed_opening_pack(admin_user):
+    tenant = Tenant.objects.create(name="Opening SKU tenant", slug="opening-sku-tenant")
+    source = LegacyCatalogueImport.all_objects.create(
+        tenant=tenant, code="OPENING", source_date=timezone.localdate(), imported_by=admin_user,
+    )
+    reference = Medicine.all_objects.create(
+        is_global=True, code="NATIONAL-TEST", generic_name="Verified medicine",
+        source=SOURCE_NAME, source_version="fixture",
+    )
+    opening = LegacyCatalogueItem.all_objects.create(
+        tenant=tenant, import_batch=source, source_key="OLD-ITEM", source_row=1, legacy_code="OLD-ITEM",
+        proposed_sku_code="OLD-ITEM", source_name="Opening medicine", source_cost=0, source_price=0, source_quantity=0,
+        review={"item_kind": "MEDICINE", "master_catalogue_code": reference.code,
+                "sales_unit": "tablet", "tax_category": "EXEMPT"},
+    )
+    log_audit(tenant_id=tenant.pk, actor_id=admin_user.pk, action=SKU_ASSIGNMENT_ACTION,
+              model_name="LegacyCatalogueItem", object_id=opening.pk, metadata={"sku_code": "OPE"})
+    substance = ActiveSubstance.all_objects.create(
+        tenant=tenant, code="OPENING-ING", canonical_name="Synthetic ingredient", display_name="Synthetic ingredient",
+    )
+    manufacturer = Manufacturer.all_objects.create(tenant=tenant, code="OPENING-MF", legal_name="Synthetic maker")
+    dose = DoseForm.objects.create(code="OPENING-FORM", name="Synthetic tablet")
+    package = PackageDefinition.objects.create(code="OPENING-PACK", description="Synthetic pack", unit_of_measure="tablet")
+    client = APIClient()
+    client.force_login(admin_user)
+    payload = {
+        "clinical_code": "OPENING-CLINICAL", "canonical_name": reference.generic_name,
+        "dose_form_id": str(dose.pk), "active_substance_id": str(substance.pk), "strength_value": "5",
+        "strength_unit": "mg", "manufactured_code": "OPENING-MANUFACTURED", "brand_name": "Synthetic medicine",
+        "manufacturer_id": str(manufacturer.pk), "sku_code": "OPE", "display_name": opening.display_name,
+        "package_definition_id": str(package.pk), "tax_category": "EXEMPT",
+    }
+    path = "/api/medicines/skus/intake/"
+    denied = client.post(path, payload, format="json", HTTP_X_TENANT_ID=str(tenant.pk))
+    assert denied.status_code == 400 and "reserved for another" in str(denied.data)
+    bound = {**payload, "opening_item_id": str(opening.pk), "opening_expected_updated_at": opening.updated_at.isoformat()}
+    denied = client.post(path, {**bound, "sku_code": "OPE1"}, format="json", HTTP_X_TENANT_ID=str(tenant.pk))
+    assert denied.status_code == 400 and "Use the reserved SKU OPE" in str(denied.data)
+    created = client.post(path, bound, format="json", HTTP_X_TENANT_ID=str(tenant.pk))
+    assert created.status_code == 201, created.data
+    assert created.data["status"] == "DRAFT"
+    opening.refresh_from_db()
+    assert opening.review["opening_sku_code"] == "OPE" and not opening.completion
 
 
 @pytest.mark.django_db

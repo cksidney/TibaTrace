@@ -220,8 +220,12 @@ class CatalogueIntakeSerializer(serializers.Serializer):
     package_definition_id = serializers.UUIDField()
     default_barcode = serializers.CharField(max_length=100, required=False, allow_blank=True)
     tax_category = serializers.CharField(max_length=80, default="STANDARD")
+    opening_item_id = serializers.UUIDField(required=False)
+    opening_expected_updated_at = serializers.CharField(max_length=64, required=False)
 
     def validate(self, attrs):
+        if bool(attrs.get("opening_item_id")) != bool(attrs.get("opening_expected_updated_at")):
+            raise serializers.ValidationError("Provide both the opening item and its current saved version.")
         for field in ("clinical_code", "canonical_name", "strength_unit", "manufactured_code", "brand_name", "sku_code", "display_name"):
             attrs[field] = attrs[field].strip()
             if not attrs[field]:

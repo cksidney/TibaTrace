@@ -20,9 +20,11 @@ from apps.audit.service import log_audit
 from apps.inventory.models import InventoryBatch, InventoryLedgerEntry, InventoryLocation
 from apps.inventory.services import InventoryLedgerService
 from apps.medicines.models import CommercialSKU, PackageDefinition
-from apps.medicines.onboarding import StaleSetupReview, missing_details
+from apps.medicines.onboarding import StaleSetupReview, assigned_setup_skus, missing_details
 from apps.medicines.onboarding_models import LegacyCatalogueItem
+from apps.medicines.opening_count_confirmation import count_confirmation, opening_count_evidence
 from apps.medicines.services import BranchAssortmentService
+from apps.pos_shift.business_days import require_branch_access
 from apps.pricing.models import PriceBookEntry, PriceBookVersion
 from apps.pricing.versioning import PriceBookVersionService
 from apps.tenancy.models import Tenant
@@ -66,9 +68,10 @@ def _check_storage(sku, location, storage_requirement):
 
 
 @transaction.atomic
-def stage_opening_setup(*, item, actor, expected_updated_at, values):
+def stage_opening_setup(*, item, actor, expected_updated_at, values, count_evidence=None):
     _require(actor, item.tenant_id, "inventory.manage", "catalogue.manage", "pricing.price_book.manage")
-    Tenant.objects.select_for_update().get(pk=item.tenant_id)
+    require_branch_access(actor, values["branch_id"])
+    tenant = Tenant.objects.select_for_update().get(pk=item.tenant_id)
     fingerprint = hashlib.sha256(json.dumps(values, sort_keys=True, default=str).encode()).hexdigest()
     locked = LegacyCatalogueItem.all_objects.select_for_update().get(pk=item.pk, tenant_id=item.tenant_id)
     if locked.completion:
@@ -76,10 +79,19 @@ def stage_opening_setup(*, item, actor, expected_updated_at, values):
             return locked
         raise ValidationError("This source row has already been staged with different details.")
     locked = _lock(locked, expected_updated_at)
-    blockers = missing_details(locked)
+    if locked.review.get("discarded"):
+        raise ValidationError("This source was discarded. Add verified item details before staging stock.")
+    review = locked.review
+    previous_count = None
+    if review.get("counted_on") and review["counted_on"] != timezone.localdate().isoformat():
+        if count_evidence is None:
+            count_evidence = opening_count_evidence(tenant, values["branch_id"], lock_stock=True)
+        previous_count = count_confirmation(locked, count_evidence)
+        if previous_count and previous_count["branch_id"] != str(values["branch_id"]):
+            previous_count = None
+    blockers = missing_details(locked, previous_count=previous_count)
     if blockers:
         raise ValidationError("Manager details are incomplete: " + "; ".join(blockers))
-    review = locked.review
     if review.get("opening_branch") and review["opening_branch"] != str(values["branch_id"]):
         raise ValidationError("The verified opening count belongs to a different branch.")
     price = Decimal(str(review["confirmed_price"]))
@@ -89,17 +101,24 @@ def stage_opening_setup(*, item, actor, expected_updated_at, values):
     if not values.get("product_match_confirmed") or not values.get("unit_match_confirmed"):
         raise ValidationError("Explicit product and one-to-one sales-unit confirmation is required.")
     if not values.get("sku_id") and review["item_kind"] in {"SUPPLY", "SERVICE"}:
-        if len(review["sales_unit"]) > 50 or len(locked.proposed_sku_code) > 100:
+        sku_code = assigned_setup_skus(locked.tenant_id, [locked.pk]).get(str(locked.pk)) or locked.proposed_sku_code
+        if len(review["sales_unit"]) > 50 or len(sku_code) > 100:
             raise ValidationError("The confirmed sales unit must fit 50 characters and SKU code 100 characters. Correct manager details before staging.")
         if review.get("barcode") and CommercialSKU.all_objects.filter(tenant_id=locked.tenant_id, default_barcode=review["barcode"]).exists():
             raise ValidationError("This barcode already identifies a tenant SKU. Verify and select the existing SKU instead.")
         package, _ = PackageDefinition.objects.get_or_create(code="UNIT-" + hashlib.sha256((review["sales_unit"] + "|" + review["pack_description"]).encode()).hexdigest()[:24], defaults={"description": review["pack_description"], "unit_of_measure": review["sales_unit"]})
-        sku, created = CommercialSKU.all_objects.get_or_create(tenant_id=locked.tenant_id, sku_code=locked.proposed_sku_code, defaults={"display_name": locked.display_name, "product_kind": review["item_kind"], "package_definition": package,
+        if CommercialSKU.all_objects.filter(tenant_id=locked.tenant_id, sku_code__iexact=sku_code).exists():
+            raise ValidationError("That SKU code already exists. Select and verify the existing product instead.")
+        sku, created = CommercialSKU.all_objects.get_or_create(tenant_id=locked.tenant_id, sku_code=sku_code, defaults={"display_name": locked.display_name, "product_kind": review["item_kind"], "package_definition": package,
             "default_barcode": review.get("barcode", ""), "tax_category": review["tax_category"], "stock_tracking_required": review["item_kind"] == "SUPPLY", "batch_tracking_required": False, "expiry_tracking_required": False, "is_dispensable": False, "status": "ACTIVE"})
         if not created:
             raise ValidationError("That SKU code already exists. Select and verify the existing product instead.")
     else:
         sku = _sku(locked.tenant_id, values.get("sku_id"))
+    if LegacyCatalogueItem.all_objects.filter(
+        tenant_id=locked.tenant_id, completion__sku_id=str(sku.pk), completion__branch_id=str(values["branch_id"]),
+    ).exclude(pk=locked.pk).exists():
+        raise ValidationError("This SKU already has opening setup for this branch. Use an inventory movement for later stock.")
     if sku.product_kind != review["item_kind"]:
         raise ValidationError("The reviewed item type must match the governed SKU type.")
     if review["sales_unit"].strip().casefold() != sku.package_definition.unit_of_measure.strip().casefold():
@@ -136,6 +155,9 @@ def stage_opening_setup(*, item, actor, expected_updated_at, values):
         "branch_id": str(location.branch_id), "quarantine_location_id": str(location.pk), "assortment_id": str(assortment.pk),
         "price_version_id": str(price_entry.version_id), "staged_by": str(actor.pk), "staged_at": timezone.now().isoformat(),
         "batches": lineage, "request_hash": fingerprint, "reason": values["reason"], "storage_requirement": values["storage_requirement"]}
+    if previous_count:
+        locked.completion["counted_on"] = review["counted_on"]
+        locked.completion["opening_count_confirmation"] = previous_count["event_id"]
     locked.save(update_fields=["completion", "updated_at"])
     log_audit(tenant_id=locked.tenant_id, action="LEGACY_OPENING_SETUP_STAGED", model_name="LegacyCatalogueItem", object_id=locked.pk,
         actor_id=actor.pk, metadata=locked.completion)
@@ -148,6 +170,8 @@ def release_opening_setup(*, item, actor, expected_updated_at, destination_locat
     Tenant.objects.select_for_update().get(pk=item.tenant_id)
     locked = LegacyCatalogueItem.all_objects.select_for_update().get(pk=item.pk, tenant_id=item.tenant_id)
     completion = dict(locked.completion)
+    if completion.get("branch_id"):
+        require_branch_access(actor, completion["branch_id"])
     if completion.get("phase") == "RELEASED":
         if completion.get("destination_location_id") != str(destination_location_id):
             raise ValidationError("This opening stock was already released to another location.")

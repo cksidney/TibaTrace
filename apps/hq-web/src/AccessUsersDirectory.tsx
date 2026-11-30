@@ -1,5 +1,7 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 
+import { IntakeModal } from './IntakeModal.js';
 import {
   createTenantUser,
   loadUserDirectory,
@@ -45,6 +47,77 @@ function displayName(user: UserDetail) {
   return name || user.username;
 }
 
+function PasswordResetDialog({ user, tenantId, csrfToken, onClose }: {
+  readonly user: UserDetail;
+  readonly tenantId: string;
+  readonly csrfToken: string;
+  readonly onClose: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [temporaryPassword, setTemporaryPassword] = useState('');
+  const [copied, setCopied] = useState(false);
+  const [error, setError] = useState('');
+
+  const reset = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy || temporaryPassword) return;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await resetUserPassword(tenantId, user.id, csrfToken);
+      if (result.temporary_password) setTemporaryPassword(result.temporary_password);
+      else setError('HQ did not receive a temporary password. Check the connection before trying another reset.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not reset the password.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(temporaryPassword);
+      setCopied(true);
+      setError('');
+    } catch {
+      setCopied(false);
+      setError('Clipboard access was blocked. Select and copy the temporary password manually.');
+    }
+  };
+
+  return createPortal(
+    <IntakeModal title={temporaryPassword ? 'Temporary password' : 'Reset password'} busy={busy} onClose={onClose}>
+      {temporaryPassword ? (
+        <div className="access-credential-handoff">
+          <p role="status">Password reset for <strong>{user.username}</strong>. Give the temporary password directly to this user with their username exactly as shown. They must change the password when they sign in to HQ.</p>
+          <div className="access-temporary-password">
+            <span>Temporary password</span>
+            <code>{temporaryPassword}</code>
+            <button className="secondary-button" onClick={() => void copy()} type="button">
+              {copied ? 'Copied' : 'Copy password'}
+            </button>
+            <small>Copy it before closing this dialog.</small>
+          </div>
+          {error ? <p className="business-dialog-error" role="alert">{error}</p> : null}
+          <footer className="access-user-dialog-footer">
+            <button className="primary-button" onClick={onClose} type="button">Done</button>
+          </footer>
+        </div>
+      ) : (
+        <form onSubmit={(event) => void reset(event)}>
+          <p>Reset the password for <strong>{user.username}</strong>? This replaces their current password immediately.</p>
+          {error ? <p className="business-dialog-error" role="alert">{error}</p> : null}
+          <footer className="access-user-dialog-footer">
+            <button className="secondary-button" disabled={busy} onClick={onClose} type="button">Cancel</button>
+            <button className="primary-button" disabled={busy} type="submit">{busy ? 'Resetting…' : 'Reset password'}</button>
+          </footer>
+        </form>
+      )}
+    </IntakeModal>,
+    document.body,
+  );
+}
+
 export function AccessUsersDirectory({ csrfToken, roles, tenantId, tenantName }: AccessUsersDirectoryProps) {
   const [search, setSearch] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
@@ -58,6 +131,7 @@ export function AccessUsersDirectory({ csrfToken, roles, tenantId, tenantName }:
   const [showCreate, setShowCreate] = useState(false);
   const [createForm, setCreateForm] = useState(EMPTY_CREATE_FORM);
   const [createdUser, setCreatedUser] = useState<UserDetail | null>(null);
+  const [passwordReset, setPasswordReset] = useState<{ user: UserDetail; tenantId: string } | null>(null);
   const [credentialCopied, setCredentialCopied] = useState(false);
   const [roleEditorUserId, setRoleEditorUserId] = useState('');
   const [roleDraft, setRoleDraft] = useState<string[]>([]);
@@ -65,6 +139,10 @@ export function AccessUsersDirectory({ csrfToken, roles, tenantId, tenantName }:
   useEffect(() => {
     setPage(1);
   }, [tenantId, category, appliedSearch]);
+
+  useEffect(() => {
+    setPasswordReset(null);
+  }, [tenantId]);
 
   useEffect(() => {
     if (!showCreate) return undefined;
@@ -123,12 +201,8 @@ export function AccessUsersDirectory({ csrfToken, roles, tenantId, tenantName }:
     setError('');
     setNotice('');
     try {
-      const result = await work();
-      if (result.temporary_password) {
-        setNotice(`${success} Temporary password: ${result.temporary_password}`);
-      } else {
-        setNotice(success);
-      }
+      await work();
+      setNotice(success);
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'User action failed.');
@@ -433,6 +507,9 @@ export function AccessUsersDirectory({ csrfToken, roles, tenantId, tenantName }:
         </div>
       ) : null}
 
+      {passwordReset?.tenantId === tenantId ? (
+        <PasswordResetDialog user={passwordReset.user} tenantId={tenantId} csrfToken={csrfToken} onClose={() => setPasswordReset(null)} />
+      ) : null}
       {notice ? <p className="inline-success" role="status">{notice}</p> : null}
       {error && !showCreate ? <p className="inline-alert" role="alert">{error}</p> : null}
       {failed ? (
@@ -569,11 +646,7 @@ export function AccessUsersDirectory({ csrfToken, roles, tenantId, tenantName }:
                         <button
                           className="ghost-button"
                           disabled={busyId === user.id}
-                          onClick={() => void runAction(
-                            user.id,
-                            () => resetUserPassword(tenantId, user.id, csrfToken),
-                            `Password reset for ${user.username}.`,
-                          )}
+                          onClick={() => setPasswordReset({ user, tenantId })}
                           type="button"
                         >
                           Reset password

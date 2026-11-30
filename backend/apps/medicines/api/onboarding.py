@@ -25,7 +25,9 @@ from apps.medicines.item_catalogue_control import catalogue_lock_state, set_cata
 from apps.medicines.national_matching import candidate_cache_key
 from apps.medicines.onboarding import (
     StaleSetupReview,
+    add_setup_item,
     assert_setup_access,
+    assigned_setup_skus,
     missing_details,
     rename_setup_item,
     save_review,
@@ -34,6 +36,11 @@ from apps.medicines.onboarding import (
 from apps.medicines.onboarding_completion import release_opening_setup, stage_opening_setup
 from apps.medicines.onboarding_models import LegacyCatalogueImport, LegacyCatalogueItem
 from apps.medicines.onboarding_upload import import_item_upload, opening_stocktake_csv
+from apps.medicines.opening_count_confirmation import (
+    confirm_previous_opening_counts,
+    count_confirmation,
+    opening_count_evidence,
+)
 from apps.tenancy.models import Tenant
 
 STARTER_ITEM_CATALOGUE = Path(__file__).resolve().parents[1] / "data" / "tibatrace-starter-items-v1.csv"
@@ -78,16 +85,23 @@ class ReviewInput(serializers.Serializer):
         return attrs
 
 
-def serialise(item):
+def serialise(item, assigned_sku_code=None, count_evidence=None):
+    if assigned_sku_code is None:
+        assigned_sku_code = assigned_setup_skus(item.tenant_id, [item.pk]).get(str(item.pk), "")
+    if count_evidence is None:
+        count_evidence = opening_count_evidence(item.tenant) if not item.completion and item.review.get("counted_on") else {}
+    previous = count_confirmation(item, count_evidence)
     return {"id":str(item.pk), "source_key":item.source_key, "source_row":item.source_row,
             "import_id":str(item.import_batch_id), "import_code":item.import_batch.code,
             "source_date":item.import_batch.source_date.isoformat(),
-            "legacy_code":item.legacy_code, "proposed_sku_code":item.proposed_sku_code,
+            "legacy_code":item.legacy_code, "proposed_sku_code":item.proposed_sku_code, "assigned_sku_code":assigned_sku_code,
             "source_name":item.source_name, "display_name":item.display_name, "source_uom":item.source_uom,
             "source_cost":str(item.source_cost), "source_price":str(item.source_price),
             "source_quantity":str(item.source_quantity), "source_product":item.source_product,
             "source_stock":item.source_stock, "source_issues":item.source_issues,
-            "review":item.review, "status":setup_status(item), "missing_details":missing_details(item),
+            "review":item.review, "status":setup_status(item, previous_count=previous),
+            "missing_details":missing_details(item, previous_count=previous),
+            "count_confirmation": {key: previous[key] for key in ("branch_id", "branch", "counted_on", "confirmed_at")} if previous else None,
             "updated_at":item.updated_at.isoformat(), "completion":item.completion, "saleable":False}
 
 
@@ -106,10 +120,12 @@ class SetupScope(APIView):
 
 class LegacyItemList(SetupScope):
     def get(self, request):
-        if not any(request.user.has_capability(cap, tenant_id=self.tenant_id(request))
+        tenant_id = self.tenant_id(request)
+        if not any(request.user.has_capability(cap, tenant_id=tenant_id)
                    for cap in ("inventory.manage", "pricing.manage", "catalogue.manage")):
             return Response({"detail": "Catalogue setup authority is required."}, status=403)
         qs = self.scoped(request)
+        count_evidence = opening_count_evidence(Tenant.objects.filter(pk=tenant_id).first() if tenant_id else None)
         if request.query_params.get("include_discarded") != "true":
             qs = qs.filter(~Q(review__has_key="discarded") | Q(review__discarded=False))
         summary = qs.aggregate(
@@ -119,12 +135,16 @@ class LegacyItemList(SetupScope):
             excluded=Count("pk", filter=Q(review__excluded=True)),
         )
         reviewed = qs.exclude(review={}).only("review").iterator()
-        summary["details_complete"] = sum(setup_status(item) == "DETAILS_COMPLETE" for item in reviewed)
+        summary["details_complete"] = sum(
+            setup_status(item, previous_count=count_confirmation(item, count_evidence)) == "DETAILS_COMPLETE" for item in reviewed
+        )
         source_date = qs.order_by("pk").values_list("import_batch__source_date", flat=True).first()
         query = request.query_params.get("q", "").strip()[:200]
         if query:
+            matching_codes = [item_id for item_id, sku in assigned_setup_skus(tenant_id).items()
+                              if query.casefold() in sku.casefold()]
             qs = qs.filter(Q(source_name__icontains=query) | Q(review__display_name__icontains=query)
-                           | Q(legacy_code__icontains=query) | Q(proposed_sku_code__icontains=query))
+                           | Q(legacy_code__icontains=query) | Q(proposed_sku_code__icontains=query) | Q(pk__in=matching_codes))
         if request.query_params.get("stock") == "positive":
             qs = qs.filter(source_quantity__gt=0)
         elif request.query_params.get("stock") == "negative":
@@ -132,6 +152,7 @@ class LegacyItemList(SetupScope):
         # Positive stock first. Source row is a stable tie-breaker.
         qs = qs.order_by("-source_quantity", "source_row")
         page = Paginator(qs.select_related("import_batch"), 25).get_page(request.query_params.get("page", 1))
+        assigned_codes = assigned_setup_skus(tenant_id, [item.pk for item in page])
         candidate_keys = {item.pk: candidate_cache_key(item) for item in page if not item.completion and
                           not (item.review.get("master_catalogue_code") and not item.review.get("national_match_issue"))}
         try:
@@ -156,7 +177,8 @@ class LegacyItemList(SetupScope):
                          "source_date":source_date.isoformat() if source_date else None,
                          "imports":[{"id":str(batch.pk), "code":batch.code, "source_date":batch.source_date.isoformat(),
                                      "source_filename":batch.provenance.get("source_filename", ""), "item_count":batch.item_count} for batch in imports],
-                         "results":[{**serialise(item), "national_candidates": candidates.get(candidate_keys.get(item.pk), [])} for item in page]})
+                         "results":[{**serialise(item, assigned_codes.get(str(item.pk), ""), count_evidence),
+                                     "national_candidates": candidates.get(candidate_keys.get(item.pk), [])} for item in page]})
 
 
 class ItemUploadInput(serializers.Serializer):
@@ -271,6 +293,38 @@ class LegacyOpeningStocktakeTemplate(CsvSetupDownload):
         response["Content-Disposition"] = f'attachment; filename="{filename}"'
         response["Cache-Control"] = "no-store"
         return response
+
+
+class AddSetupItemInput(serializers.Serializer):
+    request_id = serializers.UUIDField()
+    name = serializers.CharField(max_length=255)
+    item_kind = serializers.ChoiceField(choices=["MEDICINE", "SUPPLY", "SERVICE"])
+    sales_unit = serializers.CharField(max_length=50)
+    pack_description = serializers.CharField(max_length=255)
+    barcode = serializers.CharField(max_length=100, allow_blank=True, default="")
+    ppb_registration_number = serializers.CharField(max_length=160, allow_blank=True, default="")
+
+    def validate(self, attrs):
+        if attrs["ppb_registration_number"] and attrs["item_kind"] != "MEDICINE":
+            raise serializers.ValidationError({"ppb_registration_number": "A medicine registration number only applies to medicines."})
+        return attrs
+
+
+class LegacyItemAdd(SetupScope):
+    @extend_schema(request=AddSetupItemInput)
+    def post(self, request):
+        tenant_id = self.tenant_id(request)
+        if tenant_id is None:
+            raise PermissionDenied("Select a tenant workspace before adding an item.")
+        payload = AddSetupItemInput(data=request.data)
+        payload.is_valid(raise_exception=True)
+        try:
+            item, created = add_setup_item(tenant_id=tenant_id, actor=request.user, **payload.validated_data)
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=403)
+        except ValidationError as exc:
+            return Response({"detail": " ".join(exc.messages)}, status=400)
+        return Response(serialise(item), status=201 if created else 200, headers={"Cache-Control": "no-store"})
 
 
 class LegacyItemReview(SetupScope):
@@ -394,6 +448,30 @@ class OpeningStockFileInput(serializers.Serializer):
     quarantine_location_id = serializers.UUIDField()
     reason = serializers.CharField(max_length=2000)
     preview_token = serializers.CharField(max_length=64, required=False)
+
+
+class ConfirmOpeningCountInput(serializers.Serializer):
+    branch_id = serializers.UUIDField()
+    counted_on = serializers.DateField()
+    reason = serializers.CharField(max_length=2000)
+
+
+class OpeningCountConfirmation(SetupScope):
+    @extend_schema(request=ConfirmOpeningCountInput)
+    def post(self, request):
+        payload = ConfirmOpeningCountInput(data=request.data)
+        payload.is_valid(raise_exception=True)
+        values = payload.validated_data
+        try:
+            result = confirm_previous_opening_counts(
+                tenant_id=self.tenant_id(request), actor=request.user, branch_id=values["branch_id"],
+                expected_count_date=values["counted_on"].isoformat(), reason=values["reason"],
+            )
+        except PermissionDenied as exc:
+            return Response({"detail": str(exc)}, status=403)
+        except ValidationError as exc:
+            return Response({"detail": " ".join(exc.messages)}, status=400)
+        return Response(result, headers={"Cache-Control": "no-store"})
 
 
 class OpeningStockFile(SetupScope):

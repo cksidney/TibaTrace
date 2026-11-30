@@ -154,6 +154,7 @@ import type {
   HQBusinessModule,
   HQOverview,
   HQSku,
+  LegacySetupItem,
   HQWorkItem,
   HQWorkspaceData,
   HQKnowledgeRelease,
@@ -850,7 +851,7 @@ export function Dashboard({
           }} /> : null}
           {activeView === 'network' ? <NetworkView csrfToken={csrfToken} onChanged={onRefresh} overview={overview} /> : null}
           {activeView === 'people' ? <PeopleView csrfToken={csrfToken} data={scopedWorkspace} failed={workspaceFailed} onWorkspaceChanged={reloadWorkspace} overview={overview} /> : null}
-          {activeView === 'catalogue' ? <CatalogueView csrfToken={csrfToken} data={scopedWorkspace} failed={workspaceFailed} onWorkspaceChanged={reloadWorkspace} overview={overview} /> : null}
+          {activeView === 'catalogue' ? <CatalogueView key={overview.tenant_id} csrfToken={csrfToken} data={scopedWorkspace} failed={workspaceFailed} onWorkspaceChanged={reloadWorkspace} overview={overview} /> : null}
           {activeView === 'inventory' ? <InventoryView csrfToken={csrfToken} overview={overview} /> : null}
           {activeView === 'operations' ? <OperationsView csrfToken={csrfToken} data={scopedWorkspace} failed={workspaceFailed} onWorkspaceChanged={reloadWorkspace} overview={overview} /> : null}
           {activeView === 'commerce' ? <CommerceView key={selectedTenantId} csrfToken={csrfToken} data={scopedWorkspace} failed={workspaceFailed} onWorkspaceChanged={reloadWorkspace} overview={overview} /> : null}
@@ -7642,6 +7643,8 @@ function CatalogueView({
   overview,
 }: BusinessViewProps & { readonly overview: HQOverview }) {
   const [intakeOpen, setIntakeOpen] = useState(false);
+  const [openingSkuItem, setOpeningSkuItem] = useState<LegacySetupItem>();
+  const [catalogueRevision, setCatalogueRevision] = useState(0);
   const [createdNotice, setCreatedNotice] = useState('');
   if (failed) return <WorkspaceSectionError domain="medicine catalogue" />;
   if (!data) return <WorkspaceSectionLoading domain="medicine catalogue" />;
@@ -7659,7 +7662,8 @@ function CatalogueView({
         <SummaryCard icon="alert" label="Inactive SKUs" value={Math.max(counts.skus - counts.active_skus, 0)} detail="Draft, inactive or recalled" tone={counts.skus === counts.active_skus ? 'teal' : 'amber'} onActivate={() => scrollCatalogue('catalogue-skus')} />
       </section>
 
-      <LegacyItemSetup key={overview.tenant_id} csrfToken={csrfToken} tenantId={overview.tenant_id} />
+      <LegacyItemSetup key={overview.tenant_id} csrfToken={csrfToken} tenantId={overview.tenant_id} catalogueRevision={catalogueRevision}
+        onCreateMedicineSku={(item) => { setOpeningSkuItem(item); setIntakeOpen(true); }} />
 
       <GovernmentCatalogue csrfToken={csrfToken} overview={overview} />
 
@@ -7668,7 +7672,7 @@ function CatalogueView({
       <article className="panel table-panel" id="catalogue-skus">
         <div className="table-toolbar">
           <PanelHeader eyebrow="Product master" title="Commercial medicine catalogue" />
-          <button className="primary-button" onClick={() => setIntakeOpen(true)} type="button">
+          <button className="primary-button" onClick={() => { setOpeningSkuItem(undefined); setIntakeOpen(true); }} type="button">
             <Icon name="plus" /> Create product &amp; SKU
           </button>
         </div>
@@ -7702,11 +7706,14 @@ function CatalogueView({
         <CatalogueSkuIntakeDialog
           csrfToken={csrfToken}
           initialTenantId={overview.tenant_id || overview.network_items.find((tenant) => tenant.status === 'ACTIVE')?.id || ''}
-          tenants={overview.is_platform_overview ? overview.network_items.filter((tenant) => tenant.status === 'ACTIVE') : []}
-          onClose={() => setIntakeOpen(false)}
+          tenants={!openingSkuItem && overview.is_platform_overview ? overview.network_items.filter((tenant) => tenant.status === 'ACTIVE') : []}
+          openingItem={openingSkuItem}
+          onClose={() => { setOpeningSkuItem(undefined); setIntakeOpen(false); }}
           onCreated={async (sku) => {
-            setIntakeOpen(false);
-            setCreatedNotice(`${sku.sku_code} created as a draft. Activate its clinical product after review to make the SKU available to operations.`);
+            if (openingSkuItem) setCatalogueRevision((revision) => revision + 1);
+            setOpeningSkuItem(undefined); setIntakeOpen(false);
+            setCreatedNotice(`${sku.sku_code} saved as a draft. After catalogue activation, select the exact SKU when staging opening stock.`);
+            scrollCatalogue('catalogue-skus');
             await onWorkspaceChanged();
           }}
         />
@@ -7719,12 +7726,14 @@ function CatalogueSkuIntakeDialog({
   csrfToken,
   initialTenantId,
   tenants,
+  openingItem,
   onClose,
   onCreated,
 }: {
   readonly csrfToken: string;
   readonly initialTenantId: string;
   readonly tenants: readonly { readonly id: string; readonly name: string }[];
+  readonly openingItem?: LegacySetupItem | undefined;
   readonly onClose: () => void;
   readonly onCreated: (sku: HQSku) => Promise<void>;
 }) {
@@ -7733,12 +7742,18 @@ function CatalogueSkuIntakeDialog({
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const openingName = openingItem?.display_name ?? openingItem?.source_name ?? '';
   const [form, setForm] = useState({
-    clinical_code: '', canonical_name: '', dose_form_id: '', active_substance_id: '',
-    strength_value: '', strength_unit: 'mg', manufactured_code: '', brand_name: '',
-    manufacturer_id: '', market_authorisation_number: '', sku_code: '', display_name: '',
-    package_definition_id: '', default_barcode: '', tax_category: 'STANDARD',
+    clinical_code: openingItem ? `CL-${openingItem.id}` : '', canonical_name: '', dose_form_id: '', active_substance_id: '',
+    strength_value: '', strength_unit: '', manufactured_code: openingItem ? `MP-${openingItem.id}` : '', brand_name: '',
+    manufacturer_id: '', market_authorisation_number: openingItem?.review.ppb_registration_number ?? '',
+    sku_code: openingItem?.assigned_sku_code || (openingItem && /^[\p{L}\p{N}]{1,3}[0-9]*$/u.test(openingItem.proposed_sku_code) ? openingItem.proposed_sku_code : ''),
+    display_name: openingName, package_definition_id: '', default_barcode: openingItem?.review.barcode ?? '',
+    tax_category: openingItem?.review.tax_category ?? '',
   });
+  const openingUnit = openingItem?.review.sales_unit?.trim().toLowerCase();
+  const packages = options?.packages.filter((item) =>
+    !openingUnit || item.unit_of_measure.trim().toLowerCase() === openingUnit) ?? [];
 
   useEffect(() => {
     if (!tenantId) {
@@ -7755,10 +7770,10 @@ function CatalogueSkuIntakeDialog({
         setOptions(value);
         setForm((current) => ({
           ...current,
-          dose_form_id: value.dose_forms.some((item) => item.id === current.dose_form_id) ? current.dose_form_id : value.dose_forms[0]?.id ?? '',
-          active_substance_id: value.substances.some((item) => item.id === current.active_substance_id) ? current.active_substance_id : value.substances[0]?.id ?? '',
+          dose_form_id: value.dose_forms.some((item) => item.id === current.dose_form_id) ? current.dose_form_id : '',
+          active_substance_id: value.substances.some((item) => item.id === current.active_substance_id) ? current.active_substance_id : '',
           manufacturer_id: value.manufacturers.some((item) => item.id === current.manufacturer_id) ? current.manufacturer_id : '',
-          package_definition_id: value.packages.some((item) => item.id === current.package_definition_id) ? current.package_definition_id : value.packages[0]?.id ?? '',
+          package_definition_id: value.packages.some((item) => item.id === current.package_definition_id) ? current.package_definition_id : '',
         }));
       })
       .catch((cause: unknown) => {
@@ -7777,6 +7792,7 @@ function CatalogueSkuIntakeDialog({
       const input: CatalogueIntakeInput = {
         ...form,
         manufacturer_id: form.manufacturer_id || null,
+        ...(openingItem ? { opening_item_id: openingItem.id, opening_expected_updated_at: openingItem.updated_at } : {}),
       };
       const sku = await createCatalogueSku(input, tenantId, csrfToken);
       await onCreated(sku);
@@ -7802,22 +7818,25 @@ function CatalogueSkuIntakeDialog({
         {options ? (
           <form onSubmit={(event) => void submit(event)}>
             <p className="business-dialog-confirm"><Icon name="shield" /> This creates a draft clinical product, brand record, and tenant SKU. It will not enter stock or sales until a catalogue reviewer activates it.</p>
+            {openingItem && <p>{openingName} · {openingItem.review.pack_description} · Selling unit {openingItem.review.sales_unit} · National reference {openingItem.review.master_catalogue_code}</p>}
             <div className="catalogue-intake-grid">
               <label className="business-field"><span>Clinical product code<b>Required</b></span><input maxLength={100} onChange={(event) => setField('clinical_code', event.target.value)} required value={form.clinical_code} /></label>
               <label className="business-field"><span>Canonical medicine name<b>Required</b></span><input maxLength={255} onChange={(event) => setField('canonical_name', event.target.value)} required value={form.canonical_name} /></label>
-              <label className="business-field"><span>Dose form<b>Required</b></span><select onChange={(event) => setField('dose_form_id', event.target.value)} required value={form.dose_form_id}>{options.dose_forms.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-              <label className="business-field"><span>Active ingredient<b>Required</b></span><select onChange={(event) => setField('active_substance_id', event.target.value)} required value={form.active_substance_id}>{options.substances.map((item) => <option key={item.id} value={item.id}>{item.canonical_name}</option>)}</select></label>
+              <label className="business-field"><span>Dose form<b>Required</b></span><select onChange={(event) => setField('dose_form_id', event.target.value)} required value={form.dose_form_id}><option value="">Select form from the pack</option>{options.dose_forms.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+              <label className="business-field"><span>Active ingredient<b>Required</b></span><select onChange={(event) => setField('active_substance_id', event.target.value)} required value={form.active_substance_id}><option value="">Select the verified ingredient</option>{options.substances.map((item) => <option key={item.id} value={item.id}>{item.canonical_name}</option>)}</select></label>
               <label className="business-field"><span>Strength<b>Required</b></span><input min="0.0001" onChange={(event) => setField('strength_value', event.target.value)} required step="0.0001" type="number" value={form.strength_value} /></label>
               <label className="business-field"><span>Strength unit<b>Required</b></span><input maxLength={50} onChange={(event) => setField('strength_unit', event.target.value)} required value={form.strength_unit} /></label>
               <label className="business-field"><span>Manufactured product code<b>Required</b></span><input maxLength={100} onChange={(event) => setField('manufactured_code', event.target.value)} required value={form.manufactured_code} /></label>
               <label className="business-field"><span>Brand name<b>Required</b></span><input maxLength={255} onChange={(event) => setField('brand_name', event.target.value)} required value={form.brand_name} /></label>
-              <label className="business-field"><span>Manufacturer</span><select onChange={(event) => setField('manufacturer_id', event.target.value)} value={form.manufacturer_id}><option value="">Not recorded</option>{options.manufacturers.map((item) => <option key={item.id} value={item.id}>{item.legal_name}</option>)}</select></label>
+              <label className="business-field"><span>Manufacturer</span><select onChange={(event) => setField('manufacturer_id', event.target.value)} required={Boolean(openingItem)} value={form.manufacturer_id}><option value="">Select manufacturer</option>{options.manufacturers.map((item) => <option key={item.id} value={item.id}>{item.legal_name}</option>)}</select></label>
               <label className="business-field"><span>Market authorisation number</span><input maxLength={150} onChange={(event) => setField('market_authorisation_number', event.target.value)} value={form.market_authorisation_number} /></label>
-              <label className="business-field"><span>Tenant SKU code<b>Required</b></span><input maxLength={100} onChange={(event) => setField('sku_code', event.target.value)} required value={form.sku_code} /></label>
+              <label className="business-field"><span>Tenant SKU code<b>{openingItem?.assigned_sku_code ? 'Reserved' : 'Required'}</b></span><input maxLength={100} onChange={(event) => setField('sku_code', event.target.value)} readOnly={Boolean(openingItem?.assigned_sku_code)} required value={form.sku_code} /></label>
               <label className="business-field"><span>SKU display name<b>Required</b></span><input maxLength={255} onChange={(event) => setField('display_name', event.target.value)} required value={form.display_name} /></label>
-              <label className="business-field"><span>Package definition<b>Required</b></span><select onChange={(event) => setField('package_definition_id', event.target.value)} required value={form.package_definition_id}>{options.packages.map((item) => <option key={item.id} value={item.id}>{item.description} · {item.unit_of_measure}</option>)}</select></label>
+              <label className="business-field"><span>Package definition<b>Required</b></span><select onChange={(event) => setField('package_definition_id', event.target.value)} required value={form.package_definition_id}><option value="">Select the selling pack</option>{packages.map((item) => <option key={item.id} value={item.id}>{item.description} · {item.unit_of_measure}</option>)}</select>{!packages.length && <small>The matching selling pack needs a catalogue package definition.</small>}</label>
+              <label className="business-field"><span>VAT category<b>Required</b></span><select onChange={(event) => setField('tax_category', event.target.value)} required value={form.tax_category}><option value="">Select verified VAT category</option><option value="STANDARD">Standard rated</option><option value="ZERO_RATED">Zero rated</option><option value="EXEMPT">Exempt</option></select></label>
               <label className="business-field"><span>Barcode / GTIN</span><input maxLength={100} onChange={(event) => setField('default_barcode', event.target.value)} value={form.default_barcode} /></label>
             </div>
+            {openingItem && <label className="legacy-exclude"><input type="checkbox" required />The verified selling pack has one active ingredient.</label>}
             {error ? <p className="business-dialog-error" role="alert"><Icon name="alert" /> {error}</p> : null}
             <footer><button className="secondary-button" disabled={busy} onClick={onClose} type="button">Cancel</button><button className="primary-button" disabled={busy || loading} type="submit">{busy ? 'Creating draft…' : 'Create draft product'}</button></footer>
           </form>
@@ -10861,12 +10880,12 @@ function AuthenticationRequired({ csrfToken, onSignedIn }: {
               ) : null}
 
               <form className="auth-form" onSubmit={submitSignIn}>
-                <label htmlFor="signin-username">Email or username</label>
+                <label htmlFor="signin-username">Username as listed in HQ</label>
                 <input
                   id="signin-username"
                   name="username"
                   autoComplete="username"
-                  placeholder="name@organisation.co.ke"
+                  autoCapitalize="none"
                   spellCheck={false}
                   value={username}
                   onChange={(event) => setUsername(event.target.value)}

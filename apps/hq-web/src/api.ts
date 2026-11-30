@@ -786,6 +786,12 @@ export interface LegacySetupReview {
 }
 
 export interface LegacySetupItem {
+  readonly count_confirmation?: {
+    readonly counted_on: string;
+    readonly confirmed_at: string;
+    readonly branch: string;
+    readonly branch_id: string;
+  } | null;
   readonly completion?: {
     readonly phase: string;
     readonly sku_id: string;
@@ -803,6 +809,7 @@ export interface LegacySetupItem {
   readonly source_row: number;
   readonly legacy_code: string;
   readonly proposed_sku_code: string;
+  readonly assigned_sku_code?: string;
   readonly source_name: string;
   readonly display_name?: string;
   readonly source_uom: string;
@@ -864,6 +871,18 @@ export async function loadLegacySetup(q: string, stock: string, page: number, si
   if (!response.ok) throw new HQApiError(response.status, `Initial item setup could not be loaded (${response.status}).`);
   return await response.json() as LegacySetupPage;
 }
+
+export const addTenantSetupItem = (payload: {
+  readonly request_id: string;
+  readonly name: string;
+  readonly item_kind: string;
+  readonly sales_unit: string;
+  readonly pack_description: string;
+  readonly barcode: string;
+  readonly ppb_registration_number: string;
+}, csrfToken: string, tenantId = '') => mutateJson<LegacySetupItem>(
+  '/api/medicines/initial-setup/add/', 'POST', payload, csrfToken, tenantId,
+);
 
 export interface TenantItemImportResult {
   readonly dry_run: boolean;
@@ -948,6 +967,14 @@ export const runOpeningStockFile = (
 ) => mutateJson<OpeningStockResult>(
   `/api/medicines/initial-setup/opening-file/${mode === 'release' ? 'release/' : ''}`,
   'POST', payload, csrfToken, tenantId,
+);
+
+export const confirmPreviousOpeningCount = (
+  payload: { readonly branch_id: string; readonly counted_on: string; readonly reason: string },
+  csrfToken: string,
+  tenantId: string,
+) => mutateJson<{ readonly counted_on: string; readonly confirmed: number; readonly skipped: number }>(
+  '/api/medicines/initial-setup/confirm-count/', 'POST', payload, csrfToken, tenantId,
 );
 
 async function downloadItemSetupCsv(path: string, tenantId: string, fallbackFilename: string, errorMessage: string, accept = 'text/csv'): Promise<void> {
@@ -2100,6 +2127,9 @@ export const loadPriceLocks = (tenantId = '', signal?: AbortSignal) =>
 export const loadTenantSkus = (tenantId: string, signal?: AbortSignal) =>
   getTenantCollection<HQSku>('/api/medicines/skus/?page_size=100', tenantId, signal);
 
+export const searchTenantSkus = (tenantId: string, search: string, signal?: AbortSignal) =>
+  getTenantCollection<HQSku>(`/api/medicines/skus/?page_size=100&search=${encodeURIComponent(search)}`, tenantId, signal);
+
 export const saveTenantPriceDraft = (
   payload: {
     readonly sku_code: string;
@@ -2653,6 +2683,8 @@ export interface CatalogueIntakeInput {
   readonly package_definition_id: string;
   readonly default_barcode: string;
   readonly tax_category: string;
+  readonly opening_item_id?: string;
+  readonly opening_expected_updated_at?: string;
 }
 
 export interface GovernmentCatalogueMedicine {

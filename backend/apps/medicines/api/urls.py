@@ -2,6 +2,7 @@ from django.urls import path
 from rest_framework.routers import DefaultRouter
 
 from apps.medicines.api.onboarding import (
+    LegacyItemAdd,
     LegacyItemCatalogueLock,
     LegacyItemList,
     LegacyItemRelease,
@@ -10,6 +11,7 @@ from apps.medicines.api.onboarding import (
     LegacyItemStage,
     LegacyItemUpload,
     LegacyOpeningStocktakeTemplate,
+    OpeningCountConfirmation,
     OpeningStockFile,
     OpeningStockFileRelease,
     OpeningStockFileTemplate,
@@ -58,12 +60,14 @@ router.register("catalog", MedicineViewSet, basename="catalog")
 
 urlpatterns = [
     path("initial-setup/opening-file/", OpeningStockFile.as_view(), name="opening-stock-file"),
+    path("initial-setup/confirm-count/", OpeningCountConfirmation.as_view(), name="confirm-opening-count"),
     path("initial-setup/opening-file/release/", OpeningStockFileRelease.as_view(), name="opening-stock-file-release"),
     path("initial-setup/opening-file/template/", OpeningStockFileTemplate.as_view(), name="opening-stock-file-template"),
     path("initial-setup/stocktake-upload/", LegacyOpeningCountUpload.as_view(), name="legacy-opening-count-upload"),
     path("initial-setup/catalogue-lock/", LegacyItemCatalogueLock.as_view(), name="legacy-item-catalogue-lock"),
     path("initial-setup/imports/<uuid:pk>/discard/", LegacyImportDiscard.as_view(), name="legacy-import-discard"),
     path("initial-setup/", LegacyItemList.as_view(), name="legacy-item-setup"),
+    path("initial-setup/add/", LegacyItemAdd.as_view(), name="legacy-item-add"),
     path("initial-setup/import/", LegacyItemUpload.as_view(), name="legacy-item-upload"),
     path("initial-setup/starter-item-template/", StarterItemCatalogueDownload.as_view(), name="starter-item-catalogue-download"),
     path("initial-setup/stocktake-template/", LegacyOpeningStocktakeTemplate.as_view(), name="legacy-opening-stocktake-template"),

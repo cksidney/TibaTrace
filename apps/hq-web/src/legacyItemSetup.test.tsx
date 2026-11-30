@@ -131,7 +131,7 @@ it('provides onboarding for a tenant with no imported items', async () => {
   const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
   await act(async () => { root.render(<LegacyItemSetup csrfToken="csrf-test" tenantId="tenant-a" />); });
   await act(async () => { await vi.advanceTimersByTimeAsync(250); });
-  expect(container.textContent).toContain('No item list has been imported');
+  expect(container.textContent).toContain('No items to review yet');
   const starter = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Download starter item list');
   expect(starter?.disabled).toBe(false);
   await act(async () => starter?.click());
@@ -143,6 +143,43 @@ it('provides onboarding for a tenant with no imported items', async () => {
   expect(upload?.disabled).toBe(false);
   act(() => upload?.click());
   expect(document.body.querySelector('[role=dialog]')?.textContent).toContain('Download universal template');
+});
+
+it('adds a single item and opens its existing setup with the pack prefilled', async () => {
+  const added = {
+    ...page.results[0]!, id: 'new-item', legacy_code: 'COT', proposed_sku_code: 'COT',
+    source_name: 'Cotton pads', source_uom: 'piece', status: 'IN_PROGRESS',
+    review: { item_kind: 'SUPPLY', sales_unit: 'piece', pack_description: 'One cotton pad' },
+  };
+  const fetchMock = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify(page), { status: 200 }))
+    .mockResolvedValueOnce(new Response(JSON.stringify(added), { status: 201 }))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ ...page, results: [added] }), { status: 200 }));
+  vi.stubGlobal('fetch', fetchMock);
+  await act(async () => { root.render(<LegacyItemSetup csrfToken="csrf-test" tenantId="tenant-a" />); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  act(() => [...container.querySelectorAll('button')].find((b) => b.textContent === 'Add item')?.click());
+  const dialog = document.body.querySelector('[role=dialog]')!;
+  const form = dialog.querySelector('form')!;
+  act(() => {
+    const type = form.querySelector<HTMLSelectElement>('[name=item_kind]')!;
+    type.value = 'SUPPLY';
+    type.dispatchEvent(new Event('change', { bubbles: true }));
+    form.querySelector<HTMLInputElement>('[name=name]')!.value = 'Cotton pads';
+    form.querySelector<HTMLInputElement>('[name=sales_unit]')!.value = 'piece';
+    form.querySelector<HTMLInputElement>('[name=pack_description]')!.value = 'One cotton pad';
+  });
+  await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+  const [url, options] = fetchMock.mock.calls[1] as [string, RequestInit];
+  expect(url).toBe('/api/medicines/initial-setup/add/');
+  expect(options.headers).toMatchObject({ 'X-Tenant-ID': 'tenant-a', 'X-CSRFToken': 'csrf-test' });
+  expect(JSON.parse(String(options.body))).toMatchObject({
+    request_id: expect.any(String), item_kind: 'SUPPLY', name: 'Cotton pads', sales_unit: 'piece',
+    pack_description: 'One cotton pad',
+  });
+  const setup = document.body.querySelector('[role=dialog]')!;
+  expect(setup.textContent).toContain('Cotton pads');
+  expect([...setup.querySelectorAll('input')].some((input) => input.value === 'One cotton pad')).toBe(true);
+  expect(container.textContent).toContain('item code COT');
 });
 
 it('locks the item identity list with a recorded reason and disables future uploads', async () => {
