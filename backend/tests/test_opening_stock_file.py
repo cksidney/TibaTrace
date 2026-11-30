@@ -5,18 +5,74 @@ from datetime import timedelta
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.utils import timezone
 from tests.test_pos_retail_transactions import world  # noqa: F401
 
 from apps.inventory.models import InventoryBalance, InventoryLedgerEntry, InventoryLocation
 from apps.medicines.government_catalogue import SOURCE_NAME
 from apps.medicines.models import CommercialSKU, Medicine, TenantCatalogueProduct
+from apps.medicines.national_matching import candidate_cache_key
 from apps.medicines.onboarding_models import LegacyCatalogueImport, LegacyCatalogueItem
+from apps.medicines.tasks import match_tenant_national_catalogue
 from apps.pricing.models import PriceBookVersion
 from apps.pricing.versioning import PriceBookVersionService
+from apps.tenancy.models import Tenant
 from apps.workflows.models import DomainEvent
 
 URL = "/api/medicines/initial-setup/opening-file/"
+
+
+def test_background_reconciles_reviewed_identifiers_and_suggests_name_matches(client, world):
+    tenant, operator = (world[key] for key in ("tenant", "operator"))
+    other = Tenant.objects.create(slug="background-matching-other", name="Other tenant")
+    batch = LegacyCatalogueImport.all_objects.create(tenant=tenant, code="MATCH", source_date=timezone.localdate(), imported_by=operator)
+    foreign_batch = LegacyCatalogueImport.all_objects.create(tenant=other, code="MATCH", source_date=timezone.localdate(), imported_by=operator)
+
+    def item(code, name, review, source_batch=batch):
+        return LegacyCatalogueItem.all_objects.create(
+            tenant_id=source_batch.tenant_id, import_batch=source_batch, source_key=code, source_row=2,
+            legacy_code=code, proposed_sku_code=code, source_name=name, source_cost=0, source_price=0,
+            source_quantity=0, review=review, reviewed_by=operator if review else None,
+        )
+
+    reviewed = item("REVIEWED", "New reference", {"item_kind": "MEDICINE", "ppb_registration_number": "ppb-fresh"})
+    candidate = item("CANDIDATE", "Meloxicam 7.5mg tabs 30s", {})
+    missing_dose = item("NO-DOSE", "Meloxicam tabs", {})
+    foreign = item("FOREIGN", candidate.source_name, {}, foreign_batch)
+    for code, dosage, form, registration in (
+        ("NAT-NEW", "1 mg", "Tablet", "PPB-FRESH"),
+        ("NAT-75", "7.5 mg", "Tablet", "REG-75"),
+        ("NAT-15", "15 mg", "Tablet", "REG-15"),
+        ("NAT-CAP", "7.5 mg", "Capsule", "REG-CAP"),
+        ("NAT-XR", "7.5 mg", "Tablet, Extended Release", "REG-XR"),
+    ):
+        Medicine.all_objects.create(is_global=True, source=SOURCE_NAME, source_version="fixture", code=code,
+                                    brand_name="Meloxicam", generic_name="Meloxicam", strength=dosage,
+                                    dosage_form=form, licence_identifier=registration, status=Medicine.STATUS_INACTIVE)
+
+    assert match_tenant_national_catalogue(str(tenant.pk)) == {"linked": 1, "suggested": 1}
+    reviewed.refresh_from_db()
+    assert reviewed.review["master_catalogue_code"] == "NAT-NEW"
+    assert TenantCatalogueProduct.all_objects.get(tenant=tenant).master_medicine.code == "NAT-NEW"
+    assert reviewed.completion == {}
+    assert match_tenant_national_catalogue(str(tenant.pk))["linked"] == 0
+    assert DomainEvent.all_objects.filter(tenant=tenant, event_type="LegacyCatalogueNationalReferenceReconciled").count() == 1
+    assert not cache.get(candidate_cache_key(missing_dose)) and not cache.get(candidate_cache_key(foreign))
+    client.force_login(operator)
+    response = client.get("/api/medicines/initial-setup/", {"q": candidate.legacy_code})
+    row, = response.json()["results"]
+    assert row["updated_at"] == candidate.updated_at.isoformat() and not row["review"]
+    assert [entry["code"] for entry in row["national_candidates"]] == ["NAT-75"]
+    assert not InventoryLedgerEntry.all_objects.filter(tenant=tenant).exists()
+
+    Medicine.all_objects.create(is_global=True, code="NAT-SHARED", generic_name="Other registered product",
+                                source=SOURCE_NAME, source_version="fixture", licence_identifier="PPB-FRESH")
+    assert match_tenant_national_catalogue(str(tenant.pk))["linked"] == 0
+    reviewed.refresh_from_db()
+    assert not reviewed.review["master_catalogue_code"]
+    assert "shares this PPB" in reviewed.review["national_match_issue"]
+    assert not TenantCatalogueProduct.all_objects.filter(tenant=tenant, master_medicine__code="NAT-SHARED").exists()
 
 
 def test_starter_opening_template_leaves_branch_observations_blank(client, world):

@@ -262,6 +262,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.inventory.tasks.dispatch_expiry_maintenance",
         "schedule": 3600.0,
     },
+    "national-catalogue-matching": {
+        "task": "apps.medicines.tasks.dispatch_national_catalogue_matching",
+        "schedule": 900.0,
+    },
 }
 CELERY_TASK_ROUTES = {"apps.*": {"queue": "dawatrace-clinical"}}
 

@@ -1,7 +1,9 @@
 import csv
+import logging
 from decimal import Decimal
 from pathlib import Path
 
+from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db.models import Count, Q
@@ -11,6 +13,7 @@ from django.utils import timezone
 from django.utils.text import slugify
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
+from redis.exceptions import RedisError
 from rest_framework import serializers
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.renderers import JSONRenderer
@@ -19,6 +22,7 @@ from rest_framework.views import APIView
 
 from apps.core.tenant_context import get_current_tenant_id
 from apps.medicines.item_catalogue_control import catalogue_lock_state, set_catalogue_lock
+from apps.medicines.national_matching import candidate_cache_key
 from apps.medicines.onboarding import (
     StaleSetupReview,
     assert_setup_access,
@@ -33,6 +37,7 @@ from apps.medicines.onboarding_upload import import_item_upload, opening_stockta
 from apps.tenancy.models import Tenant
 
 STARTER_ITEM_CATALOGUE = Path(__file__).resolve().parents[1] / "data" / "tibatrace-starter-items-v1.csv"
+logger = logging.getLogger(__name__)
 
 
 class BatchInput(serializers.Serializer):
@@ -127,6 +132,13 @@ class LegacyItemList(SetupScope):
         # Positive stock first. Source row is a stable tie-breaker.
         qs = qs.order_by("-source_quantity", "source_row")
         page = Paginator(qs.select_related("import_batch"), 25).get_page(request.query_params.get("page", 1))
+        candidate_keys = {item.pk: candidate_cache_key(item) for item in page if not item.completion and
+                          not (item.review.get("master_catalogue_code") and not item.review.get("national_match_issue"))}
+        try:
+            candidates = cache.get_many(candidate_keys.values()) if candidate_keys else {}
+        except RedisError:
+            logger.warning("National catalogue suggestions cache is unavailable.")
+            candidates = {}
         imports = LegacyCatalogueImport.all_objects.filter(tenant_id=self.tenant_id(request)).annotate(item_count=Count("items", filter=~Q(items__review__discarded=True) | ~Q(items__review__has_key="discarded"))).filter(item_count__gt=0).order_by("-created_at", "id")
         return Response({"summary":summary, "count":page.paginator.count, "page":page.number,
                          "pages":page.paginator.num_pages, "can_edit":bool(self.tenant_id(request) and
@@ -144,7 +156,7 @@ class LegacyItemList(SetupScope):
                          "source_date":source_date.isoformat() if source_date else None,
                          "imports":[{"id":str(batch.pk), "code":batch.code, "source_date":batch.source_date.isoformat(),
                                      "source_filename":batch.provenance.get("source_filename", ""), "item_count":batch.item_count} for batch in imports],
-                         "results":[serialise(i) for i in page]})
+                         "results":[{**serialise(item), "national_candidates": candidates.get(candidate_keys.get(item.pk), [])} for item in page]})
 
 
 class ItemUploadInput(serializers.Serializer):

@@ -23,6 +23,25 @@ beforeEach(() => {
 });
 afterEach(() => { act(() => root.unmount()); container.remove(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
+it('shows a background catalogue suggestion and waits for the reviewer to save it', async () => {
+  const item = { ...page.results[0]!, national_candidates: [{ code: 'ET-500', brand_name: 'Example',
+    generic_name: 'Paracetamol', dosage_form: 'Tablet', strength: '500 mg', manufacturer_name: 'Example maker' }] };
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(new Response(JSON.stringify({ ...page, results: [item] }), { status: 200 }))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ ...item, review: { master_catalogue_code: 'ET-500' } }), { status: 200 }));
+  vi.stubGlobal('fetch', fetchMock);
+  await act(async () => { root.render(<LegacyItemSetup csrfToken="csrf-test" tenantId="tenant-a" />); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  act(() => [...container.querySelectorAll('button')].find((button) => button.textContent === 'Complete details')?.click());
+  const dialog = document.body.querySelector('[role=dialog]')!;
+  expect(dialog.textContent).toContain('Suggested references');
+  expect(dialog.textContent).toContain('Example maker');
+  act(() => [...dialog.querySelectorAll('button')].find((button) => button.textContent === 'Set reference for review')?.click());
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  await act(async () => { dialog.querySelector('form[aria-label="Setup details"]')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+  expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body)).review.master_catalogue_code).toBe('ET-500');
+});
+
 it('keeps imported stock separate and allows an auditable partial manager save', async () => {
   const saved = {
     ...page.results[0]!,

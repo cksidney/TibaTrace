@@ -821,6 +821,8 @@ export interface LegacySetupItem {
   readonly source_stock: { readonly page?: number; readonly file?: string; readonly raw?: Readonly<Record<string, unknown>> };
   readonly source_issues: readonly string[];
   readonly review: LegacySetupReview;
+  readonly national_candidates?: readonly Pick<GovernmentCatalogueMedicine,
+    'code' | 'generic_name' | 'brand_name' | 'dosage_form' | 'strength' | 'manufacturer_name'>[];
   readonly status: string;
   readonly missing_details: readonly string[];
   readonly updated_at: string;

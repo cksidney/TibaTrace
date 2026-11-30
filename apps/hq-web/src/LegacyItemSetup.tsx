@@ -271,7 +271,8 @@ function ItemDetails({ item, csrfToken, tenantId, onCancel, onRenamed, onSaved }
       <label>Reviewed national medicine code<input value={review.master_catalogue_code ?? ''} placeholder="Exact code from the national catalogue" maxLength={120} onChange={(e) => edit('master_catalogue_code', e.target.value)} /><small>Use the exact code to confirm a match when registration is shared.</small></label>
       <label>PPB product registration number<input value={review.ppb_registration_number ?? ''} maxLength={160} onChange={(e) => edit('ppb_registration_number', e.target.value)} /><small>Copy it from the medicine pack. A unique national match links automatically on save.</small></label>
       <label>Actual manufacturer barcode (optional)<input value={review.barcode ?? ''} maxLength={100} onChange={(e) => edit('barcode', e.target.value)} /><small>Leave blank if none. Name and internal code lookup can be used after activation.</small></label>
-    </div><ReferenceSearch sourceName={item.source_name} onChoose={(code) => edit('master_catalogue_code', code)} /><div className="legacy-batches"><h4>Actual opening-stock batches</h4><p>Split the physical count by batch. Quantities are in the confirmed sales unit. Do not copy a guessed batch number or expiry.</p>
+    </div><ReferenceSearch sourceName={savedName} candidates={item.national_candidates}
+      onChoose={(code) => edit('master_catalogue_code', code)} /><div className="legacy-batches"><h4>Actual opening-stock batches</h4><p>Split the physical count by batch. Quantities are in the confirmed sales unit. Do not copy a guessed batch number or expiry.</p>
       {batches.map((batch, index) => <div className="legacy-batch" key={index}>
         <label>Batch number<input required maxLength={120} value={batch.batch_number} onChange={(e) => setReview((r) => ({ ...r, batches: batches.map((b, i) => i === index ? { ...b, batch_number: e.target.value } : b) }))} /></label>
         <label>Expiry date<input required type="date" value={batch.expiry_date} onChange={(e) => setReview((r) => ({ ...r, batches: batches.map((b, i) => i === index ? { ...b, expiry_date: e.target.value } : b) }))} /></label>
@@ -284,7 +285,11 @@ function ItemDetails({ item, csrfToken, tenantId, onCancel, onRenamed, onSaved }
     </fieldset></form></section></IntakeModal>;
 }
 
-function ReferenceSearch({ sourceName, onChoose }: { readonly sourceName: string; readonly onChoose: (code: string) => void }) {
+function ReferenceSearch({ sourceName, candidates, onChoose }: {
+  readonly sourceName: string;
+  readonly candidates?: LegacySetupItem['national_candidates'];
+  readonly onChoose: (code: string) => void;
+}) {
   const [query, setQuery] = useState(sourceName.split(/\s+/)[0] ?? '');
   const [rows, setRows] = useState<readonly GovernmentCatalogueMedicine[] | null>(null);
   const [total, setTotal] = useState(0);
@@ -297,8 +302,12 @@ function ReferenceSearch({ sourceName, onChoose }: { readonly sourceName: string
     catch (err: unknown) { setError(err instanceof Error ? err.message : 'Could not search the national catalogue.'); }
     finally { setBusy(false); }
   };
-  return <div className="legacy-reference"><h4>Find a national reference</h4><p>Search by brand, generic name or exact eTCD code. Compare strength, form and manufacturer against the actual pack. These are reference candidates, not proof of licence status or automatic product matches.</p>
+  const shown = rows ?? candidates ?? [];
+  return <div className="legacy-reference"><h4>Find a national reference</h4><p>Compare the brand, strength, form and manufacturer against the actual pack before confirming a reference.</p>
     <div className="legacy-tools"><label>Reference search<input type="search" value={query} onChange={(e) => setQuery(e.target.value)} /></label><button type="button" className="secondary-button" disabled={busy || !query.trim()} onClick={() => { void find(); }}>{busy ? 'Searching…' : 'Search references'}</button></div>
-    {error && <p role="alert" className="legacy-error">{error}</p>}{rows && <><p>{total} reference candidate(s). {total > rows.length ? 'First 25 shown; narrow the search.' : ''}</p><div className="table-scroll"><table><thead><tr><th>Reference</th><th>Generic / brand</th><th>Strength / form</th><th>Manufacturer</th><th>Action</th></tr></thead><tbody>{rows.map((r) => <tr key={r.id}><td>{r.code}</td><td>{r.generic_name}<small className="legacy-code">{r.brand_name}</small></td><td>{r.strength} · {r.dosage_form}</td><td>{r.manufacturer_name || 'Not supplied'}</td><td><button type="button" className="secondary-button" onClick={() => onChoose(r.code)}>Set reference for review</button></td></tr>)}</tbody></table></div></>}
+    {error && <p role="alert" className="legacy-error">{error}</p>}
+    {rows ? <p>{total} reference candidate(s). {total > rows.length ? 'First 25 shown. Narrow the search to see others.' : ''}</p>
+      : shown.length > 0 && <h5>Suggested references</h5>}
+    {shown.length > 0 && <div className="table-scroll"><table><thead><tr><th>Reference</th><th>Generic / brand</th><th>Strength / form</th><th>Manufacturer</th><th>Action</th></tr></thead><tbody>{shown.map((r) => <tr key={r.code}><td>{r.code}</td><td>{r.generic_name}<small className="legacy-code">{r.brand_name}</small></td><td>{r.strength} · {r.dosage_form}</td><td>{r.manufacturer_name || 'Not supplied'}</td><td><button type="button" className="secondary-button" onClick={() => onChoose(r.code)}>Set reference for review</button></td></tr>)}</tbody></table></div>}
   </div>;
 }
