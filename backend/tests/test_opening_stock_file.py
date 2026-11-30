@@ -14,6 +14,7 @@ from apps.medicines.government_catalogue import SOURCE_NAME
 from apps.medicines.models import CommercialSKU, Medicine, TenantCatalogueProduct
 from apps.medicines.national_matching import candidate_cache_key
 from apps.medicines.onboarding_models import LegacyCatalogueImport, LegacyCatalogueItem
+from apps.medicines.opening_file import opening_file_csv
 from apps.medicines.tasks import match_tenant_national_catalogue
 from apps.pricing.models import PriceBookVersion
 from apps.pricing.versioning import PriceBookVersionService
@@ -86,6 +87,23 @@ def test_starter_opening_template_leaves_branch_observations_blank(client, world
     fields = ("acquisition_cost", "selling_price", "counted_on", "counted_quantity", "batch_number", "expiry_date",
               "tax_category", "national_medicine_code", "ppb_registration_number", "governed_sku_code")
     assert all(row["item_name"] and all(not row[field] for field in fields) for row in rows)
+
+
+def test_opening_export_preserves_fractional_counts_without_padding():
+    from types import SimpleNamespace
+
+    today = timezone.localdate().isoformat()
+    expiry = (timezone.localdate() + timedelta(days=30)).isoformat()
+    item = SimpleNamespace(legacy_code="RX", display_name="Example", updated_at=timezone.now(), review={
+        "counted_on": today,
+        "batches": [{"batch_number": "FIRST", "expiry_date": expiry, "quantity": "50.0000"},
+                    {"batch_number": "SECOND", "expiry_date": expiry, "quantity": "0.1250"}],
+    })
+    rows = list(csv.DictReader(io.StringIO(opening_file_csv([item]).lstrip("\ufeff"))))
+    assert [row["counted_quantity"] for row in rows] == ["50", "0.125"]
+    item.review = {"counted_on": today, "counted_quantity": "0.0000"}
+    row, = csv.DictReader(io.StringIO(opening_file_csv([item]).lstrip("\ufeff")))
+    assert row["counted_quantity"] == "0"
 
 
 def test_exact_registration_links_pending_medicine_without_activating_stock(client, world):

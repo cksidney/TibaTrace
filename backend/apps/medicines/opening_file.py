@@ -17,7 +17,7 @@ from apps.medicines.models import CommercialSKU, Medicine
 from apps.medicines.onboarding import StaleSetupReview, missing_details, save_review
 from apps.medicines.onboarding_completion import _require, _storage, release_opening_setup, stage_opening_setup
 from apps.medicines.onboarding_models import LegacyCatalogueImport, LegacyCatalogueItem, TenantItemCatalogueControl
-from apps.medicines.onboarding_upload import spreadsheet_literal
+from apps.medicines.onboarding_upload import _decimal, spreadsheet_literal
 from apps.pos_shift.business_days import require_branch_access
 from apps.tenancy.models import Tenant
 from apps.workflows.service import emit_event
@@ -66,10 +66,10 @@ def opening_file_csv(items=(), *, starter_rows=()):
                 for batch in batches:
                     writer.writerow({key: spreadsheet_literal(value) for key, value in existing.items()} | {
                         "batch_number": spreadsheet_literal(batch["batch_number"]),
-                        "expiry_date": batch["expiry_date"], "counted_quantity": batch["quantity"],
+                        "expiry_date": batch["expiry_date"], "counted_quantity": _decimal(batch["quantity"], allow_negative=False),
                     })
                 continue
-            existing["counted_quantity"] = review.get("counted_quantity", "")
+            existing["counted_quantity"] = _decimal(review.get("counted_quantity"), allow_negative=False)
         writer.writerow({key: spreadsheet_literal(value) for key, value in existing.items()})
     return "\ufeff" + stream.getvalue()
 
@@ -104,7 +104,6 @@ def _group_rows(rows):
 def _review_for(entries, item, branch_id, location_id):
     """Capture supplied fields and preserve saved values when a cell is blank."""
     from apps.medicines.api.onboarding import ReviewInput
-    from apps.medicines.onboarding_upload import _decimal
 
     review = dict(item.review) if item else {}
     original_unit = review.get("sales_unit")

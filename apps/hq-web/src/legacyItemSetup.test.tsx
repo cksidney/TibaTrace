@@ -25,7 +25,8 @@ afterEach(() => { act(() => root.unmount()); container.remove(); vi.useRealTimer
 
 it('shows a background catalogue suggestion and waits for the reviewer to save it', async () => {
   const item = { ...page.results[0]!, national_candidates: [{ code: 'ET-500', brand_name: 'Example',
-    generic_name: 'Paracetamol', dosage_form: 'Tablet', strength: '500 mg', manufacturer_name: 'Example maker' }] };
+    generic_name: 'Paracetamol', dosage_form: 'Tablet', strength: '500 mg', manufacturer_name: 'Example maker' }],
+    review: { counted_quantity: '50.0000', batches: [{ batch_number: 'B1', expiry_date: '2027-01-01', quantity: '2.5000' }] } };
   const fetchMock = vi.fn()
     .mockResolvedValueOnce(new Response(JSON.stringify({ ...page, results: [item] }), { status: 200 }))
     .mockResolvedValueOnce(new Response(JSON.stringify({ ...item, review: { master_catalogue_code: 'ET-500' } }), { status: 200 }));
@@ -36,6 +37,7 @@ it('shows a background catalogue suggestion and waits for the reviewer to save i
   const dialog = document.body.querySelector('[role=dialog]')!;
   expect(dialog.textContent).toContain('Suggested references');
   expect(dialog.textContent).toContain('Example maker');
+  expect([...dialog.querySelectorAll('input[type="number"]')].map((input) => (input as HTMLInputElement).value)).toEqual(expect.arrayContaining(['50', '2.5']));
   act(() => [...dialog.querySelectorAll('button')].find((button) => button.textContent === 'Set reference for review')?.click());
   expect(fetchMock).toHaveBeenCalledTimes(1);
   await act(async () => { dialog.querySelector('form[aria-label="Setup details"]')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });

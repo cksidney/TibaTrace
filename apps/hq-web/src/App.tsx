@@ -2,6 +2,7 @@ import { MfaSecurity } from './MfaSecurity.js';
 import { createPortal } from 'react-dom';
 import { InventoryOperations } from './InventoryOperations.js';
 import { CountSheetUpload } from './CountSheetUpload.js';
+import { formatStockQuantity } from './stockQuantity.js';
 import { downloadInventoryCountTemplate, downloadStocktakeReport, loadStocktakeAccess } from './api.js';
 import { decideStockTransfer } from './api.js';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -2118,10 +2119,10 @@ export function StocktakeRegister({
                       <tr key={count.id}>
                         <td>{count.location_name}</td>
                         <td><strong>{count.sku_name || count.sku_code}</strong><small className="row-detail">{count.sku_code} · {count.batch_number || 'No batch'}</small></td>
-                        {showVariances && <td>{count.expected_quantity ?? '—'}</td>}
-                        <td>{count.counted_quantity ?? '—'}{count.unit ? ` ${count.unit}` : ''}</td>
-                        {showVariances && <td><strong>{count.voided ? '—' : count.variance ?? '—'}</strong></td>}
-                        <td><small>{count.voided ? `Voided: ${count.void_reason}` : count.reason || '—'}{count.recount ? ` · first ${count.first_count}, recount ${count.recount}` : ''}</small></td>
+                        {showVariances && <td>{formatStockQuantity(count.expected_quantity) || '—'}</td>}
+                        <td>{formatStockQuantity(count.counted_quantity) || '—'}{count.unit ? ` ${count.unit}` : ''}</td>
+                        {showVariances && <td><strong>{count.voided ? '—' : formatStockQuantity(count.variance) || '—'}</strong></td>}
+                        <td><small>{count.voided ? `Voided: ${count.void_reason}` : count.reason || '—'}{count.recount != null ? ` · first ${formatStockQuantity(count.first_count)}, recount ${formatStockQuantity(count.recount)}` : ''}</small></td>
                         {actions.includes('COUNT') && <td>{!count.voided && count.updated_at ? <><button className="secondary-button" type="button" onClick={() => { setException({ session, action: 'recount', countId: count.id }); setRecountQuantity(''); setExceptionReason(''); }}>Recount</button><button className="secondary-button" type="button" onClick={() => { setException({ session, action: 'void-count', countId: count.id }); setExceptionReason(''); }}>Void count</button></> : null}</td>}
                       </tr>
                     ))}</tbody>
@@ -2155,7 +2156,7 @@ export function StocktakeRegister({
       )}
       {uploadSession && <CountSheetUpload path={`/api/inventory/stocktakes/${uploadSession.id}/upload-counts/`} csrfToken={csrfToken} tenantId={tenantId} onClose={() => setUploadSession(null)} onSaved={() => { setUploadSession(null); void onChanged('Physical counts recorded. Independent approval is required to post variances.'); }} />}
       {exception && createPortal(<IntakeModal title={exception.action === 'post' ? 'Approve and post stocktake' : titleCase(exception.action.replaceAll('-', ' '))} busy={Boolean(busySession)} onClose={() => setException(null)}><p className="panel-note">{exception.action === 'post' ? 'Approval posts the reviewed variances to the stock ledger.' : 'Original observations remain auditable. Recounts require a fresh physical observation.'}</p><form onSubmit={(event) => void saveException(event)}><fieldset disabled={Boolean(busySession)} style={{ border: 0 }}>
-        {exception.action === 'recount' && <label className="business-field">New physical count<input required type="number" min="0" step="0.0001" value={recountQuantity} onChange={(event) => setRecountQuantity(event.target.value)} /></label>}
+        {exception.action === 'recount' && <label className="business-field">New physical count<input required type="number" min="0" step="0.0001" value={recountQuantity} onChange={(event) => setRecountQuantity(event.target.value)} onBlur={() => setRecountQuantity(formatStockQuantity)} /></label>}
         <label className="business-field">Required reason / evidence<textarea required maxLength={1000} value={exceptionReason} onChange={(event) => setExceptionReason(event.target.value)} /></label>
         {error && <p className="business-dialog-error" role="alert">{error}</p>}<footer><button className="secondary-button" type="button" onClick={() => setException(null)}>Close</button><button className="primary-button" type="submit">{exception.action === 'post' ? 'Post reviewed variances' : 'Record decision'}</button></footer>
       </fieldset></form></IntakeModal>, document.body)}
@@ -2309,7 +2310,7 @@ function RecordStocktakeCountDialog({
             <label className="business-field"><span>Location</span><select onChange={(event) => setLocationId(event.target.value)} required value={locationId}>{allowedLocations.map((location) => <option key={location.id} value={location.id}>{location.name}</option>)}</select></label>
             <label className="business-field"><span>SKU</span><select onChange={(event) => { setSkuId(event.target.value); setBatchId(''); }} required value={skuId}><option value="">Select SKU</option>{skus.filter((sku) => sku.product_kind !== 'SERVICE').map((sku) => <option key={sku.id} value={sku.id}>{sku.sku_code} · {sku.display_name}{sku.status !== 'ACTIVE' ? ` (${titleCase(sku.status)})` : ''}</option>)}</select></label>
             <label className="business-field"><span>Batch</span><select required={selectedSku?.batch_tracking_required} onChange={(event) => setBatchId(event.target.value)} value={batchId}><option value="">{selectedSku?.batch_tracking_required ? 'Select actual batch' : 'No batch / untracked stock'}</option>{skuBatches.map((batch) => <option key={batch.id} value={batch.id}>{batch.manufacturer_batch_number}{batch.expiry_date ? ` · expires ${batch.expiry_date}` : ''}</option>)}</select></label>
-            <label className="business-field"><span>Counted quantity{stockUnit ? ` (${stockUnit})` : ''}</span><input min="0" onChange={(event) => setQuantity(event.target.value)} required step="0.0001" type="number" value={quantity} /></label>
+            <label className="business-field"><span>Counted quantity{stockUnit ? ` (${stockUnit})` : ''}</span><input min="0" onChange={(event) => setQuantity(event.target.value)} onBlur={() => setQuantity(formatStockQuantity)} required step="0.0001" type="number" value={quantity} /></label>
             <label className="business-field stocktake-reference-field"><span>Count note / reason</span><input maxLength={1000} onChange={(event) => setReason(event.target.value)} placeholder="Optional explanation for a variance" value={reason} /></label>
           </div>
           {alreadyCounted ? <p className="inline-alert" role="status">This SKU and batch already have a count at this location. Select another item or batch.</p> : <p className="business-dialog-confirm"><Icon name="shield" /> Record each SKU and batch separately at every selected location. Posting requires a different authorized user from the opener and counters.</p>}

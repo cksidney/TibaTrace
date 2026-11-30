@@ -19,21 +19,23 @@ it('keeps count entry blind and requires a recorded decision to post the reviewe
     actions: ['COUNT', 'SUBMIT', 'CANCEL'],
     completeness: { snapshot_available: true, required_lines: 1, counted_lines: 1, missing_lines: [], unconfirmed_empty_location_ids: [], complete: true },
     counts: [{ id: 'line', location: 'store', location_name: 'Store', sku: 'sku', sku_code: 'ITEM-1', sku_name: 'Gauze',
-      batch: null, batch_number: null, expected_quantity: null, counted_quantity: '4', variance: null, reason: '', counter: '1', timestamp: null }],
+      batch: null, batch_number: null, expected_quantity: null, counted_quantity: '4.0000', variance: null, reason: '', counter: '1', timestamp: null }],
   };
   const render = (value: HQStocktakeSession) => root.render(<StocktakeRegister batches={[]} canManage csrfToken="csrf" locations={[]} onChanged={saved} sessions={[value]} skus={[]} tenantId="tenant-a" />);
   const button = (label: string) => [...document.body.querySelectorAll('button')].find((item) => item.textContent === label);
   try {
     await act(async () => render(session));
     expect(container.querySelector('thead')?.textContent).not.toContain('Expected');
+    expect([...container.querySelectorAll('tbody td')].map((cell) => cell.textContent)).toContain('4');
     expect(button('Approve and post')).toBeUndefined();
     await act(async () => button('Submit for review')?.click());
     expect(fetch).toHaveBeenCalledWith('/api/inventory/stocktakes/count-1/submit-review/', expect.anything());
 
     const reviewing: HQStocktakeSession = { ...session, status: 'REVIEW', actions: ['RETURN', 'CANCEL'],
-      counts: [{ ...session.counts[0]!, expected_quantity: '5', variance: '-1' }] };
+      counts: [{ ...session.counts[0]!, expected_quantity: '5.0000', counted_quantity: '4.1250', variance: '-0.8750', first_count: '4.0000', recount: '4.1250' }] };
     await act(async () => render(reviewing));
     expect(container.querySelector('thead')?.textContent).toContain('Expected');
+    expect([...container.querySelectorAll('tbody td')].map((cell) => cell.textContent)).toEqual(expect.arrayContaining(['5', '4.125', '-0.875', '— · first 4, recount 4.125']));
     expect(button('Record physical count')).toBeUndefined();
     expect(button('Approve and post')).toBeUndefined();
     await act(async () => render({ ...reviewing, actions: ['RETURN', 'POST'] }));

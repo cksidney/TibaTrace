@@ -10,6 +10,7 @@ import { LegacySetupCompletion } from './LegacySetupCompletion.js';
 import { CountSheetUpload } from './CountSheetUpload.js';
 import { TenantItemUploadDialog } from './TenantItemUploadDialog.js';
 import { OpeningStockFileDialog } from './OpeningStockFileDialog.js';
+import { formatStockQuantity } from './stockQuantity.js';
 
 const labels: Record<string, string> = { AWAITING_MANAGER: 'Awaiting manager', IN_PROGRESS: 'In progress', DETAILS_COMPLETE: 'Details complete', EXCLUDED: 'Excluded' };
 
@@ -133,7 +134,7 @@ export function LegacyItemSetup({ csrfToken, tenantId = '' }: { readonly csrfTok
     {!data?.can_edit && data && <p className="legacy-explainer">Read-only. A tenant administrator with inventory management access can complete these details.</p>}
     {data && data.summary.total > 0 && <><div className="table-scroll" aria-busy={loading}><table><thead><tr><th>Item / source code</th><th>Source unit</th><th>Source quantity</th><th>Cost / selling price (KES)</th><th>Setup status</th><th>Action</th></tr></thead><tbody>
       {data.results.map((item) => <tr key={item.id}><td><strong>{item.display_name ?? item.source_name}</strong><small className="legacy-code">Legacy: {item.legacy_code || 'missing'} · Proposed: {item.proposed_sku_code}</small></td>
-        <td>{item.source_uom || 'Not supplied'}</td><td>{sourceValue(item, 'source_quantity', item.source_quantity)}</td><td>{sourceValue(item, 'cost_price', item.source_cost)} / {sourceValue(item, 'selling_price', item.source_price)}</td>
+        <td>{item.source_uom || 'Not supplied'}</td><td>{sourceValue(item, 'source_quantity', formatStockQuantity(item.source_quantity))}</td><td>{sourceValue(item, 'cost_price', item.source_cost)} / {sourceValue(item, 'selling_price', item.source_price)}</td>
         <td>
           <span className="status-badge status-warning">{item.completion?.phase || labels[item.status] || item.status}</span>
           {item.completion?.sku_code && <small className="legacy-code">{item.completion.sku_code}</small>}
@@ -201,9 +202,13 @@ function ItemDetails({ item, csrfToken, tenantId, onCancel, onRenamed, onSaved }
     const sourceBarcode = source?.barcode ?? '';
     const confirmedBarcodeCandidate = sourceBarcode && sourceCode
       && sourceBarcode.trim().toLowerCase() === sourceCode.trim().toLowerCase() ? '' : sourceBarcode;
-    return source ? { item_kind: source.item_kind ?? '', sales_unit: item.source_uom,
+    const existing = source ? { item_kind: source.item_kind ?? '', sales_unit: item.source_uom,
       pack_description: source.pack_description ?? '', tax_category: source.tax_category ?? '',
       barcode: confirmedBarcodeCandidate, master_catalogue_code: source.master_catalogue_code ?? '', ...item.review } : item.review;
+    return { ...existing,
+      ...(existing.counted_quantity != null ? { counted_quantity: formatStockQuantity(existing.counted_quantity) } : {}),
+      ...(existing.batches ? { batches: existing.batches.map((batch) => ({ ...batch, quantity: formatStockQuantity(batch.quantity) })) } : {}),
+    };
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -266,7 +271,7 @@ function ItemDetails({ item, csrfToken, tenantId, onCancel, onRenamed, onSaved }
       <label>Confirmed selling price (KES per sales unit)<input type="number" min="0" step="0.0001" value={review.confirmed_price ?? ''} placeholder={`Source: ${sourceValue(item, 'selling_price', item.source_price)}`} onChange={(e) => edit('confirmed_price', e.target.value)} /></label>
       <label>Verified acquisition cost (KES per sales unit)<input required={review.item_kind !== 'SERVICE'} type="number" min="0" step="0.0001" value={review.confirmed_cost ?? ''} placeholder={`Source: ${sourceValue(item, 'cost_price', item.source_cost)}`} onChange={(e) => edit('confirmed_cost', e.target.value)} /></label>
       <label>Tax treatment<select value={review.tax_category ?? ''} onChange={(e) => edit('tax_category', e.target.value)}><option value="">Needs confirmation</option><option value="STANDARD">Standard rated</option><option value="ZERO_RATED">Zero rated</option><option value="EXEMPT">Exempt</option></select></label>
-      <label>Current physical count (sales units)<input type="number" min="0" step="0.0001" value={review.counted_quantity ?? ''} placeholder="Enter today’s observed quantity" onChange={(e) => edit('counted_quantity', e.target.value)} /></label>
+      <label>Current physical count (sales units)<input type="number" min="0" step="0.0001" value={review.counted_quantity ?? ''} placeholder="Enter today’s observed quantity" onChange={(e) => edit('counted_quantity', e.target.value)} onBlur={(e) => edit('counted_quantity', formatStockQuantity(e.currentTarget.value))} /></label>
       <label>Physical count date<input type="date" value={review.counted_on ?? ''} onChange={(e) => edit('counted_on', e.target.value)} /><small>Reconfirm the physical count on the day you stage opening setup.</small></label>
       <label>Reviewed national medicine code<input value={review.master_catalogue_code ?? ''} placeholder="Exact code from the national catalogue" maxLength={120} onChange={(e) => edit('master_catalogue_code', e.target.value)} /><small>Use the exact code to confirm a match when registration is shared.</small></label>
       <label>PPB product registration number<input value={review.ppb_registration_number ?? ''} maxLength={160} onChange={(e) => edit('ppb_registration_number', e.target.value)} /><small>Copy it from the medicine pack. A unique national match links automatically on save.</small></label>
@@ -276,7 +281,10 @@ function ItemDetails({ item, csrfToken, tenantId, onCancel, onRenamed, onSaved }
       {batches.map((batch, index) => <div className="legacy-batch" key={index}>
         <label>Batch number<input required maxLength={120} value={batch.batch_number} onChange={(e) => setReview((r) => ({ ...r, batches: batches.map((b, i) => i === index ? { ...b, batch_number: e.target.value } : b) }))} /></label>
         <label>Expiry date<input required type="date" value={batch.expiry_date} onChange={(e) => setReview((r) => ({ ...r, batches: batches.map((b, i) => i === index ? { ...b, expiry_date: e.target.value } : b) }))} /></label>
-        <label>Quantity<input required type="number" min="0.0001" step="0.0001" value={batch.quantity} onChange={(e) => setReview((r) => ({ ...r, batches: batches.map((b, i) => i === index ? { ...b, quantity: e.target.value } : b) }))} /></label>
+        <label>Quantity<input required type="number" min="0.0001" step="0.0001" value={batch.quantity} onChange={(e) => {
+          const quantity = e.currentTarget.value;
+          setReview((r) => ({ ...r, batches: (r.batches ?? []).map((b, i) => i === index ? { ...b, quantity } : b) }));
+        }} onBlur={() => setReview((r) => ({ ...r, batches: (r.batches ?? []).map((b, i) => i === index ? { ...b, quantity: formatStockQuantity(b.quantity) } : b) }))} /></label>
         <button type="button" className="secondary-button" aria-label={`Remove batch ${index + 1}`} onClick={() => setReview((r) => ({ ...r, batches: batches.filter((_, i) => i !== index) }))}>Remove</button></div>)}
       <button type="button" className="secondary-button" onClick={() => setReview((r) => ({ ...r, batches: [...batches, { batch_number: '', expiry_date: '', quantity: '' }] }))}>Add batch</button>
     </div><label className="legacy-notes">Manager notes<textarea rows={3} maxLength={4000} value={review.notes ?? ''} onChange={(e) => edit('notes', e.target.value)} /></label>

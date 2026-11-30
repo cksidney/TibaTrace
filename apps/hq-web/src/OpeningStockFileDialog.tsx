@@ -4,6 +4,7 @@ import { downloadOpeningFileTemplate, loadInventoryLocations, runOpeningStockFil
 import type { HQInventoryLocationItem, OpeningStockResult } from './api.js';
 import { downloadCsvRows, parseCsvForImport } from './bulkCsv.js';
 import { IntakeModal } from './IntakeModal.js';
+import { formatStockQuantity } from './stockQuantity.js';
 
 const statuses: Record<string, string> = {
   STAGED: 'Price draft and quarantine', PRICE_REVIEW: 'Price draft', PENDING: 'Saved for follow-up',
@@ -148,8 +149,8 @@ export function OpeningStockFileDialog({ mode, csrfToken, tenantId, onClose, onA
               {row.row ? `Row ${row.row} · ` : ''}{row.code}{row.name && <small className="legacy-code">{row.name}</small>}
             </td>
             <td>{releasing && !result.dry_run && row.status === 'READY' ? 'Released' : statuses[row.status] ?? row.status}</td>
-            <td>{releasing && <div>{row.counted_quantity} {row.sales_unit}{row.batches?.map((batch) =>
-              <small className="legacy-code" key={batch.batch_number}>{batch.batch_number} · {batch.quantity} · expires {batch.expiry_date}</small>)}</div>}
+            <td>{releasing && <div>{formatStockQuantity(row.counted_quantity)} {row.sales_unit}{row.batches?.map((batch) =>
+              <small className="legacy-code" key={batch.batch_number}>{batch.batch_number} · {formatStockQuantity(batch.quantity)} · expires {batch.expiry_date}</small>)}</div>}
               {row.national_medicine_code && <small className="legacy-code">National reference · {row.national_medicine_code}</small>}
               {row.issues.map((issue) => <small className="legacy-code" key={issue}>{issue}</small>)}
             </td>
