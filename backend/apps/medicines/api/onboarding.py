@@ -1,3 +1,4 @@
+import csv
 from decimal import Decimal
 from pathlib import Path
 
@@ -50,6 +51,7 @@ class ReviewInput(serializers.Serializer):
     counted_on = serializers.DateField(required=False, allow_null=True)
     tax_category = serializers.ChoiceField(choices=["", "STANDARD", "ZERO_RATED", "EXEMPT"], default="", allow_blank=True)
     master_catalogue_code = serializers.CharField(max_length=120, default="", allow_blank=True)
+    ppb_registration_number = serializers.CharField(max_length=160, required=False, allow_blank=True)
     barcode = serializers.CharField(max_length=100, default="", allow_blank=True)
     notes = serializers.CharField(max_length=4000, default="", allow_blank=True)
     excluded = serializers.BooleanField(default=False)
@@ -413,11 +415,17 @@ class OpeningStockFileTemplate(CsvSetupDownload):
         items = self.scoped(request).filter(completion={}).filter(
             ~Q(review__has_key="excluded") | Q(review__excluded=False),
         )
-        content = opening_file_csv(
-            items.order_by("source_name", "id").iterator() if request.query_params.get("prefill") == "true" else (),
-        )
+        starter = request.query_params.get("source") == "starter"
+        if starter:
+            with STARTER_ITEM_CATALOGUE.open(encoding="utf-8-sig", newline="") as source:
+                content = opening_file_csv(starter_rows=csv.DictReader(source))
+        else:
+            content = opening_file_csv(
+                items.order_by("source_name", "id").iterator() if request.query_params.get("prefill") == "true" else (),
+            )
         response = HttpResponse(content, content_type="text/csv; charset=utf-8")
-        response["Content-Disposition"] = 'attachment; filename="tibatrace-opening-stock-upload.csv"'
+        filename = "tibatrace-starter-opening-stock.csv" if starter else "tibatrace-opening-stock-upload.csv"
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
         response["Cache-Control"] = "private, no-store"
         return response
 

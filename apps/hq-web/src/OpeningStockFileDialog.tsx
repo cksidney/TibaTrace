@@ -47,9 +47,9 @@ export function OpeningStockFileDialog({ mode, csrfToken, tenantId, onClose, onA
   const quarantineOptions = locations.filter((place) => place.branch === branch && place.quarantine_capability);
   const saleableOptions = locations.filter((place) => place.branch === branch && ['STORE', 'PHARMACY', 'DISPENSARY'].includes(place.location_type) && !place.quarantine_capability && !place.returns_capability);
   const resetPreview = () => { setConfirmed(false); setSelected([]); setResult(null); };
-  const download = async (prefill: boolean) => {
+  const download = async (source: 'blank' | 'pending' | 'starter') => {
     setBusy(true); setError('');
-    try { await downloadOpeningFileTemplate(tenantId, prefill); }
+    try { await downloadOpeningFileTemplate(tenantId, source); }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not download the template.'); }
     finally { setBusy(false); }
   };
@@ -92,9 +92,11 @@ export function OpeningStockFileDialog({ mode, csrfToken, tenantId, onClose, onA
   return <IntakeModal title={releasing ? 'Review and release opening stock' : 'Upload items and verified opening stock'} busy={busy} onClose={onClose}>
     {!releasing && <>
       <p>Use one CSV for the branch. Use a separate row for each medicine batch, repeating the item code. Enter the actual count, including a verified zero, in the selling unit. Leave unknown values blank. Dates use YYYY-MM-DD.</p>
+      <p>The starter template includes the shared item list. Keep only the products you carry, up to 5,000 rows per upload. Use the pending template for items already entered. An exact national medicine code or a unique PPB registration number links a medicine to the national reference.</p>
       <div className="legacy-heading-actions">
-        <button className="secondary-button" disabled={busy} type="button" onClick={() => void download(false)}>Download blank template</button>
-        <button className="secondary-button" disabled={busy} type="button" onClick={() => void download(true)}>Download with pending items</button>
+        <button className="secondary-button" disabled={busy} type="button" onClick={() => void download('blank')}>Download blank template</button>
+        <button className="secondary-button" disabled={busy} type="button" onClick={() => void download('pending')}>Download with pending items</button>
+        <button className="secondary-button" disabled={busy} type="button" onClick={() => void download('starter')}>Download with starter items</button>
       </div>
     </>}
     {releasing && <p>Select the quarantine and saleable locations. Review the eligible items and their batch evidence before confirming the inspection. Items with outstanding approvals remain in quarantine.</p>}
@@ -148,6 +150,7 @@ export function OpeningStockFileDialog({ mode, csrfToken, tenantId, onClose, onA
             <td>{releasing && !result.dry_run && row.status === 'READY' ? 'Released' : statuses[row.status] ?? row.status}</td>
             <td>{releasing && <div>{row.counted_quantity} {row.sales_unit}{row.batches?.map((batch) =>
               <small className="legacy-code" key={batch.batch_number}>{batch.batch_number} · {batch.quantity} · expires {batch.expiry_date}</small>)}</div>}
+              {row.national_medicine_code && <small className="legacy-code">National reference · {row.national_medicine_code}</small>}
               {row.issues.map((issue) => <small className="legacy-code" key={issue}>{issue}</small>)}
             </td>
           </tr>)}</tbody>

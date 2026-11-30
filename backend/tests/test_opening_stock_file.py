@@ -1,4 +1,6 @@
 # ruff: noqa: F811
+import csv
+import io
 from datetime import timedelta
 from decimal import Decimal
 
@@ -7,13 +9,72 @@ from django.utils import timezone
 from tests.test_pos_retail_transactions import world  # noqa: F401
 
 from apps.inventory.models import InventoryBalance, InventoryLedgerEntry, InventoryLocation
-from apps.medicines.models import CommercialSKU, Medicine
+from apps.medicines.government_catalogue import SOURCE_NAME
+from apps.medicines.models import CommercialSKU, Medicine, TenantCatalogueProduct
 from apps.medicines.onboarding_models import LegacyCatalogueImport, LegacyCatalogueItem
 from apps.pricing.models import PriceBookVersion
 from apps.pricing.versioning import PriceBookVersionService
 from apps.workflows.models import DomainEvent
 
 URL = "/api/medicines/initial-setup/opening-file/"
+
+
+def test_starter_opening_template_leaves_branch_observations_blank(client, world):
+    client.force_login(world["operator"])
+    response = client.get(f"{URL}template/", {"source": "starter"})
+    assert response.status_code == 200
+    assert response["Content-Disposition"] == 'attachment; filename="tibatrace-starter-opening-stock.csv"'
+    rows = list(csv.DictReader(io.StringIO(response.content.decode("utf-8-sig"))))
+    assert len(rows) == 13162
+    assert len({row["item_code"] for row in rows}) == len(rows)
+    fields = ("acquisition_cost", "selling_price", "counted_on", "counted_quantity", "batch_number", "expiry_date",
+              "tax_category", "national_medicine_code", "ppb_registration_number", "governed_sku_code")
+    assert all(row["item_name"] and all(not row[field] for field in fields) for row in rows)
+
+
+def test_exact_registration_links_pending_medicine_without_activating_stock(client, world):
+    tenant, operator, branch = (world[key] for key in ("tenant", "operator", "branch"))
+    quarantine = InventoryLocation.all_objects.create(
+        tenant=tenant, branch=branch, location_code="NAT-Q", name="Opening quarantine",
+        location_type="QUARANTINE", quarantine_capability=True,
+    )
+    exact, shared, _ = [Medicine.all_objects.create(
+        is_global=True, code=code, generic_name="Meloxicam", licence_identifier=registration,
+        source=SOURCE_NAME, source_version="fixture", status=Medicine.STATUS_INACTIVE,
+    ) for code, registration in (("ET1", "PPB-A"), ("ET2", "PPB-B"), ("ET3", "PPB-B"))]
+    client.force_login(operator)
+    payload = {
+        "branch_id": str(branch.pk), "quarantine_location_id": str(quarantine.pk),
+        "source_filename": "national-opening.csv", "reason": "Checked actual packaging",
+        "rows": [
+            {"item_code": "RX-ONE", "item_name": "Meloxicam", "item_kind": "MEDICINE", "ppb_registration_number": "ppb-a"},
+            {"item_code": "RX-TWO", "item_name": "Meloxicam", "item_kind": "MEDICINE", "ppb_registration_number": "PPB-B"},
+            {"item_code": "RX-THREE", "item_name": "Meloxicam", "item_kind": "MEDICINE"},
+            {"item_code": "RX-FOUR", "item_name": "Meloxicam", "item_kind": "MEDICINE",
+             "national_medicine_code": shared.code, "ppb_registration_number": "PPB-A"},
+        ],
+    }
+    preview = client.post(URL, payload, content_type="application/json").json()
+    assert preview["staged"] == 0 and preview["pending"] == 4
+    assert preview["items"][0]["national_medicine_code"] == exact.code
+    assert any("shares this PPB" in issue for issue in preview["items"][1]["issues"])
+    assert "national_medicine_code" not in preview["items"][2]
+    assert any("do not match" in issue for issue in preview["items"][3]["issues"])
+    assert not TenantCatalogueProduct.all_objects.filter(tenant=tenant).exists()
+
+    response = client.post(URL, {**payload, "preview_token": preview["preview_token"]}, content_type="application/json")
+    assert response.status_code == 200, response.json()
+    first = LegacyCatalogueItem.all_objects.get(tenant=tenant, legacy_code="RX-ONE")
+    assert first.review["national_match_method"] == "PPB_REGISTRATION"
+    second = LegacyCatalogueItem.all_objects.get(tenant=tenant, legacy_code="RX-TWO")
+    review = {"item_kind": "MEDICINE", "master_catalogue_code": shared.code, "ppb_registration_number": "PPB-B"}
+    response = client.post(f"/api/medicines/initial-setup/{second.pk}/review/", {
+        "expected_updated_at": second.updated_at.isoformat(), "review": review,
+    }, content_type="application/json")
+    assert response.status_code == 200 and not response.json()["review"].get("national_match_issue")
+    assert set(TenantCatalogueProduct.all_objects.filter(tenant=tenant).values_list("master_medicine__code", flat=True)) == {exact.code, shared.code}
+    assert not InventoryLedgerEntry.all_objects.filter(location=quarantine).exists()
+    assert not CommercialSKU.all_objects.filter(tenant=tenant, sku_code__startswith="RX-").exists()
 
 
 def test_manager_can_rename_pending_item_without_changing_source_or_count(client, world):

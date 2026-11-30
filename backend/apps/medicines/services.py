@@ -291,7 +291,7 @@ class MedicineCatalogueService:
 class TenantCatalogueService:
     @staticmethod
     @transaction.atomic
-    def select_master_product(*, tenant, master_medicine: Medicine, actor):
+    def select_master_product(*, tenant, master_medicine: Medicine, actor, preserve_existing=False):
         if (
             master_medicine.tenant_id is not None
             or not master_medicine.is_global
@@ -300,26 +300,20 @@ class TenantCatalogueService:
                 "Tenant products must originate from the universal catalogue."
             )
 
-        selection = TenantCatalogueProduct.all_objects.filter(
+        selection, created = TenantCatalogueProduct.all_objects.get_or_create(
             tenant=tenant,
             master_medicine=master_medicine,
-        ).first()
-        created = selection is None
-        if selection is None:
-            selection = TenantCatalogueProduct(
-                tenant=tenant,
-                master_medicine=master_medicine,
-                tenant_code=master_medicine.code,
-                selected_by=actor,
-                selected_at=timezone.now(),
-            )
-        else:
+            defaults={"tenant_code": master_medicine.code, "selected_by": actor, "selected_at": timezone.now()},
+        )
+        if not created:
+            if preserve_existing:
+                return selection, False
             selection.status = TenantCatalogueProduct.STATUS_SELECTED
             selection.selected_by = actor
             selection.selected_at = timezone.now()
             selection.removed_by = None
             selection.removed_at = None
-        selection.save()
+            selection.save()
 
         _emit_medicine_event(
             event_type="MasterCatalogueProductSelected",

@@ -25,7 +25,8 @@ from apps.workflows.service import emit_event
 REVIEW_COLUMNS = {
     "item_kind": "item_kind", "sales_unit": "sales_unit", "pack_description": "pack_description",
     "acquisition_cost": "confirmed_cost", "selling_price": "confirmed_price", "tax_category": "tax_category",
-    "national_medicine_code": "master_catalogue_code", "barcode": "barcode", "notes": "notes",
+    "national_medicine_code": "master_catalogue_code", "ppb_registration_number": "ppb_registration_number",
+    "barcode": "barcode", "notes": "notes",
     "governed_sku_code": "opening_sku_code", "storage_requirement": "opening_storage",
     "tax_inclusive": "opening_tax_inclusive",
 }
@@ -33,15 +34,21 @@ OPENING_COLUMNS = (
     "item_code", "item_name", "item_kind", "sales_unit", "pack_description", "acquisition_cost",
     "selling_price", "tax_category", "tax_inclusive", "national_medicine_code", "governed_sku_code",
     "barcode", "storage_requirement", "counted_on", "counted_quantity", "batch_number", "expiry_date",
-    "notes", "expected_updated_at",
+    "notes", "expected_updated_at", "ppb_registration_number",
 )
 COUNT_COLUMNS = ("counted_on", "counted_quantity", "batch_number", "expiry_date")
 
 
-def opening_file_csv(items=()):
+def opening_file_csv(items=(), *, starter_rows=()):
     stream = io.StringIO(newline="")
     writer = csv.DictWriter(stream, fieldnames=OPENING_COLUMNS)
     writer.writeheader()
+    for row in starter_rows:
+        source_pack = " · ".join(value for value in (row["purchase_unit"], row["pack_size"]) if value)
+        writer.writerow({
+            "item_code": row["item_code"], "item_name": row["item_name"], "sales_unit": row["sales_unit"],
+            "notes": f"Source purchase unit and pack size: {source_pack}. Verify against the physical pack." if source_pack else "",
+        })
     for item in items:
         review = item.review
         existing = {column: review.get(field, "") for column, field in REVIEW_COLUMNS.items()}
@@ -166,10 +173,6 @@ def _stage_from_review(item, actor, reason):
         sku = CommercialSKU.all_objects.filter(tenant_id=item.tenant_id, sku_code=code).first()
         if sku is None:
             raise ValidationError("The governed SKU code does not match a SKU in this tenant.")
-    if sku is None and review["item_kind"] == "MEDICINE":
-        raise ValidationError("Link the exact active medicine SKU. A national reference alone cannot approve a selling pack.")
-    if not review.get("opening_storage") or "opening_tax_inclusive" not in review:
-        raise ValidationError("Confirm storage requirement and whether the selling price includes tax.")
     if sku and LegacyCatalogueItem.all_objects.filter(
         tenant_id=item.tenant_id, completion__sku_id=str(sku.pk),
         completion__branch_id=review["opening_branch"],
@@ -278,6 +281,14 @@ def process_opening_file(*, tenant_id, actor, rows, source_filename, branch_id, 
                     source_product={"format": "VERIFIED_OPENING_STOCK_V1", "filename": source_filename, "raw": [line for _, line, _ in entries]},
                 )
             item = save_review(item=item, actor=actor, review=review, expected_updated_at=item.updated_at.isoformat())
+            if item.review.get("master_catalogue_code") and not item.review.get("national_match_issue"):
+                result["national_medicine_code"] = item.review["master_catalogue_code"]
+            if item.review.get("item_kind") == "MEDICINE" and not item.review.get("opening_sku_code"):
+                pending.append("Link the exact active medicine SKU for the verified selling pack.")
+            if not item.review.get("opening_storage"):
+                pending.append("Confirm the storage requirement.")
+            if "opening_tax_inclusive" not in item.review:
+                pending.append("Confirm whether the selling price includes tax.")
             result["status"] = "PENDING"
             result["issues"] = list(dict.fromkeys(pending + missing_details(item)))
             if result["issues"]:

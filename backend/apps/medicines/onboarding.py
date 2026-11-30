@@ -7,8 +7,10 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
+from apps.medicines.government_catalogue import SOURCE_NAME
 from apps.medicines.models import Medicine
 from apps.medicines.onboarding_models import LegacyCatalogueImport, LegacyCatalogueItem
+from apps.medicines.services import TenantCatalogueService
 from apps.workflows.service import emit_event
 
 
@@ -36,8 +38,11 @@ def missing_details(item):
     elif date.fromisoformat(review["counted_on"]) != timezone.localdate():
         missing.append("Reconfirm physical count today")
     if review.get("item_kind") in {"MEDICINE", "SUPPLY"}:
-        if review.get("item_kind") == "MEDICINE" and not review.get("master_catalogue_code"):
-            missing.append("Reviewed national medicine reference")
+        if review.get("item_kind") == "MEDICINE":
+            if review.get("national_match_issue"):
+                missing.append(review["national_match_issue"])
+            elif not review.get("master_catalogue_code"):
+                missing.append("Reviewed national medicine reference")
         if quantity is not None:
             batches = review.get("batches", [])
             if review.get("item_kind") == "MEDICINE" and Decimal(str(quantity)) > 0 and not batches:
@@ -96,17 +101,55 @@ def rename_setup_item(*, item, actor, display_name, expected_updated_at):
     return locked
 
 
+def _resolve_national_reference(review, previous):
+    code = review.get("master_catalogue_code", "")
+    registration = review.get("ppb_registration_number", "")
+    review.pop("national_match_method", None)
+    review.pop("national_match_issue", None)
+    if previous.get("national_match_method") == "PPB_REGISTRATION" and code == previous.get("master_catalogue_code"):
+        code = ""
+        review["master_catalogue_code"] = ""
+    references = Medicine.all_objects.filter(is_global=True, tenant__isnull=True)
+    reference = references.filter(code=code).first() if code else None
+    if code and reference is None:
+        raise ValidationError("The national reference code does not exist. Leave it blank until reviewed.")
+    if review.get("item_kind") != "MEDICINE" or review.get("excluded"):
+        return None
+
+    if reference is not None:
+        if registration and (reference.source != SOURCE_NAME or reference.licence_identifier.casefold() != registration.casefold()):
+            review["national_match_issue"] = "The PPB registration number and national medicine code do not match. Check both against the pack."
+        elif reference.status == Medicine.STATUS_DISCONTINUED:
+            review["national_match_issue"] = "The national reference is discontinued. Review the exact medicine in the national catalogue."
+        return reference if reference.source == SOURCE_NAME and not review.get("national_match_issue") else None
+
+    if not registration:
+        return None
+    matches = list(references.filter(source=SOURCE_NAME, licence_identifier__iexact=registration).order_by("pk")[:2])
+    if len(matches) != 1 or matches[0].status == Medicine.STATUS_DISCONTINUED:
+        review["national_match_issue"] = (
+            "More than one national product shares this PPB registration number. Choose the exact national medicine code."
+            if len(matches) > 1 else "No eligible national reference matches this PPB registration number. Check the pack or choose the exact code."
+        )
+        return None
+    review["master_catalogue_code"] = matches[0].code
+    review["national_match_method"] = "PPB_REGISTRATION"
+    return matches[0]
+
+
 @transaction.atomic
 def save_review(*, item, actor, review, expected_updated_at):
     locked = _lock_editable_item(item, actor, expected_updated_at)
-    code = review.get("master_catalogue_code", "")
-    if code and not Medicine.all_objects.filter(is_global=True, tenant__isnull=True, code=code).exists():
-        raise ValidationError("The national reference code does not exist. Leave it blank until reviewed.")
     today = timezone.localdate()
     if review.get("counted_on") and date.fromisoformat(review["counted_on"]) > today:
         raise ValidationError("A physical count cannot be dated in the future.")
     before = locked.review
     review = dict(review)
+    reference = _resolve_national_reference(review, before)
+    if reference is not None and actor.has_capability("catalogue.manage", tenant_id=locked.tenant_id):
+        TenantCatalogueService.select_master_product(
+            tenant=locked.tenant, master_medicine=reference, actor=actor, preserve_existing=True,
+        )
     if "display_name" in before:
         review["display_name"] = before["display_name"]
     locked.review = review

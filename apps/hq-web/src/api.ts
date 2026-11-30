@@ -773,6 +773,7 @@ export interface LegacySetupReview {
   readonly counted_on?: string | null;
   readonly tax_category?: string;
   readonly master_catalogue_code?: string;
+  readonly ppb_registration_number?: string;
   readonly barcode?: string;
   readonly notes?: string;
   readonly excluded?: boolean;
@@ -927,13 +928,15 @@ export interface OpeningStockResult {
     readonly issues: readonly string[];
     readonly counted_quantity?: string;
     readonly sales_unit?: string;
+    readonly national_medicine_code?: string;
     readonly batches?: LegacySetupReview['batches'];
   }[];
 }
 
-export async function downloadOpeningFileTemplate(tenantId: string, prefill: boolean): Promise<void> {
+export async function downloadOpeningFileTemplate(tenantId: string, source: 'blank' | 'pending' | 'starter'): Promise<void> {
+  const query = source === 'starter' ? 'source=starter' : `prefill=${source === 'pending'}`;
   await downloadItemSetupCsv(
-    `/api/medicines/initial-setup/opening-file/template/?prefill=${prefill}`,
+    `/api/medicines/initial-setup/opening-file/template/?${query}`,
     tenantId, 'tibatrace-opening-stock-upload.csv', 'The opening-stock template could not be downloaded.',
   );
 }
