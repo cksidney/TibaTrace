@@ -32,7 +32,7 @@ URL = "/api/medicines/initial-setup/opening-file/"
 
 @pytest.mark.parametrize("entry", ["item", "file"])
 @pytest.mark.parametrize("days_old", [1, 4])
-def test_saved_opening_count_is_preserved_and_invalidated_by_movement(client, world, entry, days_old):
+def test_saved_opening_count_is_preserved_and_invalidated_by_movement(client, world, entry, days_old, monkeypatch):
     tenant, operator, branch = (world[key] for key in ("tenant", "operator", "branch"))
     quarantine = InventoryLocation.all_objects.create(
         tenant=tenant, branch=branch, location_code="OVERNIGHT-Q", name="Opening quarantine",
@@ -72,6 +72,12 @@ def test_saved_opening_count_is_preserved_and_invalidated_by_movement(client, wo
     assert repeat.json()["event_id"] == confirmed.json()["event_id"]
     rows = client.get(root).json()["results"]
     assert all(row["count_confirmation"]["counted_on"] == counted_on.isoformat() for row in rows)
+
+    tomorrow = timezone.now() + timedelta(days=1)
+    with monkeypatch.context() as next_day:
+        next_day.setattr(timezone, "now", lambda: tomorrow)
+        rows = client.get(root).json()["results"]
+        assert all(bool(row["count_confirmation"]) == (days_old > 1) for row in rows)
 
     second.review = {**second.review, "counted_quantity": "3"}
     second.save(update_fields=["review", "updated_at"])

@@ -15,7 +15,7 @@ import { formatStockQuantity } from './stockQuantity.js';
 import { Icon } from './icons.js';
 
 const labels: Record<string, string> = { AWAITING_MANAGER: 'Awaiting manager', IN_PROGRESS: 'In progress', DETAILS_COMPLETE: 'Details complete', EXCLUDED: 'Excluded' };
-const setupColumns = ['Item / source code', 'Source unit', 'Source quantity', 'Cost / selling price (KES)', 'Setup status', 'Action'];
+const setupColumns = ['Item / source code', 'Selling unit', 'Opening quantity', 'Cost / selling price (KES)', 'Setup status', 'Action'];
 
 export function LegacyItemSetup({ csrfToken, tenantId = '', catalogueRevision = 0, compact = false, onCreateMedicineSku }: {
   readonly csrfToken: string; readonly tenantId?: string;
@@ -27,6 +27,7 @@ export function LegacyItemSetup({ csrfToken, tenantId = '', catalogueRevision = 
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [stock, setStock] = useState('');
+  const [sort, setSort] = useState('');
   const [page, setPage] = useState(1);
   const [refresh, setRefresh] = useState(0);
   const [selected, setSelected] = useState<LegacySetupItem | null>(null);
@@ -59,14 +60,14 @@ export function LegacyItemSetup({ csrfToken, tenantId = '', catalogueRevision = 
     setLoading(true);
     setError('');
     const timer = window.setTimeout(() => {
-      loadLegacySetup(query, stock, page, controller.signal, tenantId, compact ? WORKSPACE_PAGE_SIZE : undefined).then((value) => {
+      loadLegacySetup(query, stock, page, controller.signal, tenantId, compact ? WORKSPACE_PAGE_SIZE : undefined, sort).then((value) => {
         if (!controller.signal.aborted) setData(value);
       }).catch((err: unknown) => {
         if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'Could not load initial setup.');
       }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     }, 200);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [query, stock, page, refresh, tenantId, catalogueRevision, compact]);
+  }, [query, stock, sort, page, refresh, tenantId, catalogueRevision, compact]);
 
   const downloadStocktake = async () => {
     if (downloading) return;
@@ -151,6 +152,7 @@ export function LegacyItemSetup({ csrfToken, tenantId = '', catalogueRevision = 
     {compact ? <details className="compact-opening-tools"><summary>Opening stock progress and count sheets</summary>{overviewTools}</details> : overviewTools}
     {data && data.summary.total > 0 ? <div className="legacy-tools"><label>Find an item<input type="search" value={query} placeholder="Name, SKU or legacy code" onChange={(e) => { setQuery(e.target.value); setPage(1); }} /></label>
       <label>Source balance<select value={stock} onChange={(e) => { setStock(e.target.value); setPage(1); }}><option value="">All items</option><option value="positive">Positive balances</option><option value="negative">Negative balances</option></select></label>
+      <label>Sort by<select value={sort} onChange={(e) => { setSort(e.target.value); setPage(1); }}><option value="">Source balance</option><option value="recent">Recently updated</option></select></label>
       <button type="button" className="secondary-button" disabled={loading} onClick={() => setRefresh((r) => r + 1)}>Refresh</button></div>
       : data ? <p className="item-onboarding-empty">No items to review yet.</p> : null}
     {error && <p role="alert" className="legacy-error">{error}</p>}{notice && <p role="status" className="legacy-notice">{notice}</p>}
@@ -159,10 +161,11 @@ export function LegacyItemSetup({ csrfToken, tenantId = '', catalogueRevision = 
       <thead role="rowgroup"><tr role="row">{setupColumns.map((column) => <th key={column} role="columnheader" scope="col">{column}</th>)}</tr></thead>
       <tbody role="rowgroup">
       {data.results.map((item) => <tr key={item.id} role="row"><td role="cell" className="legacy-setup-name"><strong>{item.display_name ?? item.source_name}</strong>
-        <small className="legacy-code">Item code {item.legacy_code || item.proposed_sku_code}{item.assigned_sku_code && !item.completion?.phase ? ` · Reserved SKU ${item.assigned_sku_code}` : ''}</small></td>
-        <td role="cell"><span className="legacy-setup-cell-label" aria-hidden="true">{setupColumns[1]}</span>{item.source_uom || 'Not supplied'}</td>
-        <td role="cell"><span className="legacy-setup-cell-label" aria-hidden="true">{setupColumns[2]}</span>{sourceValue(item, 'source_quantity', formatStockQuantity(item.source_quantity))}</td>
-        <td role="cell"><span className="legacy-setup-cell-label" aria-hidden="true">{setupColumns[3]}</span>{sourceValue(item, 'cost_price', item.source_cost)} / {sourceValue(item, 'selling_price', item.source_price)}</td>
+        <small className="legacy-code">Item code {item.legacy_code || item.proposed_sku_code}{item.assigned_sku_code && !item.completion?.phase ? ` · Reserved SKU ${item.assigned_sku_code}` : ''}</small>
+        {item.review.master_catalogue_code && <small className="legacy-code">National code {item.review.master_catalogue_code}</small>}</td>
+        <td role="cell"><span className="legacy-setup-cell-label" aria-hidden="true">{setupColumns[1]}</span>{item.review.sales_unit || 'Unconfirmed'}</td>
+        <td role="cell"><span className="legacy-setup-cell-label" aria-hidden="true">{setupColumns[2]}</span>{item.review.counted_quantity != null ? formatStockQuantity(item.review.counted_quantity) : 'Uncounted'}</td>
+        <td role="cell"><span className="legacy-setup-cell-label" aria-hidden="true">{setupColumns[3]}</span>{item.review.confirmed_cost ?? '—'} / {item.review.confirmed_price ?? '—'}</td>
         <td role="cell">
           <span className="legacy-setup-cell-label" aria-hidden="true">{setupColumns[4]}</span>
           <span className="status-badge status-warning">{item.completion?.phase || labels[item.status] || item.status}</span>

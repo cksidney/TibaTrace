@@ -33,8 +33,8 @@ def opening_count_dates(tenant):
     return previous.isoformat(), datetime.combine(previous, time.min, zone), datetime.combine(today, time.min, zone)
 
 
-def _approved_count_dates(tenant, yesterday, today):
-    dates = {yesterday}
+def _configured_count_dates(tenant, today):
+    dates = set()
     configured = (tenant.metadata or {}).get(APPROVED_COUNT_DATES)
     if isinstance(configured, list):
         for value in configured:
@@ -45,6 +45,10 @@ def _approved_count_dates(tenant, yesterday, today):
             if counted_on < today:
                 dates.add(counted_on.isoformat())
     return dates
+
+
+def _approved_count_dates(tenant, yesterday, today):
+    return {yesterday} | _configured_count_dates(tenant, today)
 
 
 def _quantity(value):
@@ -92,13 +96,16 @@ def _lock_branch_stock(tenant_id, branch_ids):
 
 
 def opening_count_evidence(tenant, branch_id=None, *, lock_stock=False):
-    """Read current, unaltered attestations for HQ setup and custody posting."""
+    """Read unaltered attestations for HQ setup and custody posting."""
     if tenant is None:
         return {}
     yesterday, _, start_today = opening_count_dates(tenant)
+    configured_dates = _configured_count_dates(tenant, start_today.date())
     entries = AuditEvent.all_objects.filter(
-        tenant=tenant, action=ACTION, model_name="Location", outcome="SUCCESS", created_at__gte=start_today,
-        metadata__counted_on__in=_approved_count_dates(tenant, yesterday, start_today.date()),
+        tenant=tenant, action=ACTION, model_name="Location", outcome="SUCCESS",
+        metadata__counted_on__in={yesterday} | configured_dates,
+    ).filter(
+        Q(created_at__gte=start_today) | Q(metadata__counted_on__in=configured_dates),
     )
     if branch_id:
         entries = entries.filter(object_id=str(branch_id))

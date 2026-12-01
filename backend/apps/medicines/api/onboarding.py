@@ -149,8 +149,9 @@ class LegacyItemList(SetupScope):
             qs = qs.filter(source_quantity__gt=0)
         elif request.query_params.get("stock") == "negative":
             qs = qs.filter(source_quantity__lt=0)
-        # Positive stock first. Source row is a stable tie-breaker.
-        qs = qs.order_by("-source_quantity", "source_row", "pk")
+        # Keep the source balance order unless an operator is reviewing recent edits.
+        ordering = "-updated_at" if request.query_params.get("sort") == "recent" else "-source_quantity"
+        qs = qs.order_by(ordering, "source_row", "pk")
         try:
             size = max(1, min(25, int(request.query_params.get("page_size", 25))))
         except (TypeError, ValueError):
