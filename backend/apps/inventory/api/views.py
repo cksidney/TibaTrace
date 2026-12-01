@@ -1,9 +1,12 @@
 from django.core.exceptions import ValidationError as DjangoValidationError
-from rest_framework import mixins, permissions, status, viewsets
+from django.db.models import Count
+from django_filters.rest_framework import DjangoFilterBackend
+from rest_framework import filters, mixins, permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
+from apps.core.api.pagination import OptionalPageNumberPagination
 from apps.core.tenant_context import get_current_tenant_id
 from apps.inventory.location_services import InventoryLocationProvisioningService
 from apps.inventory.models import (
@@ -34,6 +37,7 @@ from .serializers import (
     StocktakeReasonInputSerializer,
     StocktakeRevisionInputSerializer,
     StocktakeSessionSerializer,
+    StocktakeSessionSummarySerializer,
     StockTransferCreateSerializer,
     StockTransferReceiveSerializer,
     StockTransferSerializer,
@@ -89,13 +93,25 @@ class TenantScopedQuerysetMixin:
         return queryset
 
 
-class InventoryLocationViewSet(TenantScopedQuerysetMixin, viewsets.ReadOnlyModelViewSet):
+class SearchableInventoryMixin(TenantScopedQuerysetMixin):
+    filter_backends = [DjangoFilterBackend, filters.SearchFilter]
+    pagination_class = OptionalPageNumberPagination
+    list_order = ("pk",)
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        return queryset.order_by(*self.list_order) if "page" in self.request.query_params else queryset
+
+
+class InventoryLocationViewSet(SearchableInventoryMixin, viewsets.ReadOnlyModelViewSet):
     """
     API endpoint for viewing inventory locations.
     """
     model = InventoryLocation
     select_related = ['branch']
     serializer_class = InventoryLocationSerializer
+    search_fields = ["location_code", "name", "branch__code", "branch__name", "location_type", "status"]
+    list_order = ("location_code", "pk")
     permission_classes = [permissions.IsAuthenticated, InventoryCapabilityPermission]
 
     @action(detail=False, methods=["get"], url_path="branches")
@@ -158,44 +174,54 @@ class InventoryLocationViewSet(TenantScopedQuerysetMixin, viewsets.ReadOnlyModel
             status=status.HTTP_200_OK if existing else status.HTTP_201_CREATED,
         )
 
-class InventoryBatchViewSet(TenantScopedQuerysetMixin, viewsets.ReadOnlyModelViewSet):
+class InventoryBatchViewSet(SearchableInventoryMixin, viewsets.ReadOnlyModelViewSet):
     """
     API endpoint for viewing inventory batches.
     """
     model = InventoryBatch
     select_related = ['sku', 'manufactured_product']
     serializer_class = InventoryBatchSerializer
+    search_fields = ["manufacturer_batch_number", "sku__sku_code", "sku__display_name", "quality_status", "recall_status"]
+    list_order = ("expiry_date", "manufacturer_batch_number", "pk")
     permission_classes = [permissions.IsAuthenticated, InventoryCapabilityPermission]
 
-class InventoryLedgerEntryViewSet(TenantScopedQuerysetMixin, viewsets.ReadOnlyModelViewSet):
+class InventoryLedgerEntryViewSet(SearchableInventoryMixin, viewsets.ReadOnlyModelViewSet):
     """
     API endpoint for viewing the append-only inventory ledger.
     """
     model = InventoryLedgerEntry
     select_related = ['sku', 'location', 'inventory_batch']
     serializer_class = InventoryLedgerEntrySerializer
+    search_fields = ["sku__sku_code", "sku__display_name", "location__name", "location__location_code",
+                     "inventory_batch__manufacturer_batch_number", "entry_type", "source_document_type", "reason_code"]
+    list_order = ("-transaction_timestamp", "pk")
     permission_classes = [permissions.IsAuthenticated, InventoryCapabilityPermission]
 
-class InventoryBalanceViewSet(TenantScopedQuerysetMixin, viewsets.ReadOnlyModelViewSet):
+class InventoryBalanceViewSet(SearchableInventoryMixin, viewsets.ReadOnlyModelViewSet):
     """
     API endpoint for viewing inventory balances.
     """
     model = InventoryBalance
-    select_related = ['sku', 'location']
+    select_related = ['sku', 'location', 'inventory_batch']
     serializer_class = InventoryBalanceSerializer
+    search_fields = ["sku__sku_code", "sku__display_name", "location__name", "location__location_code",
+                     "inventory_batch__manufacturer_batch_number"]
+    list_order = ("sku__sku_code", "location__location_code", "pk")
     permission_classes = [permissions.IsAuthenticated, InventoryCapabilityPermission]
 
-class InventoryReservationViewSet(TenantScopedQuerysetMixin, viewsets.ReadOnlyModelViewSet):
+class InventoryReservationViewSet(SearchableInventoryMixin, viewsets.ReadOnlyModelViewSet):
     """
     API endpoint for viewing inventory reservations.
     """
     model = InventoryReservation
     select_related = ['sku', 'source_location', 'batch']
     serializer_class = InventoryReservationSerializer
+    search_fields = ["id", "sku__sku_code", "sku__display_name", "source_location__name", "status", "source_document"]
+    list_order = ("-created_at", "pk")
     permission_classes = [permissions.IsAuthenticated, InventoryCapabilityPermission]
 
 
-class StockTransferViewSet(TenantScopedQuerysetMixin, viewsets.ReadOnlyModelViewSet):
+class StockTransferViewSet(SearchableInventoryMixin, viewsets.ReadOnlyModelViewSet):
     model = StockTransfer
     select_related = [
         "source_branch",
@@ -209,6 +235,9 @@ class StockTransferViewSet(TenantScopedQuerysetMixin, viewsets.ReadOnlyModelView
         "decided_by",
     ]
     serializer_class = StockTransferSerializer
+    search_fields = ["transfer_number", "document_reference", "source_location__name", "destination_location__name",
+                     "requested_by__username", "status", "lines__sku__sku_code", "lines__sku__display_name"]
+    list_order = ("-created_at", "pk")
     permission_classes = [permissions.IsAuthenticated, InventoryCapabilityPermission]
 
     def get_queryset(self):
@@ -216,7 +245,7 @@ class StockTransferViewSet(TenantScopedQuerysetMixin, viewsets.ReadOnlyModelView
             super()
             .get_queryset()
             .prefetch_related("lines__sku", "lines__batch")
-            .order_by("-created_at")
+            .order_by(*self.list_order)
         )
 
     def current_tenant(self):
@@ -353,10 +382,17 @@ class StockTransferViewSet(TenantScopedQuerysetMixin, viewsets.ReadOnlyModelView
         )
 
 
-class StocktakeViewSet(mixins.CreateModelMixin, TenantScopedQuerysetMixin, viewsets.ReadOnlyModelViewSet):
+class StocktakeViewSet(mixins.CreateModelMixin, SearchableInventoryMixin, viewsets.ReadOnlyModelViewSet):
     model = StocktakeSession
     serializer_class = StocktakeSessionSerializer
+    search_fields = ["document_number", "branch__name", "branch__code", "scope", "status", "created_by__username"]
+    list_order = ("-created_at", "pk")
     permission_classes = [permissions.IsAuthenticated, InventoryCapabilityPermission]
+
+    def get_serializer_class(self):
+        if self.action == "list" and "page" in self.request.query_params:
+            return StocktakeSessionSummarySerializer
+        return super().get_serializer_class()
 
     @action(detail=False, methods=["get"], url_path="access")
     def access(self, request):
@@ -402,9 +438,11 @@ class StocktakeViewSet(mixins.CreateModelMixin, TenantScopedQuerysetMixin, views
                 raise PermissionDenied("Stocktake reads require inventory.read authority.")
 
     def get_queryset(self):
+        queryset = super().get_queryset()
+        if self.action == "list" and "page" in self.request.query_params:
+            return queryset.select_related("branch").annotate(count_lines=Count("counts"))
         return (
-            super()
-            .get_queryset()
+            queryset
             .select_related("branch", "created_by", "counted_by", "approved_by")
             .prefetch_related("locations", "counts__sku__package_definition", "counts__location", "counts__batch")
             .order_by("-created_at")

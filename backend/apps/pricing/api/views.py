@@ -18,11 +18,14 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 
 from django.core.exceptions import PermissionDenied, ValidationError
-from rest_framework import permissions, status, viewsets
+from django_filters.rest_framework import DjangoFilterBackend
+from rest_framework import filters, permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
+from apps.core.api.pagination import OptionalPageNumberPagination
 from apps.core.money import format_money
+from apps.organizations.models import Location
 from apps.prescription.pos_permissions import PosReadCapabilityPermission
 from apps.pricing.catalogue import PriceCatalogue
 from apps.pricing.models import (
@@ -35,7 +38,12 @@ from apps.pricing.models import (
     PriceLock,
 )
 from apps.pricing.resolution import AmbiguousPricing, NoPriceFound, PricingContext, PricingError
-from apps.pricing.versioning import PriceBookVersionService
+from apps.pricing.versioning import (
+    APPROVE_CAPABILITY,
+    MANAGE_CAPABILITY,
+    PUBLISH_CAPABILITY,
+    PriceBookVersionService,
+)
 
 from .serializers import (
     AppliedPriceSnapshotSerializer,
@@ -82,8 +90,22 @@ class PriceBookViewSet(TenantScopedReadOnly):
     model = PriceBook
     serializer_class = PriceBookSerializer
 
-    def get_queryset(self):
-        return super().get_queryset()
+    @action(detail=False, methods=["get"])
+    def workspace(self, request):
+        tenant_id = self.tenant_id()
+        if not tenant_id:
+            return Response({"detail": "Tenant workspace required."}, status=status.HTTP_400_BAD_REQUEST)
+        capabilities = request.user.effective_capabilities(tenant_id=tenant_id)
+        branches = Location.all_objects.filter(
+            tenant_id=tenant_id, status="ACTIVE", organization__status="ACTIVE",
+        ).order_by("name", "code").values("id", "name", "code")
+        return Response({
+            "can_manage": "*" in capabilities or MANAGE_CAPABILITY in capabilities,
+            "can_approve": "*" in capabilities or APPROVE_CAPABILITY in capabilities,
+            "can_publish": "*" in capabilities or PUBLISH_CAPABILITY in capabilities,
+            "can_review_overrides": "*" in capabilities or "pricing.manual_override.approve" in capabilities,
+            "branches": list(branches),
+        })
 
 
 class PriceBookVersionViewSet(TenantScopedReadOnly):
@@ -122,12 +144,20 @@ class PriceBookVersionViewSet(TenantScopedReadOnly):
         return self._transition(request, PriceBookVersionService.publish)
 
 
-class PriceBookEntryViewSet(TenantScopedReadOnly):
+class SearchablePricingViewSet(TenantScopedReadOnly):
+    filter_backends = [DjangoFilterBackend, filters.SearchFilter]
+    pagination_class = OptionalPageNumberPagination
+
+
+class PriceBookEntryViewSet(SearchablePricingViewSet):
     model = PriceBookEntry
     serializer_class = PriceBookEntrySerializer
+    search_fields = ["sku__sku_code", "sku__display_name", "sku__package_definition__unit_of_measure"]
 
     def get_queryset(self):
-        queryset = super().get_queryset().select_related("sku", "version")
+        queryset = super().get_queryset().select_related("sku__package_definition", "version").order_by(
+            "sku__sku_code", "minimum_quantity", "pk"
+        )
         version = self.request.query_params.get("version")
         if version:
             queryset = queryset.filter(version_id=version)
@@ -137,19 +167,21 @@ class PriceBookEntryViewSet(TenantScopedReadOnly):
         return queryset
 
 
-class PriceAssignmentViewSet(TenantScopedReadOnly):
+class PriceAssignmentViewSet(SearchablePricingViewSet):
     model = PriceAssignment
     serializer_class = PriceAssignmentSerializer
+    search_fields = ["price_book__code", "branch__code", "branch__name", "scope_type",
+                     "branch_group", "region", "customer_segment"]
 
     def get_queryset(self):
-        queryset = super().get_queryset().select_related("price_book", "branch")
+        queryset = super().get_queryset().select_related("price_book", "branch").order_by("price_book__code", "pk")
         branch = self.request.query_params.get("branch")
         if branch:
             queryset = queryset.filter(branch_id=branch)
         return queryset
 
 
-class AppliedPriceViewSet(TenantScopedReadOnly):
+class AppliedPriceViewSet(SearchablePricingViewSet):
     """What lines were actually charged.
 
     The audit surface. It exists so somebody can answer what a customer paid
@@ -158,9 +190,10 @@ class AppliedPriceViewSet(TenantScopedReadOnly):
 
     model = AppliedPriceSnapshot
     serializer_class = AppliedPriceSnapshotSerializer
+    search_fields = ["sku__sku_code", "sku__display_name", "line_reference", "line_type", "source"]
 
     def get_queryset(self):
-        queryset = super().get_queryset().select_related("sku").order_by("-resolved_at")
+        queryset = super().get_queryset().select_related("sku").order_by("-resolved_at", "pk")
         for parameter, field in (("sku", "sku_id"), ("branch", "branch_id"),
                                  ("line", "line_reference")):
             value = self.request.query_params.get(parameter)
@@ -169,7 +202,7 @@ class AppliedPriceViewSet(TenantScopedReadOnly):
         return queryset
 
 
-class ManualPriceOverrideViewSet(TenantScopedReadOnly):
+class ManualPriceOverrideViewSet(SearchablePricingViewSet):
     """Override history.
 
     Requesting and approving happen through PriceOverrideService, which checks
@@ -179,12 +212,14 @@ class ManualPriceOverrideViewSet(TenantScopedReadOnly):
 
     model = ManualPriceOverride
     serializer_class = ManualPriceOverrideSerializer
+    search_fields = ["sku__sku_code", "sku__display_name", "transaction_reference", "reason_code",
+                     "requested_by__username", "approved_by__username", "status"]
 
     def get_queryset(self):
         queryset = (
             super().get_queryset()
             .select_related("sku", "requested_by", "approved_by")
-            .order_by("-created_at")
+            .order_by("-created_at", "pk")
         )
         if self.request.query_params.get("pending") == "true":
             queryset = queryset.filter(status=ManualPriceOverride.Status.REQUESTED)
@@ -216,12 +251,13 @@ class ManualPriceOverrideViewSet(TenantScopedReadOnly):
         return Response(ManualPriceOverrideSerializer(rejected).data)
 
 
-class PriceLockViewSet(TenantScopedReadOnly):
+class PriceLockViewSet(SearchablePricingViewSet):
     model = PriceLock
     serializer_class = PriceLockSerializer
+    search_fields = ["sku__sku_code", "sku__display_name", "basket_reference", "line_reference", "status"]
 
     def get_queryset(self):
-        queryset = super().get_queryset().select_related("sku")
+        queryset = super().get_queryset().select_related("sku").order_by("-locked_at", "pk")
         basket = self.request.query_params.get("basket")
         if basket:
             queryset = queryset.filter(basket_reference=basket)

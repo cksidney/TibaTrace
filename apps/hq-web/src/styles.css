@@ -4089,38 +4089,10 @@ tbody tr:hover {
   background: #d89614;
 }
 
-.price-control-guide,
 .cash-control-guide {
   margin-bottom: 24px;
 }
 
-.price-control-guide-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 24px;
-}
-
-.price-control-guide-head h2 {
-  margin: 3px 0 8px;
-}
-
-.price-control-guide-head p:not(.eyebrow) {
-  max-width: 760px;
-  margin: 0;
-  color: var(--muted);
-  line-height: 1.6;
-}
-
-.price-control-guide-actions {
-  display: flex;
-  flex: 0 0 auto;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-.price-control-steps,
 .cash-control-steps {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -4128,7 +4100,6 @@ tbody tr:hover {
   margin-top: 20px;
 }
 
-.price-control-steps > div,
 .cash-control-steps > div {
   display: grid;
   min-height: 130px;
@@ -4141,14 +4112,12 @@ tbody tr:hover {
   box-shadow: var(--shadow);
 }
 
-[data-theme="light"] .price-control-steps > div,
 [data-theme="light"] .cash-control-steps > div {
   background: #ffffff;
   border: 1px solid #e2e8f0;
   box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
 }
 
-.price-control-steps span,
 .cash-control-steps span {
   display: grid;
   width: 28px;
@@ -4161,13 +4130,11 @@ tbody tr:hover {
   font-weight: 900;
 }
 
-.price-control-steps strong,
 .cash-control-steps strong {
   color: var(--ink);
   font-size: 0.9rem;
 }
 
-.price-control-steps small,
 .cash-control-steps small {
   color: var(--muted);
   line-height: 1.45;
@@ -7980,23 +7947,12 @@ td .digest {
 }
 
 @media (max-width: 1200px) {
-  .price-control-steps,
   .cash-control-steps {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
 @media (max-width: 760px) {
-  .price-control-guide-head {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .price-control-guide-actions {
-    justify-content: flex-start;
-  }
-
-  .price-control-steps,
   .cash-control-steps {
     grid-template-columns: 1fr;
   }

@@ -7,6 +7,7 @@ import * as api from './api.js';
 
 vi.mock('./api.js', () => ({
   loadCommercialLists: vi.fn(), loadCommercialEntries: vi.fn(), loadCommercialPriceOptions: vi.fn(),
+  loadPricingSkuChoices: vi.fn(), WORKSPACE_PAGE_SIZE: 8,
   commandCommercialList: vi.fn(), saveCommercialEntry: vi.fn(), saveCommercialList: vi.fn(),
 }));
 let container: HTMLDivElement; let root: Root;
@@ -17,7 +18,8 @@ beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.resetAllMocks();
   vi.mocked(api.loadCommercialLists).mockResolvedValue([draft]);
-  vi.mocked(api.loadCommercialEntries).mockResolvedValue([]);
+  vi.mocked(api.loadCommercialEntries).mockResolvedValue({ rows: [], count: 0 });
+  vi.mocked(api.loadPricingSkuChoices).mockResolvedValue({ rows: [], count: 0 });
   vi.mocked(api.loadCommercialPriceOptions).mockResolvedValue(opts);
   container = document.createElement('div'); document.body.append(container); root = createRoot(container);
 });
@@ -69,11 +71,11 @@ it('binds review to actual contents and tenant, retaining the retry key on uncer
 it('keeps the draft form mounted during debounced SKU search', async () => {
   await render(); await select();
   await act(async () => button('Add draft price').click());
-  const input = container.querySelector('input[placeholder="Code or item name"]')!;
+  const input = document.querySelector('input[aria-label="Find an item"]')!;
   await change(input as HTMLInputElement, 'Confirmed');
-  expect(container.querySelector('input[placeholder="Code or item name"]')).toBe(input);
+  expect(document.querySelector('input[aria-label="Find an item"]')).toBe(input);
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 280)); });
-  expect(api.loadCommercialPriceOptions).toHaveBeenLastCalledWith('tenant-a', 'Confirmed', expect.any(AbortSignal));
+  expect(api.loadPricingSkuChoices).toHaveBeenLastCalledWith('tenant-a', { page: 1, scope: '', search: 'Confirmed' }, expect.any(AbortSignal));
 });
 
 it('does not offer live price edits or create access to a review-only actor', async () => {
@@ -98,7 +100,7 @@ it('opens list creation in a modal and preserves the form when the server refuse
   await render();
   expect(container.querySelector('input[maxlength="64"]')).toBeNull();
   await act(async () => button('Create commercial list').click());
-  const dialog = container.querySelector('[role="dialog"]')!;
+  const dialog = document.querySelector('[role="dialog"]')!;
   await change(dialog.querySelector('input[maxlength="1000"]')!, 'Actual tenant pricing setup');
   await change(dialog.querySelector('input[maxlength="64"]')!, 'B2B-NEW');
   await change(dialog.querySelector('input[maxlength="255"]')!, 'New commercial prices');

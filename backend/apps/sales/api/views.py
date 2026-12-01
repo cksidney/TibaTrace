@@ -1,8 +1,10 @@
-from rest_framework import mixins, permissions, status, viewsets
+from django_filters.rest_framework import DjangoFilterBackend
+from rest_framework import filters, mixins, permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.response import Response
 
+from apps.core.api.pagination import OptionalPageNumberPagination
 from apps.core.permissions import CapabilityPermission
 from apps.core.tenant_context import get_current_tenant_id
 from apps.customers.models import Customer, CustomerDeliveryAddress
@@ -250,11 +252,13 @@ class PriceListViewSet(WritablePricingViewSet):
     def workspace_options(self, request):
         from django.db.models import F, Q
         tenant_id = self._tenant_id()
-        query = str(request.query_params.get("q") or "").strip()[:150]
-        skus = CommercialSKU.all_objects.filter(tenant_id=tenant_id)
-        if query:
-            skus = skus.filter(Q(sku_code__icontains=query) | Q(display_name__icontains=query))
-        rows = list(skus.annotate(sales_unit=F("package_definition__unit_of_measure")).order_by("sku_code").values("id", "sku_code", "display_name", "sales_unit", "status")[:1001])
+        rows = []
+        if request.query_params.get("include_skus") != "false":
+            query = str(request.query_params.get("q") or "").strip()[:150]
+            skus = CommercialSKU.all_objects.filter(tenant_id=tenant_id)
+            if query:
+                skus = skus.filter(Q(sku_code__icontains=query) | Q(display_name__icontains=query))
+            rows = list(skus.annotate(sales_unit=F("package_definition__unit_of_measure")).order_by("sku_code").values("id", "sku_code", "display_name", "sales_unit", "status")[:1001])
         return Response({"skus": rows[:1000], "more_skus": len(rows) > 1000,
             "can_edit": request.user.has_capability("pricing.manage", tenant_id=tenant_id),
             "can_approve": request.user.has_capability("pricing.commercial.approve", tenant_id=tenant_id),
@@ -291,9 +295,18 @@ class PriceListViewSet(WritablePricingViewSet):
 class PriceListEntryViewSet(WritablePricingViewSet):
     model = PriceListEntry
     serializer_class = PriceListEntrySerializer
+    filter_backends = [DjangoFilterBackend, filters.SearchFilter]
+    search_fields = ["sku__sku_code", "sku__display_name"]
+    pagination_class = OptionalPageNumberPagination
 
     def get_queryset(self):
-        return super().get_queryset().select_related("sku", "price_list")
+        queryset = super().get_queryset().select_related("sku", "price_list").order_by(
+            "sku__sku_code", "minimum_quantity", "pk"
+        )
+        price_list = self.request.query_params.get("price_list")
+        if self.action == "list" and price_list:
+            queryset = queryset.filter(price_list_id=price_list)
+        return queryset
 
 
 class PromotionRuleViewSet(BaseSalesViewSet):

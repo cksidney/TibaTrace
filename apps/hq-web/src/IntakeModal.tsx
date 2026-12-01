@@ -2,11 +2,24 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { Icon } from './icons.js';
 
+const openDialogs: HTMLElement[] = [];
+let previousOverflow = '';
+
+function updateDialogStack() {
+  const active = openDialogs.at(-1);
+  for (const dialog of openDialogs) {
+    dialog.toggleAttribute('inert', dialog !== active);
+    if (dialog === active) dialog.removeAttribute('aria-hidden');
+    else dialog.setAttribute('aria-hidden', 'true');
+  }
+}
+
 /** Shared keyboard and focus behavior for forms launched from a workspace. */
-export function IntakeModal({ title, children, busy = false, onClose }: {
+export function IntakeModal({ title, children, busy = false, className, onClose }: {
   readonly title: string;
   readonly children: ReactNode;
   readonly busy?: boolean;
+  readonly className?: string;
   readonly onClose: () => void;
 }) {
   const titleId = useId();
@@ -16,14 +29,19 @@ export function IntakeModal({ title, children, busy = false, onClose }: {
   const saving = useRef(busy);
   saving.current = busy;
   useEffect(() => {
+    const dialog = panel.current;
+    if (!dialog) return;
     const previous = document.activeElement as HTMLElement | null;
-    const overflow = document.body.style.overflow;
+    if (!openDialogs.length) previousOverflow = document.body.style.overflow;
+    openDialogs.push(dialog);
     document.body.style.overflow = 'hidden';
-    const controls = () => Array.from(panel.current?.querySelectorAll<HTMLElement>(
+    const controls = () => Array.from(dialog.querySelectorAll<HTMLElement>(
       'input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), a[href], [tabindex="0"]',
-    ) ?? []).filter((element) => !element.matches(':disabled') && !element.closest('[hidden]'));
-    (controls().find((element) => element.matches('input, select, textarea')) ?? panel.current)?.focus();
+    )).filter((element) => !element.matches(':disabled') && !element.closest('[hidden]') && element.closest('[role="dialog"]') === dialog);
+    (controls().find((element) => element.matches('input, select, textarea')) ?? dialog).focus();
+    updateDialogStack();
     const keydown = (event: KeyboardEvent) => {
+      if (openDialogs.at(-1) !== dialog) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -44,14 +62,21 @@ export function IntakeModal({ title, children, busy = false, onClose }: {
     document.addEventListener('keydown', keydown, true);
     return () => {
       document.removeEventListener('keydown', keydown, true);
-      document.body.style.overflow = overflow;
-      if (previous?.isConnected) previous.focus();
+      const wasActive = openDialogs.at(-1) === dialog;
+      openDialogs.splice(openDialogs.indexOf(dialog), 1);
+      updateDialogStack();
+      const active = openDialogs.at(-1);
+      if (!active) document.body.style.overflow = previousOverflow;
+      if (wasActive) {
+        if (previous?.isConnected && (!active || active.contains(previous))) previous.focus();
+        else active?.focus();
+      }
     };
   }, []);
   return <div className="business-dialog-backdrop" role="presentation" onMouseDown={(event) => {
     if (event.target === event.currentTarget && !busy) onClose();
   }}>
-    <section ref={panel} role="dialog" aria-modal="true" aria-labelledby={titleId} aria-busy={busy} className="business-dialog intake-modal" tabIndex={-1}>
+    <section ref={panel} role="dialog" aria-modal="true" aria-labelledby={titleId} aria-busy={busy} className={`business-dialog intake-modal${className ? ` ${className}` : ''}`} tabIndex={-1}>
       <header><h2 id={titleId}>{title}</h2><button aria-label={`Close ${title}`} type="button" disabled={busy} onClick={onClose}><Icon name="close" /></button></header>
       {children}
     </section>

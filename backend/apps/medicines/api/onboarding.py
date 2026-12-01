@@ -150,8 +150,12 @@ class LegacyItemList(SetupScope):
         elif request.query_params.get("stock") == "negative":
             qs = qs.filter(source_quantity__lt=0)
         # Positive stock first. Source row is a stable tie-breaker.
-        qs = qs.order_by("-source_quantity", "source_row")
-        page = Paginator(qs.select_related("import_batch"), 25).get_page(request.query_params.get("page", 1))
+        qs = qs.order_by("-source_quantity", "source_row", "pk")
+        try:
+            size = max(1, min(25, int(request.query_params.get("page_size", 25))))
+        except (TypeError, ValueError):
+            size = 25
+        page = Paginator(qs.select_related("import_batch"), size).get_page(request.query_params.get("page", 1))
         assigned_codes = assigned_setup_skus(tenant_id, [item.pk for item in page])
         candidate_keys = {item.pk: candidate_cache_key(item) for item in page if not item.completion and
                           not (item.review.get("master_catalogue_code") and not item.review.get("national_match_issue"))}

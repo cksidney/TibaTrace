@@ -4,6 +4,7 @@ import { downloadOpeningFileTemplate, loadInventoryLocations, runOpeningStockFil
 import type { HQInventoryLocationItem, OpeningStockResult } from './api.js';
 import { downloadCsvRows, parseCsvForImport } from './bulkCsv.js';
 import { IntakeModal } from './IntakeModal.js';
+import { LocalSearchTable } from './SearchableList.js';
 import { formatStockQuantity } from './stockQuantity.js';
 
 const statuses: Record<string, string> = {
@@ -136,9 +137,14 @@ export function OpeningStockFileDialog({ mode, csrfToken, tenantId, onClose, onA
         ])}>Download exceptions CSV</button>}
         {releasing && result.dry_run && Boolean(result.ready) && <button type="button" className="secondary-button" disabled={busy}
           onClick={() => setSelected(result.items.flatMap((row) => row.status === 'READY' && row.id ? [row.id] : []))}>Select all inspected items</button>}
-        <div className="table-scroll opening-file-results"><table>
-          <thead><tr><th>Item</th><th>Outcome</th><th>{releasing ? 'Stock and batch evidence' : 'Details to follow up'}</th></tr></thead>
-          <tbody>{result.items.map((row, index) => <tr key={`${row.code}-${row.row ?? index}`}>
+        {releasing && result.dry_run ? <p className="pricing-dialog-context" role="status">{selected.length} items selected for release</p> : null}
+        <LocalSearchTable
+          columns={['Item', 'Outcome', releasing ? 'Stock and batch evidence' : 'Details to follow up']}
+          rows={result.items} label="Opening stock results" empty="No opening stock results."
+          rowKey={(row) => `${row.code}-${row.id ?? row.row ?? 'item'}`}
+          searchText={(row) => [row.code, row.name, row.row, statuses[row.status] ?? row.status, row.national_medicine_code,
+            ...row.issues, ...(row.batches ?? []).map((batch) => batch.batch_number)].join(' ')}
+          renderRow={(row) => <>
             <td>
               {releasing && result.dry_run && row.status === 'READY' && row.id && <input type="checkbox"
                 aria-label={`Select ${row.code} for release`} checked={selected.includes(row.id)} disabled={busy}
@@ -154,8 +160,8 @@ export function OpeningStockFileDialog({ mode, csrfToken, tenantId, onClose, onA
               {row.national_medicine_code && <small className="legacy-code">National reference · {row.national_medicine_code}</small>}
               {row.issues.map((issue) => <small className="legacy-code" key={issue}>{issue}</small>)}
             </td>
-          </tr>)}</tbody>
-        </table></div>
+          </>}
+        />
       </section>}
       {result?.dry_run && <label className="opening-file-confirm">
         <input type="checkbox" disabled={busy} checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} />

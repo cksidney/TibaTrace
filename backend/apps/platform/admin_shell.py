@@ -763,6 +763,10 @@ def _build_business_modules(tenant_id, actor=None, query=None):
     query = query or {}
     selected = query.get("module", "")
     needle = str(query.get("q", "")).strip()[:200]
+    try:
+        selected_page_size = max(1, min(25, int(query.get("page_size"))))
+    except (TypeError, ValueError):
+        selected_page_size = 25
     metadata = {}
     capabilities = {
         "patients": ("patients.read",), "practitioners": ("practitioners.read",),
@@ -784,9 +788,10 @@ def _build_business_modules(tenant_id, actor=None, query=None):
             for field in fields:
                 predicate |= Q(**{f"{field}__icontains": needle})
             source = source.filter(predicate)
-        paginator = Paginator(source.order_by(order, "pk"), 25)
+        page_size = selected_page_size if key == selected else 25
+        paginator = Paginator(source.order_by(order, "pk"), page_size)
         page = paginator.get_page(query.get("page", 1) if key == selected else 1)
-        metadata[key] = {"count": paginator.count, "page": page.number, "pages": paginator.num_pages, "page_size": 25}
+        metadata[key] = {"count": paginator.count, "page": page.number, "pages": paginator.num_pages, "page_size": page_size}
         return page.object_list
 
     customers = _scope(Customer.all_objects, tenant_id).select_related("tenant")

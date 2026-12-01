@@ -130,4 +130,5 @@ class HQWorkspaceView(APIView):
             "module": request.query_params.get("business_module", ""),
             "q": request.query_params.get("business_q", ""),
             "page": request.query_params.get("business_page", "1"),
+            "page_size": request.query_params.get("business_page_size"),
         }))

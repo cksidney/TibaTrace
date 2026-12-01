@@ -16,7 +16,7 @@ import pytest
 from rest_framework.test import APIClient
 
 from apps.identity.models import Role, User, UserRole
-from apps.inventory.models import InventoryBatch, InventoryLocation, InventoryReservation
+from apps.inventory.models import InventoryBatch, InventoryLocation, InventoryReservation, StocktakeSession
 from apps.medicines.models import (
     ClinicalMedicinalProduct,
     CommercialSKU,
@@ -157,6 +157,32 @@ class TestReachable:
 
 
 class TestIsolation:
+    def test_paged_batch_search_is_tenant_scoped(self, nairobi, mombasa):
+        client = client_for(nairobi)
+        response = client.get("/api/inventory/batches/", {"page": 1, "page_size": 1, "search": "Brufen"})
+        assert response.status_code == 200
+        assert response.json()["count"] == 1
+        assert rows(response)[0]["id"] == str(nairobi["batch"].pk)
+        assert client.get("/api/inventory/batches/", {"page": 1, "search": "BATCH-MSA"}).json()["count"] == 0
+
+    def test_stocktake_list_summarizes_sessions_without_loading_count_details(self, nairobi, mombasa):
+        for world, number in [(nairobi, "STK-NRB"), (mombasa, "STK-MSA")]:
+            StocktakeSession.all_objects.create(
+                tenant=world["tenant"], branch=world["location"].branch,
+                scope="FULL", status="OPEN", document_number=number,
+            )
+        client = client_for(nairobi)
+        result = client.get("/api/inventory/stocktakes/", {"page": 1, "search": "STK-"})
+        assert result.status_code == 200
+        assert result.json()["count"] == 1
+        [summary] = rows(result)
+        assert summary["document_number"] == "STK-NRB"
+        assert summary["count_lines"] == 0
+        assert "counts" not in summary and "scope_snapshot" not in summary
+        detail = client.get(f"/api/inventory/stocktakes/{summary['id']}/")
+        assert detail.status_code == 200
+        assert detail.json()["counts"] == []
+
     def test_batches_exclude_another_tenants_stock(self, nairobi, mombasa):
         response = client_for(nairobi).get("/api/inventory/batches/")
         numbers = {r.get("manufacturer_batch_number") for r in rows(response)}

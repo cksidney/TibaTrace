@@ -1,8 +1,9 @@
 import { IntakeModal } from './IntakeModal.js';
+import { ListPagination } from './SearchableList.js';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { addTenantSetupItem, confirmPreviousOpeningCount, downloadOpeningStocktakeTemplate, downloadStarterItemCatalogue, loadGovernmentCatalogue, loadInventoryLocations, loadLegacySetup, saveLegacySetupDisplayName, saveLegacySetupReview, setTenantItemCatalogueLock } from './api.js';
+import { WORKSPACE_PAGE_SIZE, addTenantSetupItem, confirmPreviousOpeningCount, downloadOpeningStocktakeTemplate, downloadStarterItemCatalogue, loadGovernmentCatalogue, loadInventoryLocations, loadLegacySetup, saveLegacySetupDisplayName, saveLegacySetupReview, setTenantItemCatalogueLock } from './api.js';
 import type { GovernmentCatalogueMedicine } from './api.js';
 import type { LegacySetupItem, LegacySetupPage, LegacySetupReview } from './api.js';
 import './legacyItemSetup.css';
@@ -14,9 +15,10 @@ import { formatStockQuantity } from './stockQuantity.js';
 
 const labels: Record<string, string> = { AWAITING_MANAGER: 'Awaiting manager', IN_PROGRESS: 'In progress', DETAILS_COMPLETE: 'Details complete', EXCLUDED: 'Excluded' };
 
-export function LegacyItemSetup({ csrfToken, tenantId = '', catalogueRevision = 0, onCreateMedicineSku }: {
+export function LegacyItemSetup({ csrfToken, tenantId = '', catalogueRevision = 0, compact = false, onCreateMedicineSku }: {
   readonly csrfToken: string; readonly tenantId?: string;
   readonly catalogueRevision?: number;
+  readonly compact?: boolean;
   readonly onCreateMedicineSku?: (item: LegacySetupItem) => void;
 }) {
   const [data, setData] = useState<LegacySetupPage | null>(null);
@@ -54,14 +56,14 @@ export function LegacyItemSetup({ csrfToken, tenantId = '', catalogueRevision = 
     setLoading(true);
     setError('');
     const timer = window.setTimeout(() => {
-      loadLegacySetup(query, stock, page, controller.signal, tenantId).then((value) => {
+      loadLegacySetup(query, stock, page, controller.signal, tenantId, compact ? WORKSPACE_PAGE_SIZE : undefined).then((value) => {
         if (!controller.signal.aborted) setData(value);
       }).catch((err: unknown) => {
         if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'Could not load initial setup.');
       }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     }, 200);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [query, stock, page, refresh, tenantId, catalogueRevision]);
+  }, [query, stock, page, refresh, tenantId, catalogueRevision, compact]);
 
   const downloadStocktake = async () => {
     if (downloading) return;
@@ -98,22 +100,7 @@ export function LegacyItemSetup({ csrfToken, tenantId = '', catalogueRevision = 
 
   if (!data && !error) return <article className="panel legacy-setup"><p>Loading initial item setup…</p></article>;
   const catalogueLocked = data?.catalogue_lock.is_locked ?? false;
-  return <article className="panel legacy-setup" id="catalogue-initial-setup">
-    <header className="legacy-heading"><div><h2>Items &amp; opening stock</h2></div>
-      <div className="legacy-heading-actions">
-        <button className="primary-button" type="button" disabled={!data?.can_edit || loading || catalogueLocked} onClick={() => setAddOpen(true)}>Add item</button>
-        {data?.can_stage_opening_file && <button className="secondary-button" type="button" disabled={loading}
-          onClick={() => setOpeningFileMode('upload')}>Upload opening stock</button>}
-        {data?.can_release_opening_file && <button className="secondary-button" type="button" disabled={loading}
-          onClick={() => setOpeningFileMode('release')}>Release opening stock</button>}
-        <button className="secondary-button" type="button" disabled={!data?.can_edit || downloadingStarter || loading}
-          onClick={() => void downloadStarter()}>{downloadingStarter ? 'Preparing list…' : 'Download starter item list'}</button>
-        {data?.can_lock_catalogue && data.summary.total > 0 ? <button className="secondary-button" type="button" disabled={loading}
-          onClick={() => { setCatalogueAction(catalogueLocked ? 'unlock' : 'lock'); setCatalogueReason(''); }}>
-          {catalogueLocked ? `Unlock list v${data.catalogue_lock.version}` : 'Lock item list'}
-        </button> : null}
-        <button className="secondary-button" type="button" disabled={!data?.can_edit || loading || catalogueLocked} onClick={() => setUploadOpen(true)}>Upload item list</button>
-      </div></header>
+  const overviewTools = <>
     <p className="legacy-explainer">Add one item or upload a list, then confirm prices and physical counts. Staging sends stock to quarantine for independent release.</p>
     <span className="status-badge status-warning">Setup only · not saleable stock</span>
     {data && data.summary.total > 0 ? <div className={`item-catalogue-lock ${catalogueLocked ? 'is-locked' : ''}`} role="status">
@@ -134,6 +121,24 @@ export function LegacyItemSetup({ csrfToken, tenantId = '', catalogueRevision = 
       <div><strong>{data.summary.total}</strong><span>Imported items</span></div><div><strong>{data.summary.positive_stock}</strong><span>Positive source balances</span></div>
       <div><strong>{data.summary.negative_stock}</strong><span>Negative balances to recount</span></div><div><strong>{data.summary.details_complete}</strong><span>Details complete for catalogue review</span></div>
     </div> : null}
+  </>;
+  return <article className="panel legacy-setup" id="catalogue-initial-setup">
+    <header className="legacy-heading">{!compact && <div><h2>Items &amp; opening stock</h2></div>}
+      <div className="legacy-heading-actions">
+        <button className="primary-button" type="button" disabled={!data?.can_edit || loading || catalogueLocked} onClick={() => setAddOpen(true)}>Add item</button>
+        {data?.can_stage_opening_file && <button className="secondary-button" type="button" disabled={loading}
+          onClick={() => setOpeningFileMode('upload')}>Upload opening stock</button>}
+        {data?.can_release_opening_file && <button className="secondary-button" type="button" disabled={loading}
+          onClick={() => setOpeningFileMode('release')}>Release opening stock</button>}
+        <button className="secondary-button" type="button" disabled={!data?.can_edit || downloadingStarter || loading}
+          onClick={() => void downloadStarter()}>{downloadingStarter ? 'Preparing list…' : 'Download starter item list'}</button>
+        {data?.can_lock_catalogue && data.summary.total > 0 ? <button className="secondary-button" type="button" disabled={loading}
+          onClick={() => { setCatalogueAction(catalogueLocked ? 'unlock' : 'lock'); setCatalogueReason(''); }}>
+          {catalogueLocked ? `Unlock list v${data.catalogue_lock.version}` : 'Lock item list'}
+        </button> : null}
+        <button className="secondary-button" type="button" disabled={!data?.can_edit || loading || catalogueLocked} onClick={() => setUploadOpen(true)}>Upload item list</button>
+      </div></header>
+    {compact ? <details className="compact-opening-tools"><summary>Opening stock progress and count sheets</summary>{overviewTools}</details> : overviewTools}
     {data && data.summary.total > 0 ? <div className="legacy-tools"><label>Find an item<input type="search" value={query} placeholder="Name, SKU or legacy code" onChange={(e) => { setQuery(e.target.value); setPage(1); }} /></label>
       <label>Source balance<select value={stock} onChange={(e) => { setStock(e.target.value); setPage(1); }}><option value="">All items</option><option value="positive">Positive balances</option><option value="negative">Negative balances</option></select></label>
       <button type="button" className="secondary-button" disabled={loading} onClick={() => setRefresh((r) => r + 1)}>Refresh</button></div>
@@ -149,9 +154,10 @@ export function LegacyItemSetup({ csrfToken, tenantId = '', catalogueRevision = 
           {item.completion?.sku_code && <small className="legacy-code">{item.completion.sku_code}</small>}
           {item.count_confirmation && !item.completion?.phase && <small className="legacy-code">Count from {item.count_confirmation.counted_on} confirmed</small>}
           {!item.completion?.phase && item.status === 'IN_PROGRESS' && item.missing_details.length > 0 &&
+            (compact ? <small className="legacy-code">{item.missing_details.length} details needed</small> :
             <ul className="legacy-code legacy-setup-blockers" aria-label="Still needed before staging">
               {item.missing_details.map((detail) => <li key={detail}>{detail}</li>)}
-            </ul>}
+            </ul>)}
         </td>
         <td>{!item.completion?.phase && <button type="button" className="secondary-button" disabled={!data.can_edit || loading} onClick={() => { setSelected(item); setNotice(''); }}>Complete details</button>}
           {((data.can_stage_opening_file && item.status === 'DETAILS_COMPLETE' && !item.completion?.phase) || (data.can_release_opening_file && item.completion?.phase === 'QUARANTINED')) && <button type="button" className="secondary-button" disabled={loading} onClick={() => { setSelected(null); setCompletionItem(item); }}>{item.completion?.phase === 'QUARANTINED' ? 'Independent release' : 'Stage opening setup'}</button>}
@@ -165,8 +171,8 @@ export function LegacyItemSetup({ csrfToken, tenantId = '', catalogueRevision = 
       onClose={() => setConfirmCountOpen(false)} onSaved={(message) => {
         setConfirmCountOpen(false); setNotice(message); setRefresh((value) => value + 1);
       }} />, document.body)}
-    {openingFileMode && <OpeningStockFileDialog mode={openingFileMode} csrfToken={csrfToken} tenantId={tenantId}
-      onClose={() => setOpeningFileMode(null)} onApplied={() => setRefresh((value) => value + 1)} />}
+    {openingFileMode && createPortal(<OpeningStockFileDialog mode={openingFileMode} csrfToken={csrfToken} tenantId={tenantId}
+      onClose={() => setOpeningFileMode(null)} onApplied={() => setRefresh((value) => value + 1)} />, document.body)}
     {uploadOpen && createPortal(<TenantItemUploadDialog csrfToken={csrfToken} tenantId={tenantId} onClose={() => setUploadOpen(false)} onImported={(result) => {
       setImportId(result.import_id ?? ''); setQuery(''); setStock(''); setPage(1); setRefresh((current) => current + 1);
       setNotice(`${result.created} items imported; ${result.existing} existing items retained. Download the stock-take sheet for a current physical count.`);
@@ -432,12 +438,17 @@ function ReferenceSearch({ sourceName, candidates, onChoose }: {
   const [query, setQuery] = useState(sourceName.split(/\s+/)[0] ?? '');
   const [rows, setRows] = useState<readonly GovernmentCatalogueMedicine[] | null>(null);
   const [total, setTotal] = useState(0);
+  const [referencePage, setReferencePage] = useState(1);
+  const [appliedReferenceQuery, setAppliedReferenceQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const find = async () => {
-    if (!query.trim()) return;
+  const find = async (term = query, nextPage = 1) => {
+    if (!term.trim() || busy) return;
     setBusy(true); setError('');
-    try { const page = await loadGovernmentCatalogue({ query, pageSize: 25 }); setRows(page.results); setTotal(page.count); }
+    try {
+      const page = await loadGovernmentCatalogue({ query: term, page: nextPage, pageSize: WORKSPACE_PAGE_SIZE });
+      setRows(page.results); setTotal(page.count); setReferencePage(page.page); setAppliedReferenceQuery(term);
+    }
     catch (err: unknown) { setError(err instanceof Error ? err.message : 'Could not search the national catalogue.'); }
     finally { setBusy(false); }
   };
@@ -445,8 +456,9 @@ function ReferenceSearch({ sourceName, candidates, onChoose }: {
   return <div className="legacy-reference"><h4>Find a national reference</h4><p>Compare the brand, strength, form and manufacturer against the actual pack before confirming a reference.</p>
     <div className="legacy-tools"><label>Reference search<input type="search" value={query} onChange={(e) => setQuery(e.target.value)} /></label><button type="button" className="secondary-button" disabled={busy || !query.trim()} onClick={() => { void find(); }}>{busy ? 'Searching…' : 'Search references'}</button></div>
     {error && <p role="alert" className="legacy-error">{error}</p>}
-    {rows ? <p>{total} reference candidate(s). {total > rows.length ? 'First 25 shown. Narrow the search to see others.' : ''}</p>
+    {rows ? <p>{total} reference candidate(s).</p>
       : shown.length > 0 && <h5>Suggested references</h5>}
-    {shown.length > 0 && <div className="table-scroll"><table><thead><tr><th>Reference</th><th>Generic / brand</th><th>Strength / form</th><th>Manufacturer</th><th>Action</th></tr></thead><tbody>{shown.map((r) => <tr key={r.code}><td>{r.code}</td><td>{r.generic_name}<small className="legacy-code">{r.brand_name}</small></td><td>{r.strength} · {r.dosage_form}</td><td>{r.manufacturer_name || 'Not supplied'}</td><td><button type="button" className="secondary-button" onClick={() => onChoose(r.code)}>Set reference for review</button></td></tr>)}</tbody></table></div>}
+    {shown.length > 0 && <div className="table-scroll pricing-entry-scroll"><table><thead><tr><th>Reference</th><th>Generic / brand</th><th>Strength / form</th><th>Manufacturer</th><th>Action</th></tr></thead><tbody>{shown.map((r) => <tr key={r.code}><td>{r.code}</td><td>{r.generic_name}<small className="legacy-code">{r.brand_name}</small></td><td>{r.strength} · {r.dosage_form}</td><td>{r.manufacturer_name || 'Not supplied'}</td><td><button type="button" className="secondary-button" onClick={() => onChoose(r.code)}>Set reference for review</button></td></tr>)}</tbody></table></div>}
+    {rows && <ListPagination count={total} page={referencePage} onPage={(next) => void find(appliedReferenceQuery, next)} />}
   </div>;
 }

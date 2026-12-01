@@ -1,12 +1,14 @@
 import { MfaSecurity } from './MfaSecurity.js';
 import { createPortal } from 'react-dom';
+import { InventoryPlanning } from './InventoryPlanning.js';
+import './CompactWorkspace.css';
 import { InventoryOperations } from './InventoryOperations.js';
 import { CountSheetUpload } from './CountSheetUpload.js';
 import { formatStockQuantity } from './stockQuantity.js';
 import { downloadInventoryCountTemplate, downloadStocktakeReport, loadStocktakeAccess } from './api.js';
 import { decideStockTransfer } from './api.js';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties, FormEvent } from 'react';
+import type { CSSProperties, FormEvent, ReactNode } from 'react';
 
 import {
   matchInventoryItemByBarcode,
@@ -21,6 +23,8 @@ import { IntegrationWorkspace } from './IntegrationWorkspace.js';
 import { LegacyItemSetup } from './LegacyItemSetup.js';
 import { CommerceOperations } from './CommerceOperations.js';
 import { CommercialPricing } from './CommercialPricing.js';
+import './PricingWorkspace.css';
+import { SearchableList, ListPagination, ListSearch, LocalSearchTable, PricingSkuPicker } from './SearchableList.js';
 import { PrescriptionOrigination } from './PrescriptionOrigination.js';
 import { IntakeModal } from './IntakeModal.js';
 import { IngestionWorkspaceProvider, useIngestionWorkspace } from './IngestionWorkspace.js';
@@ -48,8 +52,12 @@ import {
   HQApiError,
   executeHQBusinessAction,
   formatMoney,
-  loadActiveSubstances,
   loadCatalogueIntakeOptions,
+  loadCatalogueSkuPage,
+  loadCatalogueSubstancePage,
+  loadCatalogueClinicalPage,
+  loadCatalogueManufacturedPage,
+  loadCatalogueManufacturerPage,
   loadApprovedUnpaidClaims,
   loadClaimsAwaitingDecision,
   loadClaimsNeedingAttention,
@@ -76,11 +84,10 @@ import {
   loadUnclosedRegisterSessions,
   loadClaims,
   loadClaimIntakeSupplies,
-  loadClinicalProducts,
   ingestClinicalRecord,
-  loadManufacturedProducts,
-  loadManufacturers,
   loadPriceBooks,
+  loadPriceBookWorkspaceAccess,
+  WORKSPACE_PAGE_SIZE,
   loadPriceBookVersions,
   loadPriceBookEntries,
   loadPriceAssignments,
@@ -113,15 +120,20 @@ import {
   transitionPriceBookVersion,
   verifyPatientIdentifier,
   updateGovernmentCatalogueSelection,
+  loadInventoryBalancePage,
+  loadInventoryBatchPage,
+  loadInventoryLedgerPage,
+  loadInventoryLocationPage,
+  loadInventoryReservationPage,
   loadInventoryLocations,
   loadInventoryBranches,
   provisionInventoryLocation,
   loadInventoryBalances,
-  loadInventoryLedger,
   loadInventoryBatches,
-  loadInventoryReservations,
   loadStockTransfers,
-  loadStocktakes,
+  loadStocktakePage,
+  loadStocktakeSession,
+  loadStockTransferPage,
   loadQuotations,
   loadPickingWaves,
   loadPickingTasks,
@@ -140,14 +152,12 @@ import {
 } from './api.js';
 import { CsvBulkImportDialog } from './CsvBulkImportDialog.js';
 import type {
-  ActiveSubstanceSummary,
   CatalogueIntakeOptions,
   CatalogueIntakeInput,
   SystemHealth,
   PosRelease,
   PosReleaseCatalogue,
   ClaimFilters,
-  ClinicalProductSummary,
   DashboardMetric,
   GovernmentCataloguePage,
   HQBusinessAction,
@@ -191,9 +201,7 @@ import type {
   HQInventoryLocationItem,
   HQInventoryBranch,
   HQInventoryBalanceItem,
-  HQInventoryLedgerItem,
   HQInventoryBatchItem,
-  HQInventoryReservationItem,
   HQStockTransfer,
   HQStockTransferDraft,
   HQStockTransferReceipt,
@@ -206,15 +214,12 @@ import type {
   HQDeliveryRecordItem,
   HQSalesReturnItem,
   HQSalesOrderHoldItem,
-  ManufacturedProductSummary,
-  ManufacturerSummary,
   PriceBookSummary,
   PriceBookVersion,
+  PriceBookWorkspaceAccess,
+  PriceDraftBulkImportResult,
   PriceBookEntry,
-  PriceAssignment,
-  AppliedPriceSnapshot,
   ManualPriceOverride,
-  PriceLock,
   PriceResolutionResult,
   RoleDetail,
   UserRoleGrant,
@@ -815,7 +820,7 @@ export function Dashboard({
         </header>
 
         <main id="main-content">
-          <section className="page-intro">
+          {!['pricing', 'catalogue', 'inventory'].includes(activeView) ? <section className="page-intro">
             <div>
               <p className="eyebrow">{meta.eyebrow}</p>
               <h1>{activeView === 'overview' ? `${greeting()}, ${displayName(overview.user_name)}.` : meta.title}</h1>
@@ -831,7 +836,7 @@ export function Dashboard({
                 {refreshing ? 'Refreshing' : 'Refresh data'}
               </button>
             </div>
-          </section>
+          </section> : null}
 
           {refreshFailed ? (
             <div className="inline-alert" role="status">
@@ -1373,7 +1378,7 @@ function HeartbeatsTelemetryPanel() {
   );
 }
 
-type InventoryTab = 'balances' | 'ledger' | 'batches' | 'locations' | 'reservations' | 'transfers' | 'stocktakes' | 'operations';
+type InventoryTab = 'balances' | 'ledger' | 'batches' | 'locations' | 'reservations' | 'transfers' | 'stocktakes' | 'operations' | 'planning';
 
 type StockTransferDialogMode =
   | { readonly kind: 'create' }
@@ -1384,558 +1389,263 @@ type StockTransferDialogMode =
   | { readonly kind: 'receive'; readonly transfer: HQStockTransfer }
   | null;
 
-function InventoryView({
-  csrfToken,
-  overview,
-}: {
+const inventoryTools: readonly { key: InventoryTab; title: string; icon: IconName }[] = [
+  { key: 'balances', title: 'Stock balances', icon: 'inventory' },
+  { key: 'ledger', title: 'Inventory ledger', icon: 'docs' },
+  { key: 'batches', title: 'Batches & expiries', icon: 'database' },
+  { key: 'locations', title: 'Storage locations', icon: 'building' },
+  { key: 'reservations', title: 'Reservations', icon: 'shield' },
+  { key: 'transfers', title: 'Stock transfers', icon: 'arrow' },
+  { key: 'stocktakes', title: 'Stocktakes', icon: 'check' },
+  { key: 'operations', title: 'Exceptions & valuation', icon: 'alert' },
+  { key: 'planning', title: 'Replenishment & warehouse tasks', icon: 'settings' },
+];
+
+function InventoryView({ csrfToken, overview }: {
   readonly csrfToken: string;
   readonly overview: HQOverview;
 }) {
-  const selectableTenants = useMemo(
-    () => overview.network_items.filter((item) => item.status === 'ACTIVE'),
-    [overview.network_items],
-  );
-  const [tenantId, setTenantId] = useState(
-    overview.tenant_id || selectableTenants[0]?.id || '',
-  );
-  const [tab, setTab] = useState<InventoryTab>('balances');
-  const [balances, setBalances] = useState<readonly HQInventoryBalanceItem[] | null>(null);
-  const [ledger, setLedger] = useState<readonly HQInventoryLedgerItem[] | null>(null);
-  const [batches, setBatches] = useState<readonly HQInventoryBatchItem[] | null>(null);
-  const [locations, setLocations] = useState<readonly HQInventoryLocationItem[] | null>(null);
-  const [branches, setBranches] = useState<readonly HQInventoryBranch[] | null>(null);
-  const [reservations, setReservations] = useState<readonly HQInventoryReservationItem[] | null>(null);
-  const [transfers, setTransfers] = useState<readonly HQStockTransfer[] | null>(null);
-  const [stocktakes, setStocktakes] = useState<readonly HQStocktakeSession[] | null>(null);
-  const [canManageStocktakes, setCanManageStocktakes] = useState(false);
-  const [skus, setSkus] = useState<readonly HQSku[] | null>(null);
+  const tenants = overview.network_items.filter((item) => item.status === 'ACTIVE');
+  const [choice, setChoice] = useState('');
+  const tenant = tenants.find((item) => item.id === choice) ?? tenants[0];
+  const tenantId = overview.tenant_id || tenant?.id || '';
+  if (!tenantId) return <TenantWorkspaceRequired domain="inventory control" />;
+
+  return <TenantInventoryWorkspace key={tenantId} csrfToken={csrfToken} tenantId={tenantId}
+    tenantName={overview.tenant_id ? overview.tenant_name : tenant?.name ?? ''}
+    tenantPicker={!overview.tenant_id ? <label className="business-field">
+      <span>Operating tenant</span>
+      <select value={tenantId} onChange={(event) => setChoice(event.target.value)}>
+        {tenants.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+      </select>
+    </label> : null}
+  />;
+}
+
+type InventoryWorkflowData = {
+  readonly tab: InventoryTab;
+  readonly balances: readonly HQInventoryBalanceItem[];
+  readonly batches: readonly HQInventoryBatchItem[];
+  readonly locations: readonly HQInventoryLocationItem[];
+  readonly branches: readonly HQInventoryBranch[];
+  readonly transfers: readonly HQStockTransfer[];
+  readonly skus: readonly HQSku[];
+  readonly canManageStocktakes: boolean;
+};
+
+function TenantInventoryWorkspace({ csrfToken, tenantId, tenantName, tenantPicker }: {
+  readonly csrfToken: string;
+  readonly tenantId: string;
+  readonly tenantName: string;
+  readonly tenantPicker: ReactNode;
+}) {
+  const [tab, setTab] = useState<InventoryTab | null>(null);
+  const [references, setReferences] = useState<InventoryWorkflowData>();
   const [dialog, setDialog] = useState<StockTransferDialogMode>(null);
   const [locationDialogOpen, setLocationDialogOpen] = useState(false);
   const [notice, setNotice] = useState('');
-  const [failed, setFailed] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [revision, setRevision] = useState(0);
+
+  const reload = () => setRevision((value) => value + 1);
 
   useEffect(() => {
-    const nextTenantId = overview.tenant_id
-      || (selectableTenants.some((tenant) => tenant.id === tenantId)
-        ? tenantId
-        : selectableTenants[0]?.id || '');
-    if (nextTenantId !== tenantId) setTenantId(nextTenantId);
-  }, [overview.tenant_id, selectableTenants, tenantId]);
-
-  const reload = useCallback(async (signal?: AbortSignal) => {
-    if (!tenantId) return;
-    setLoading(true);
-    setFailed(false);
-    try {
-      const [b, l, bt, loc, r, t, st, s, branchOptions, stocktakeAccess] = await Promise.all([
-        loadInventoryBalances(tenantId, signal),
-        loadInventoryLedger(tenantId, signal),
-        loadInventoryBatches(tenantId, signal),
-        loadInventoryLocations(tenantId, signal),
-        loadInventoryReservations(tenantId, signal),
-        loadStockTransfers(tenantId, signal),
-        loadStocktakes(tenantId, signal),
-        loadTenantSkus(tenantId, signal),
-        loadInventoryBranches(tenantId, signal).catch(() => [] as const),
-        loadStocktakeAccess(tenantId, signal).catch(() => ({ can_manage: false })),
-      ]);
-      if (signal?.aborted) return;
-      setBalances(b);
-      setLedger(l);
-      setBatches(bt);
-      setLocations(loc);
-      setBranches(branchOptions);
-      setReservations(r);
-      setTransfers(t);
-      setStocktakes(st);
-      setCanManageStocktakes(stocktakeAccess.can_manage);
-      setSkus(s);
-    } catch {
-      if (!signal?.aborted) setFailed(true);
-    } finally {
-      if (!signal?.aborted) setLoading(false);
-    }
-  }, [tenantId]);
-
-  useEffect(() => {
+    if (tab !== 'locations' && tab !== 'transfers' && tab !== 'stocktakes' && tab !== 'operations' && tab !== 'planning') return;
     const controller = new AbortController();
-    void reload(controller.signal);
+    const { signal } = controller;
+    setError('');
+    void Promise.all([
+      tab === 'transfers' ? loadInventoryBalances(tenantId, signal) : [],
+      tab === 'stocktakes' || tab === 'operations' ? loadInventoryBatches(tenantId, signal) : [],
+      tab !== 'locations' ? loadInventoryLocations(tenantId, signal) : [],
+      tab === 'locations' ? loadInventoryBranches(tenantId, signal) : [],
+      tab === 'operations' ? loadStockTransfers(tenantId, signal) : [],
+      tab === 'stocktakes' ? loadTenantSkus(tenantId, signal) : [],
+      tab === 'stocktakes' ? loadStocktakeAccess(tenantId, signal).catch(() => ({ can_manage: false })) : { can_manage: false },
+    ]).then(([balances, batches, locations, branches, transfers, skus, access]) => {
+      if (!signal.aborted) setReferences({ tab, balances, batches, locations, branches, transfers, skus, canManageStocktakes: access.can_manage });
+    }).catch(() => {
+      if (!signal.aborted) setError('Could not load the workflow records. Try again.');
+    });
     return () => controller.abort();
-  }, [reload]);
+  }, [revision, tab, tenantId]);
 
-  if (!tenantId) {
-    return <TenantWorkspaceRequired domain="inventory control" />;
-  }
-
-  if (loading) {
-    return (
-      <article className="panel">
-        <PanelHeader eyebrow="Inventory Control" title="Stock & Ledger Governance" />
-        <p className="panel-note">Loading authoritative inventory balances and ledger entries…</p>
-      </article>
-    );
-  }
-
-  if (failed) {
-    return (
-      <article className="panel">
-        <PanelHeader eyebrow="Inventory Control" title="Stock & Ledger Governance" />
-        <div className="inline-alert" role="status">
-          <Icon name="alert" /> Could not load inventory control records. Verify tenant workspace session.
-        </div>
-      </article>
-    );
-  }
-
+  const workflow = references?.tab === tab ? references : undefined;
+  const tool = inventoryTools.find((item) => item.key === tab);
+  const close = () => { setTab(null); setError(''); };
   return (
-    <>
-      {overview.is_platform_overview ? (
-        <section className="procurement-scope panel">
-          <div>
-            <p className="eyebrow">Tenant stock authority</p>
-            <h2>Inventory operating workspace</h2>
-            <span>Balances, custody locations, reservations, and inter-branch transfers remain isolated to one pharmacy tenant.</span>
-          </div>
-          <label>
-            <span>Operating tenant</span>
-            <select onChange={(event) => setTenantId(event.target.value)} value={tenantId}>
-              {selectableTenants.map((tenant) => (
-                <option key={tenant.id} value={tenant.id}>{tenant.name}</option>
-              ))}
-            </select>
-          </label>
-        </section>
-      ) : null}
-      {notice ? <div className="procurement-notice" role="status"><Icon name="check" /> {notice}</div> : null}
-      <section className="metric-grid inventory-authority-strip" aria-label="Tenant stock authority summary">
-        <button className="metric-card metric-teal metric-card-button" onClick={() => setTab('balances')} type="button">
-          <div className="metric-top"><span><Icon name="inventory" /></span><small>Open balances</small></div>
-          <strong>{formatNumber(balances?.length ?? 0)}</strong>
-          <p>Stock balances</p>
-          <small>Projected quantity by location, SKU and lot</small>
-        </button>
-        <button className="metric-card metric-violet metric-card-button" onClick={() => setTab('batches')} type="button">
-          <div className="metric-top"><span><Icon name="database" /></span><small>Open batches</small></div>
-          <strong>{formatNumber(batches?.filter((batch) => batch.quality_status === 'RELEASED').length ?? 0)}</strong>
-          <p>FEFO-ready batches</p>
-          <small>{formatNumber(batches?.filter((batch) => batch.quality_status !== 'RELEASED').length ?? 0)} on quality hold</small>
-        </button>
-        <button className="metric-card metric-amber metric-card-button" onClick={() => setTab('reservations')} type="button">
-          <div className="metric-top"><span><Icon name="shield" /></span><small>Open reservations</small></div>
-          <strong>{formatNumber(reservations?.length ?? 0)}</strong>
-          <p>Allocated stock</p>
-          <small>Held against dispensing and sales demand</small>
-        </button>
-        <button className="metric-card metric-navy metric-card-button" onClick={() => setTab('transfers')} type="button">
-          <div className="metric-top"><span><Icon name="arrow" /></span><small>Open transfers</small></div>
-          <strong>{formatNumber(transfers?.length ?? 0)}</strong>
-          <p>Stock transfers</p>
-          <small>{formatNumber(locations?.length ?? 0)} custody locations</small>
-        </button>
-      </section>
-      <article className="panel inventory-workspace">
-        <PanelHeader eyebrow="Stock & Ledger Governance" title="Inventory Control & Stock Ledger" />
-        <p className="panel-note">
-          Tenant stock authority is absolute: balances, ledger entries, batches, reservations and transfers
-          never mix across pharmacies. Every quantity change is append-only in the ledger.
-        </p>
-
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', marginBottom: '20px' }}>
-          <div className="segmented" role="tablist">
-          <button
-            className={tab === 'balances' ? 'segmented-option is-active' : 'segmented-option'}
-            onClick={() => setTab('balances')}
-            type="button"
-          >
-            Stock balances ({balances?.length ?? 0})
-          </button>
-          <button
-            className={tab === 'ledger' ? 'segmented-option is-active' : 'segmented-option'}
-            onClick={() => setTab('ledger')}
-            type="button"
-          >
-            Inventory ledger ({ledger?.length ?? 0})
-          </button>
-          <button
-            className={tab === 'batches' ? 'segmented-option is-active' : 'segmented-option'}
-            onClick={() => setTab('batches')}
-            type="button"
-          >
-            Batches &amp; expiries ({batches?.length ?? 0})
-          </button>
-          <button
-            className={tab === 'locations' ? 'segmented-option is-active' : 'segmented-option'}
-            onClick={() => setTab('locations')}
-            type="button"
-          >
-            Locations ({locations?.length ?? 0})
-          </button>
-          <button
-            className={tab === 'reservations' ? 'segmented-option is-active' : 'segmented-option'}
-            onClick={() => setTab('reservations')}
-            type="button"
-          >
-            Reservations ({reservations?.length ?? 0})
-          </button>
-          <button
-            className={tab === 'transfers' ? 'segmented-option is-active' : 'segmented-option'}
-            onClick={() => setTab('transfers')}
-            type="button"
-          >
-            Transfers ({transfers?.length ?? 0})
-          </button>
-          <button
-            className={tab === 'stocktakes' ? 'segmented-option is-active' : 'segmented-option'}
-            onClick={() => setTab('stocktakes')}
-            type="button"
-          >
-            Stocktakes ({stocktakes?.length ?? 0})
-          </button>
-          <button type="button" className={tab === 'operations' ? 'segmented-option is-active' : 'segmented-option'} onClick={() => setTab('operations')}>Exceptions & valuation</button>
-          </div>
+    <div className="compact-workspace">
+      <header className="panel compact-workspace-header">
+        <div><p className="eyebrow">{tenantName}</p><h1>Inventory</h1></div>
+        {tenantPicker}
+      </header>
+      <section className="panel compact-workspace-tools" aria-label="Inventory tools">
+        <div className="compact-tool-grid">
+          {inventoryTools.map((item) => <button className="secondary-button" aria-haspopup="dialog" key={item.key} type="button" onClick={() => { setError(''); setTab(item.key); }}>
+            <Icon name={item.icon} /> {item.title}
+          </button>)}
         </div>
-
-      {tab === 'operations' && <InventoryOperations key={tenantId} tenantId={tenantId} csrfToken={csrfToken} batches={batches ?? []} locations={locations ?? []} transfers={transfers ?? []} onChanged={() => reload()} />}
-      {tab === 'balances' && (
-        <>
-          <p className="panel-note">
-            Real-time projected inventory quantities per location, SKU, and lot batch. Available stock enforces strict allocation rules.
-          </p>
-          {balances && balances.length > 0 ? (
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>SKU / Product</th>
-                    <th>Location</th>
-                    <th>Batch Lot</th>
-                    <th>On Hand</th>
-                    <th>Reserved</th>
-                    <th>Quarantined</th>
-                    <th>Damaged</th>
-                    <th>Expired</th>
-                    <th>Available Quantity</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {balances.map((b) => (
-                    <tr key={b.id}>
-                      <td>
-                        <strong>{b.sku_name || b.sku_code || 'SKU Item'}</strong>
-                        {b.sku_code ? <small className="row-detail"><code>{b.sku_code}</code></small> : null}
-                      </td>
-                      <td><small>{b.location_name || 'Main Location'}</small></td>
-                      <td><code>{b.batch_number || '—'}</code></td>
-                      <td><strong>{b.on_hand}</strong></td>
-                      <td><small style={{ color: 'var(--amber-700)' }}>{b.reserved}</small></td>
-                      <td><small style={{ color: b.quarantined !== '0' ? '#f59e0b' : 'var(--muted)' }}>{b.quarantined}</small></td>
-                      <td><small style={{ color: b.damaged !== '0' ? '#ef4444' : 'var(--muted)' }}>{b.damaged}</small></td>
-                      <td><small style={{ color: b.expired !== '0' ? '#ef4444' : 'var(--muted)' }}>{b.expired}</small></td>
-                      <td>
-                        <strong style={{ color: 'var(--teal-500)', fontSize: '0.95rem' }}>{b.available}</strong>
-                      </td>
-                      <td>
-                        <span className={`status-badge ${b.quality_status === 'RELEASED' || !b.quality_status ? 'status-active' : 'status-warning'}`}>
-                          <i />
-                          {b.quality_status || 'RELEASED'}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+      </section>
+      {notice ? <p className="pricing-feedback" role="status"><Icon name="check" /> {notice}</p> : null}
+      {tool ? createPortal(
+        <IntakeModal className="pricing-dialog inventory-compact-dialog" title={tool.title} onClose={close}>
+          {error ? <PricingLoadError text={error} onRetry={reload} /> : null}
+          {tab === 'balances' ? <>
+            <SearchableList tenantId={tenantId} loader={loadInventoryBalancePage} refresh={revision} label="Stock balances"
+              searchLabel="Find item, batch or location" empty="No stock balances." columns={['SKU / Product', 'Available', 'Location', 'Batch Lot', 'On Hand', 'Reserved', 'Quarantined', 'Damaged', 'Expired', 'Status']} renderRow={(b) => (
+              <>
+                  <td>
+                    <strong>{b.sku_name || b.sku_code || 'SKU Item'}</strong>
+                    {b.sku_code ? <small className="row-detail"><code>{b.sku_code}</code></small> : null}
+                  </td>
+                  <td><strong className="inventory-available">{formatStockQuantity(b.available)}</strong></td>
+                  <td><small>{b.location_name || 'Main Location'}</small></td>
+                  <td><code>{b.batch_number || '—'}</code></td>
+                  <td>{formatStockQuantity(b.on_hand)}</td>
+                  <td className={Number(b.reserved) > 0 ? 'inventory-held' : 'muted-cell'}>{formatStockQuantity(b.reserved)}</td>
+                  <td className={Number(b.quarantined) > 0 ? 'inventory-held' : 'muted-cell'}>{formatStockQuantity(b.quarantined)}</td>
+                  <td className={Number(b.damaged) > 0 ? 'text-rose' : 'muted-cell'}>{formatStockQuantity(b.damaged)}</td>
+                  <td className={Number(b.expired) > 0 ? 'text-rose' : 'muted-cell'}>{formatStockQuantity(b.expired)}</td>
+                  <td>
+                    <span className={`status-badge ${b.quality_status === 'RELEASED' || !b.quality_status ? 'status-active' : 'status-warning'}`}>
+                      <i />
+                      {b.quality_status || 'RELEASED'}
+                    </span>
+                  </td>
+              </>
+            )} />
+          </> : null}
+          {tab === 'ledger' ? <>
+            <SearchableList tenantId={tenantId} loader={loadInventoryLedgerPage} refresh={revision} label="Inventory ledger"
+              searchLabel="Find item, batch, location or entry type" empty="No ledger entries." columns={['Timestamp', 'Entry Type', 'SKU Code', 'Location', 'Batch Lot', 'Quantity Delta', 'Base Delta', 'Source Document', 'Reason / Notes']} renderRow={(l) => (
+              <>
+                  <td><small>{formatDate(l.transaction_timestamp)}</small></td>
+                  <td>
+                    <span className="reference-badge is-selected" style={{ fontSize: '0.72rem' }}>
+                      {l.entry_type}
+                    </span>
+                  </td>
+                  <td><code>{l.sku_code || '—'}</code></td>
+                  <td><small>{l.location_name || 'Main Location'}</small></td>
+                  <td><code>{l.batch_number || '—'}</code></td>
+                  <td>
+                    <strong style={{ color: parseFloat(l.quantity_delta) >= 0 ? 'var(--teal-500)' : '#ef4444' }}>
+                      {parseFloat(l.quantity_delta) >= 0 ? `+${l.quantity_delta}` : l.quantity_delta} {l.unit}
+                    </strong>
+                  </td>
+                  <td><small>{l.base_quantity_delta}</small></td>
+                  <td>
+                    <small><code>{l.source_document_type}</code> #{l.source_document_id.slice(0, 8)}</small>
+                  </td>
+                  <td><small>{l.reason_code || l.notes || '—'}</small></td>
+              </>
+            )} />
+          </> : null}
+          {tab === 'batches' ? <>
+            <SearchableList tenantId={tenantId} loader={loadInventoryBatchPage} refresh={revision} label="Inventory batches"
+              searchLabel="Find item, batch or quality status" empty="No inventory batches." columns={['Manufacturer Batch #', 'SKU Code', 'Manufacture Date', 'Expiry Date', 'Quality Status', 'Recall Status']} renderRow={(bt) => (
+              <>
+                  <td><strong><code>{bt.manufacturer_batch_number}</code></strong></td>
+                  <td><code>{bt.sku_code || '—'}</code></td>
+                  <td><small>{bt.manufacture_date ? formatDate(bt.manufacture_date) : '—'}</small></td>
+                  <td>
+                    <strong style={{ color: 'var(--teal-500)' }}>{formatDate(bt.expiry_date)}</strong>
+                  </td>
+                  <td>
+                    <span className={`status-badge ${bt.quality_status === 'RELEASED' ? 'status-active' : 'status-warning'}`}>
+                      <i />
+                      {bt.quality_status}
+                    </span>
+                  </td>
+                  <td>
+                    <span className={`reference-badge ${bt.recall_status === 'NONE' ? '' : 'is-selected'}`}>
+                      {bt.recall_status}
+                    </span>
+                  </td>
+              </>
+            )} />
+          </> : null}
+          {tab === 'locations' ? <>
+            <div className="compact-dialog-actions">
+              <button className="primary-button" disabled={!workflow?.branches.length} onClick={() => setLocationDialogOpen(true)} type="button">
+                <Icon name="plus" /> Add storage location
+              </button>
+              {workflow && !workflow.branches.length ? <small className="muted-cell">An active branch is required to add a storage location.</small> : null}
             </div>
-          ) : (
-            <EmptyState
-              icon="inventory"
-              title="No stock balances found"
-              detail="Stock balances appear here automatically as goods receipts and inventory entries are posted."
-            />
-          )}
-        </>
-      )}
-
-      {tab === 'ledger' && (
-        <>
-          <p className="panel-note">
-            Immutable, append-only inventory transaction ledger. Every stock movement, receipt, issue, or transfer produces an auditable entry.
-          </p>
-          {ledger && ledger.length > 0 ? (
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Timestamp</th>
-                    <th>Entry Type</th>
-                    <th>SKU Code</th>
-                    <th>Location</th>
-                    <th>Batch Lot</th>
-                    <th>Quantity Delta</th>
-                    <th>Base Delta</th>
-                    <th>Source Document</th>
-                    <th>Reason / Notes</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {ledger.map((l) => (
-                    <tr key={l.id}>
-                      <td><small>{formatDate(l.transaction_timestamp)}</small></td>
-                      <td>
-                        <span className="reference-badge is-selected" style={{ fontSize: '0.72rem' }}>
-                          {l.entry_type}
-                        </span>
-                      </td>
-                      <td><code>{l.sku_code || '—'}</code></td>
-                      <td><small>{l.location_name || 'Main Location'}</small></td>
-                      <td><code>{l.batch_number || '—'}</code></td>
-                      <td>
-                        <strong style={{ color: parseFloat(l.quantity_delta) >= 0 ? 'var(--teal-500)' : '#ef4444' }}>
-                          {parseFloat(l.quantity_delta) >= 0 ? `+${l.quantity_delta}` : l.quantity_delta} {l.unit}
-                        </strong>
-                      </td>
-                      <td><small>{l.base_quantity_delta}</small></td>
-                      <td>
-                        <small><code>{l.source_document_type}</code> #{l.source_document_id.slice(0, 8)}</small>
-                      </td>
-                      <td><small>{l.reason_code || l.notes || '—'}</small></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <EmptyState
-              icon="database"
-              title="No ledger entries found"
-              detail="Immutable inventory ledger audit logs will appear here when inventory transactions occur."
-            />
-          )}
-        </>
-      )}
-
-      {tab === 'batches' && (
-        <>
-          <p className="panel-note">
-            Manufacturer batch lot tracking, quality disposition status, and FEFO expiry management.
-          </p>
-          {batches && batches.length > 0 ? (
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Manufacturer Batch #</th>
-                    <th>SKU Code</th>
-                    <th>Manufacture Date</th>
-                    <th>Expiry Date</th>
-                    <th>Quality Status</th>
-                    <th>Recall Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {batches.map((bt) => (
-                    <tr key={bt.id}>
-                      <td><strong><code>{bt.manufacturer_batch_number}</code></strong></td>
-                      <td><code>{bt.sku_code || '—'}</code></td>
-                      <td><small>{bt.manufacture_date ? formatDate(bt.manufacture_date) : '—'}</small></td>
-                      <td>
-                        <strong style={{ color: 'var(--teal-500)' }}>{formatDate(bt.expiry_date)}</strong>
-                      </td>
-                      <td>
-                        <span className={`status-badge ${bt.quality_status === 'RELEASED' ? 'status-active' : 'status-warning'}`}>
-                          <i />
-                          {bt.quality_status}
-                        </span>
-                      </td>
-                      <td>
-                        <span className={`reference-badge ${bt.recall_status === 'NONE' ? '' : 'is-selected'}`}>
-                          {bt.recall_status}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <EmptyState
-              icon="store"
-              title="No lot batches found"
-              detail="Lot batches and expiry dates are registered automatically during goods receipt inspection."
-            />
-          )}
-        </>
-      )}
-
-      {tab === 'locations' && (
-        <>
-          <div className="inventory-location-heading">
-            <p className="panel-note">Physical and logical inventory locations, zone classifications, and storage capabilities.</p>
-            {!branches?.length ? <small className="muted-cell">An active branch is required. Register or activate one in Pharmacy network first.</small> : null}
-            <button className="primary-button" disabled={!branches?.length} onClick={() => setLocationDialogOpen(true)} type="button">
-              <Icon name="building" /> Add storage location
-            </button>
-          </div>
-          {locations && locations.length > 0 ? (
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Location Code</th>
-                    <th>Name</th>
-                    <th>Type</th>
-                    <th>Branch</th>
-                    <th>Capabilities</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {locations.map((loc) => (
-                    <tr key={loc.id}>
-                      <td><strong><code>{loc.location_code}</code></strong></td>
-                      <td><strong>{loc.name}</strong></td>
-                      <td>
-                        <span className="reference-badge" style={{ fontSize: '0.72rem' }}>
-                          {loc.location_type}
-                        </span>
-                      </td>
-                      <td><small>{loc.branch_name || 'Main Branch'}</small></td>
-                      <td>
-                        <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
-                          {loc.cold_chain_capability ? <span className="positive-chip" style={{ fontSize: '0.65rem' }}>Cold Chain</span> : null}
-                          {loc.controlled_drug_capability ? <span className="positive-chip" style={{ fontSize: '0.65rem', background: 'rgba(168, 85, 247, 0.16)', color: '#a855f7' }}>Vault</span> : null}
-                          {loc.quarantine_capability ? <span className="positive-chip" style={{ fontSize: '0.65rem', background: 'rgba(245, 158, 11, 0.16)', color: '#f59e0b' }}>Quarantine</span> : null}
-                          {!loc.cold_chain_capability && !loc.controlled_drug_capability && !loc.quarantine_capability ? <small>Standard</small> : null}
-                        </div>
-                      </td>
-                      <td>
-                        <span className={`status-badge ${loc.status === 'ACTIVE' ? 'status-active' : 'status-warning'}`}>
-                          <i />
-                          {loc.status}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <EmptyState
-              icon="building"
-              title="No locations configured"
-              detail="Storage locations and pharmacy dispensaries appear here."
-            />
-          )}
-        </>
-      )}
-
-      {tab === 'reservations' && (
-        <>
-          <p className="panel-note">
-            Active stock reservations locking quantities for sales orders, preauthorisations, or clinical dispensing.
-          </p>
-          {reservations && reservations.length > 0 ? (
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Reservation # / ID</th>
-                    <th>SKU Code</th>
-                    <th>Location</th>
-                    <th>Requested Qty</th>
-                    <th>Allocated Qty</th>
-                    <th>Status</th>
-                    <th>Created At</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {reservations.map((r) => (
-                    <tr key={r.id}>
-                      <td><strong><code>{r.id.slice(0, 8)}</code></strong></td>
-                      <td><code>{r.sku_code || '—'}</code></td>
-                      <td><small>{r.location_name || 'Main Location'}</small></td>
-                      <td><small>{r.requested_quantity}</small></td>
-                      <td><strong style={{ color: 'var(--teal-500)' }}>{r.allocated_quantity}</strong></td>
-                      <td>
-                        <span className={`status-badge ${r.status === 'ALLOCATED' || r.status === 'FULFILLED' ? 'status-active' : 'status-warning'}`}>
-                          <i />
-                          {r.status}
-                        </span>
-                      </td>
-                      <td><small>{formatDate(r.created_at)}</small></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <EmptyState
-              icon="check"
-              title="No active reservations"
-              detail="Stock reservations appear here when orders or dispensing requests lock available inventory."
-            />
-          )}
-        </>
-      )}
-
-        {tab === 'transfers' ? (
-          <StockTransfersTab
-            balances={balances ?? []}
-            locations={locations ?? []}
-            onDialog={setDialog}
-            transfers={transfers ?? []}
-          />
-        ) : null}
-        {tab === 'stocktakes' ? (
-          <StocktakeRegister
-            batches={batches ?? []}
-            canManage={canManageStocktakes}
-            csrfToken={csrfToken}
-            locations={locations ?? []}
-            onChanged={async (message) => {
-              setNotice(message);
-              await reload();
-            }}
-            sessions={stocktakes ?? []}
-            skus={skus ?? []}
-            tenantId={tenantId}
-          />
-        ) : null}
-      </article>
-      {dialog ? (
-        <StockTransferDialog
-          balances={balances ?? []}
-          csrfToken={csrfToken}
-          dialog={dialog}
-          locations={locations ?? []}
-          onClose={() => setDialog(null)}
-          onOpenInventoryTab={(nextTab) => {
-            setDialog(null);
-            setTab(nextTab);
-          }}
-          onSaved={async (message) => {
-            setDialog(null);
-            setNotice(message);
-            await reload();
-          }}
-          tenantId={tenantId}
-        />
+            <SearchableList tenantId={tenantId} loader={loadInventoryLocationPage} refresh={revision} label="Storage locations"
+              searchLabel="Find location, branch or type" empty="No storage locations." columns={['Location Code', 'Name', 'Type', 'Branch', 'Capabilities', 'Status']} renderRow={(loc) => (
+              <>
+                  <td><strong><code>{loc.location_code}</code></strong></td>
+                  <td><strong>{loc.name}</strong></td>
+                  <td>
+                    <span className="reference-badge" style={{ fontSize: '0.72rem' }}>
+                      {loc.location_type}
+                    </span>
+                  </td>
+                  <td><small>{loc.branch_name || 'Main Branch'}</small></td>
+                  <td>
+                    <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+                      {loc.cold_chain_capability ? <span className="positive-chip" style={{ fontSize: '0.65rem' }}>Cold Chain</span> : null}
+                      {loc.controlled_drug_capability ? <span className="positive-chip" style={{ fontSize: '0.65rem', background: 'rgba(168, 85, 247, 0.16)', color: '#a855f7' }}>Vault</span> : null}
+                      {loc.quarantine_capability ? <span className="positive-chip" style={{ fontSize: '0.65rem', background: 'rgba(245, 158, 11, 0.16)', color: '#f59e0b' }}>Quarantine</span> : null}
+                      {!loc.cold_chain_capability && !loc.controlled_drug_capability && !loc.quarantine_capability ? <small>Standard</small> : null}
+                    </div>
+                  </td>
+                  <td>
+                    <span className={`status-badge ${loc.status === 'ACTIVE' ? 'status-active' : 'status-warning'}`}>
+                      <i />
+                      {loc.status}
+                    </span>
+                  </td>
+              </>
+            )} />
+          </> : null}
+          {tab === 'reservations' ? <>
+            <SearchableList tenantId={tenantId} loader={loadInventoryReservationPage} refresh={revision} label="Inventory reservations"
+              searchLabel="Find item, reservation or status" empty="No stock reservations." columns={['Reservation # / ID', 'SKU Code', 'Location', 'Requested Qty', 'Allocated Qty', 'Status', 'Created At']} renderRow={(r) => (
+              <>
+                  <td><strong><code>{r.id.slice(0, 8)}</code></strong></td>
+                  <td><code>{r.sku_code || '—'}</code></td>
+                  <td><small>{r.location_name || 'Main Location'}</small></td>
+                  <td><small>{r.requested_quantity}</small></td>
+                  <td><strong style={{ color: 'var(--teal-500)' }}>{r.allocated_quantity}</strong></td>
+                  <td>
+                    <span className={`status-badge ${r.status === 'ALLOCATED' || r.status === 'FULFILLED' ? 'status-active' : 'status-warning'}`}>
+                      <i />
+                      {r.status}
+                    </span>
+                  </td>
+                  <td><small>{formatDate(r.created_at)}</small></td>
+              </>
+            )} />
+          </> : null}
+          {tab === 'transfers' && workflow ? <StockTransfersTab balances={workflow.balances} locations={workflow.locations} onDialog={setDialog} tenantId={tenantId} refresh={revision} /> : null}
+          {tab === 'stocktakes' && workflow ? (
+            <StocktakeRegister batches={workflow.batches} canManage={workflow.canManageStocktakes} csrfToken={csrfToken} locations={workflow.locations}
+              onChanged={async (message) => { setNotice(message); reload(); }} refresh={revision} skus={workflow.skus} tenantId={tenantId} />
+          ) : null}
+          {tab === 'operations' && workflow ? <InventoryOperations tenantId={tenantId} csrfToken={csrfToken} batches={workflow.batches}
+            locations={workflow.locations} transfers={workflow.transfers} onChanged={async () => reload()} /> : null}
+          {tab === 'planning' && workflow ? <InventoryPlanning tenantId={tenantId} csrfToken={csrfToken} locations={workflow.locations} /> : null}
+          {tab !== 'locations' && ['transfers', 'stocktakes', 'operations', 'planning'].includes(tab ?? '') && !workflow && !error
+            ? <p className="pricing-message" role="status">Loading workflow records…</p> : null}
+        </IntakeModal>, document.body,
       ) : null}
-      {locationDialogOpen ? (
-        <InventoryLocationDialog
-          branches={branches ?? []}
-          csrfToken={csrfToken}
-          onClose={() => setLocationDialogOpen(false)}
+      {dialog && workflow ? createPortal(
+        <StockTransferDialog balances={workflow.balances} csrfToken={csrfToken} dialog={dialog} locations={workflow.locations}
+          onClose={() => setDialog(null)}
+          onOpenInventoryTab={(nextTab) => { setDialog(null); setTab(nextTab); }}
+          onSaved={async (message) => { setDialog(null); setNotice(message); reload(); }} tenantId={tenantId} />, document.body,
+      ) : null}
+      {locationDialogOpen && workflow ? createPortal(
+        <InventoryLocationDialog branches={workflow.branches} csrfToken={csrfToken} onClose={() => setLocationDialogOpen(false)}
           onSaved={async (location) => {
             setLocationDialogOpen(false);
             setNotice(`${location.name} provisioned for ${location.branch_name || 'the selected branch'}.`);
-            await reload();
-          }}
-          tenantId={tenantId}
-        />
+            reload();
+          }} tenantId={tenantId} />, document.body,
       ) : null}
-    </>
+    </div>
   );
 }
 
@@ -1983,12 +1693,7 @@ function InventoryLocationDialog({
   };
 
   return (
-    <div className="business-dialog-backdrop" onClick={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }} role="presentation">
-      <section aria-labelledby="inventory-location-title" aria-modal="true" className="business-dialog inventory-location-dialog" role="dialog">
-        <header>
-          <div><p className="eyebrow">Inventory setup</p><h2 id="inventory-location-title">Add storage location</h2></div>
-          <button aria-label="Close dialog" disabled={busy} onClick={onClose} type="button"><Icon name="close" /></button>
-        </header>
+    <IntakeModal title="Add storage location" busy={busy} className="inventory-location-dialog" onClose={onClose}>
         <form onSubmit={(event) => void submit(event)}>
           <p className="business-dialog-confirm"><Icon name="shield" /> Storage safety flags are derived from the location type. A controlled vault or cold room appears only when explicitly selected.</p>
           <div className="stocktake-form-grid">
@@ -2000,8 +1705,7 @@ function InventoryLocationDialog({
           {error ? <p className="business-dialog-error" role="alert"><Icon name="alert" /> {error}</p> : null}
           <footer><button className="secondary-button" disabled={busy} onClick={onClose} type="button">Cancel</button><button className="primary-button" disabled={busy || !branchId || !locationCode.trim() || !name.trim()} type="submit">{busy ? 'Provisioning…' : 'Add location'}</button></footer>
         </form>
-      </section>
-    </div>
+    </IntakeModal>
   );
 }
 
@@ -2013,7 +1717,7 @@ export function StocktakeRegister({
   csrfToken,
   locations,
   onChanged,
-  sessions,
+  refresh = 0,
   skus,
   tenantId,
 }: {
@@ -2022,7 +1726,7 @@ export function StocktakeRegister({
   readonly csrfToken: string;
   readonly locations: readonly HQInventoryLocationItem[];
   readonly onChanged: (message: string) => Promise<void>;
-  readonly sessions: readonly HQStocktakeSession[];
+  readonly refresh?: number;
   readonly skus: readonly HQSku[];
   readonly tenantId: string;
 }) {
@@ -2030,11 +1734,29 @@ export function StocktakeRegister({
   const [uploadSession, setUploadSession] = useState<HQStocktakeSession | null>(null);
   const [busySession, setBusySession] = useState('');
   const [error, setError] = useState('');
+  const [selectedSession, setSelectedSession] = useState('');
+  const [session, setSession] = useState<HQStocktakeSession>();
+  const [sessionFailed, setSessionFailed] = useState(false);
+  const [sessionRetry, setSessionRetry] = useState(0);
+
+  useEffect(() => {
+    if (!selectedSession) return;
+    const controller = new AbortController();
+    setSessionFailed(false);
+    loadStocktakeSession(selectedSession, tenantId, controller.signal)
+      .then((loaded) => { if (!controller.signal.aborted) setSession(loaded); })
+      .catch(() => { if (!controller.signal.aborted) setSessionFailed(true); });
+    return () => controller.abort();
+  }, [refresh, selectedSession, sessionRetry, tenantId]);
+  const actions = session?.actions ?? [];
+  const underReview = session?.status === 'REVIEW';
+  const showVariances = session ? ['REVIEW', 'POSTED', 'CLOSED'].includes(session.status) : false;
   const submitReview = async (session: HQStocktakeSession) => {
     setBusySession(session.id);
     setError('');
     try {
-      await reviseStocktake(session.id, 'submit-review', {}, tenantId, csrfToken);
+      const updated = await reviseStocktake(session.id, 'submit-review', {}, tenantId, csrfToken);
+      setSession(updated);
       await onChanged(`Stocktake ${session.document_number || session.branch_name} submitted for independent review.`);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Could not submit the stocktake for review.');
@@ -2055,7 +1777,7 @@ export function StocktakeRegister({
       const reason = exceptionReason.trim();
       const decision = { reason, expected_updated_at: exception.session.updated_at };
       if (exception.action === 'post') {
-        await postStocktakeVariances(exception.session.id, decision, tenantId, csrfToken);
+        setSession(await postStocktakeVariances(exception.session.id, decision, tenantId, csrfToken));
       } else {
         const payload = exception.action === 'return-to-counting' ? decision : {
           reason, idempotency_key: exceptionKey,
@@ -2063,7 +1785,7 @@ export function StocktakeRegister({
           ...(exception.action === 'recount' ? { counted_quantity: recountQuantity } : {}),
           ...(exception.locationId ? { location_id: exception.locationId } : {}),
         };
-        await reviseStocktake(exception.session.id, exception.action, payload, tenantId, csrfToken);
+        setSession(await reviseStocktake(exception.session.id, exception.action, payload, tenantId, csrfToken));
       }
       setException(null); setExceptionReason(''); setRecountQuantity(''); setExceptionKey(window.crypto.randomUUID());
       await onChanged(exception.action === 'post' ? 'Stocktake approved and variances posted to the ledger.'
@@ -2085,23 +1807,31 @@ export function StocktakeRegister({
         </button>}
       </div>
       {error ? <p className="business-dialog-error" role="alert"><Icon name="alert" /> {error}</p> : null}
-      {sessions.length === 0 ? (
-        <EmptyState icon="inventory" title="No stocktakes recorded" detail="Open a stocktake for one or more active locations to start recording physical quantities." />
-      ) : (
-        <div className="stocktake-session-list">
-          {sessions.map((session) => {
-            const actions = session.actions ?? [];
-            const underReview = session.status === 'REVIEW';
-            const showVariances = ['REVIEW', 'POSTED', 'CLOSED'].includes(session.status);
-            return (
-            <article className="stocktake-session-card" key={session.id}>
-              <header>
-                <div>
-                  <strong>{session.document_number || session.branch_name}</strong>
-                  <small>{session.branch_name} · {titleCase(session.scope)} · Opened {formatDate(session.created_at)}</small>
-                </div>
-                <span className={`status-badge ${['OPEN', 'REVIEW'].includes(session.status) ? 'status-warning' : 'status-active'}`}><i />{underReview ? 'Awaiting review' : titleCase(session.status)}</span>
-              </header>
+      <SearchableList
+        columns={['Session', 'Branch', 'Scope', 'Counts', 'Status', 'Action']}
+        empty="No stocktakes recorded."
+        label="Stocktake sessions"
+        loader={loadStocktakePage}
+        tenantId={tenantId}
+        refresh={refresh}
+        searchLabel="Find session, branch or status"
+        renderRow={(item) => (
+          <>
+            <td><strong>{item.document_number || item.branch_name}</strong><small>{formatDate(item.created_at)}</small></td>
+            <td>{item.branch_name}</td><td>{titleCase(item.scope)}</td><td>{item.count_lines}</td>
+            <td><StatusBadge value={item.status} /></td>
+            <td><button className="secondary-button" aria-haspopup="dialog" onClick={() => { setError(''); setSession(undefined); setSessionFailed(false); setSelectedSession(item.id); }} type="button">Open session</button></td>
+          </>
+        )}
+      />
+      {selectedSession ? createPortal(
+        <IntakeModal className="pricing-dialog inventory-compact-dialog" title={session ? `Stocktake ${session.document_number || session.branch_name}` : 'Stocktake details'}
+          busy={busySession === selectedSession} onClose={() => setSelectedSession('')}>
+          {sessionFailed ? <PricingLoadError text="Could not load the stocktake." onRetry={() => setSessionRetry((value) => value + 1)} />
+            : !session ? <p className="pricing-message" role="status">Loading stocktake details…</p> : <>
+          <p className="pricing-dialog-context">{session.branch_name} · {titleCase(session.scope)} <StatusBadge value={session.status} /></p>
+          {error && !exception ? <p className="business-dialog-error" role="alert">{error}</p> : null}
+          <article className="stocktake-session-card">
               <div className="stocktake-session-meta">
                 <span>{session.locations.length} location{session.locations.length === 1 ? '' : 's'}</span>
                 <span>{session.counts.length} count{session.counts.length === 1 ? '' : 's'}</span>
@@ -2113,30 +1843,39 @@ export function StocktakeRegister({
               {session.posting_reason && <p className="panel-note">Approval evidence: {session.posting_reason}</p>}
               {session.cancellation_reason && <p className="panel-note">Cancellation reason: {session.cancellation_reason}</p>}
               {session.counts.length ? (
-                <div className="table-scroll stocktake-count-table">
-                  <table>
-                    <thead><tr><th>Location</th><th>SKU / Batch</th>{showVariances && <th>Expected</th>}<th>Counted</th>{showVariances && <th>Variance</th>}<th>Reason / evidence</th>{actions.includes('COUNT') && <th>Corrections</th>}</tr></thead>
-                    <tbody>{session.counts.map((count) => (
-                      <tr key={count.id}>
-                        <td>{count.location_name}</td>
+                <LocalSearchTable
+                  columns={['SKU / Batch', 'Counted', 'Location', ...(showVariances ? ['Expected', 'Variance'] : []), 'Reason / evidence', ...(actions.includes('COUNT') ? ['Corrections'] : [])]}
+                  empty="No counts recorded."
+                  label="Physical counts"
+                  rows={session.counts}
+                  rowKey={(count) => count.id}
+                  searchText={(count) => [count.location_name, count.sku_name, count.sku_code, count.batch_number, count.reason, count.void_reason].join(' ')}
+                  renderRow={(count) => (
+                    <>
                         <td><strong>{count.sku_name || count.sku_code}</strong><small className="row-detail">{count.sku_code} · {count.batch_number || 'No batch'}</small></td>
-                        {showVariances && <td>{formatStockQuantity(count.expected_quantity) || '—'}</td>}
                         <td>{formatStockQuantity(count.counted_quantity) || '—'}{count.unit ? ` ${count.unit}` : ''}</td>
+                        <td>{count.location_name}</td>
+                        {showVariances && <td>{formatStockQuantity(count.expected_quantity) || '—'}</td>}
                         {showVariances && <td><strong>{count.voided ? '—' : formatStockQuantity(count.variance) || '—'}</strong></td>}
                         <td><small>{count.voided ? `Voided: ${count.void_reason}` : count.reason || '—'}{count.recount != null ? ` · first ${formatStockQuantity(count.first_count)}, recount ${formatStockQuantity(count.recount)}` : ''}</small></td>
                         {actions.includes('COUNT') && <td>{!count.voided && count.updated_at ? <><button className="secondary-button" type="button" onClick={() => { setException({ session, action: 'recount', countId: count.id }); setRecountQuantity(''); setExceptionReason(''); }}>Recount</button><button className="secondary-button" type="button" onClick={() => { setException({ session, action: 'void-count', countId: count.id }); setExceptionReason(''); }}>Void count</button></> : null}</td>}
-                      </tr>
-                    ))}</tbody>
-                  </table>
-                </div>
-              ) : <p className="stocktake-empty-counts">No physical counts recorded yet.</p>}
-              {session.status === 'OPEN' || showVariances ? (
+                    </>
+                  )}
+                />
+              ) : null}
+              {actions.length || showVariances || session.completeness ? (
                 <footer>
                   {session.completeness && <p className="panel-note">{session.scope === 'FULL'
                     ? `${session.completeness.counted_lines} of ${session.completeness.required_lines} required lines counted. ${session.completeness.unconfirmed_empty_location_ids.length} locations need empty confirmation.`
                     : `${session.completeness.counted_lines} physical count lines recorded.`}</p>}
                   {session.scope === 'FULL' && session.completeness?.snapshot_available === false && <p className="inline-alert" role="status">This older session has no reliable opening scope snapshot. Cancel and reopen a full stocktake; historical coverage must not be guessed.</p>}
-                  {session.completeness?.missing_lines.length ? <details><summary>Outstanding physical count lines</summary><ul>{session.completeness.missing_lines.map((line) => <li key={`${line.location_id}-${line.sku_id}-${line.batch_id}`}>{line.location_name} · {line.sku_code} {line.sku_name} · {line.batch_number || 'No tracked batch'} {actions.includes('COUNT') && <button className="secondary-button" type="button" onClick={() => setDialog({ kind: 'count', session, line })}>Count this line</button>}</li>)}</ul></details> : null}
+                  {session.completeness?.missing_lines.length ? <details className="stocktake-outstanding"><summary>Outstanding physical count lines</summary>
+                    <LocalSearchTable columns={['Location', 'Item', 'Batch', 'Action']} empty="No outstanding count lines." label="Outstanding count lines"
+                      rows={session.completeness.missing_lines} rowKey={(line) => `${line.location_id}-${line.sku_id}-${line.batch_id}`}
+                      searchText={(line) => [line.location_name, line.sku_code, line.sku_name, line.batch_number].join(' ')}
+                      renderRow={(line) => <><td>{line.location_name}</td><td>{line.sku_code} · {line.sku_name}</td><td>{line.batch_number || 'No tracked batch'}</td>
+                        <td>{actions.includes('COUNT') && <button className="secondary-button" type="button" onClick={() => setDialog({ kind: 'count', session, line })}>Count this line</button>}</td></>} />
+                  </details> : null}
                   {actions.includes('COUNT') && <>
                     {session.completeness?.unconfirmed_empty_location_ids.map((id) => <button className="secondary-button" type="button" key={id} onClick={() => { setException({ session, action: 'confirm-empty-location', locationId: id }); setExceptionReason(''); }}>Confirm physically empty: {locations.find((location) => location.id === id)?.name ?? id}</button>)}
                     <button className="secondary-button" onClick={() => { setError(''); setDialog({ kind: 'count', session }); }} type="button">Record physical count</button>
@@ -2151,10 +1890,9 @@ export function StocktakeRegister({
                   {actions.includes('POST') && <button className="primary-button" disabled={!session.completeness?.complete || Boolean(busySession)} onClick={() => { setException({ session, action: 'post' }); setExceptionReason(''); setError(''); }} type="button">Approve and post</button>}
                 </footer>
               ) : null}
-            </article>
-          ); })}
-        </div>
-      )}
+          </article></>}
+        </IntakeModal>, document.body,
+      ) : null}
       {uploadSession && <CountSheetUpload path={`/api/inventory/stocktakes/${uploadSession.id}/upload-counts/`} csrfToken={csrfToken} tenantId={tenantId} onClose={() => setUploadSession(null)} onSaved={() => { setUploadSession(null); void onChanged('Physical counts recorded. Independent approval is required to post variances.'); }} />}
       {exception && createPortal(<IntakeModal title={exception.action === 'post' ? 'Approve and post stocktake' : titleCase(exception.action.replaceAll('-', ' '))} busy={Boolean(busySession)} onClose={() => setException(null)}><p className="panel-note">{exception.action === 'post' ? 'Approval posts the reviewed variances to the stock ledger.' : 'Original observations remain auditable. Recounts require a fresh physical observation.'}</p><form onSubmit={(event) => void saveException(event)}><fieldset disabled={Boolean(busySession)} style={{ border: 0 }}>
         {exception.action === 'recount' && <label className="business-field">New physical count<input required type="number" min="0" step="0.0001" value={recountQuantity} onChange={(event) => setRecountQuantity(event.target.value)} onBlur={() => setRecountQuantity(formatStockQuantity)} /></label>}
@@ -2180,6 +1918,7 @@ export function StocktakeRegister({
           locations={locations}
           onClose={() => setDialog(null)}
           onSaved={async (session) => {
+            setSession(session);
             setDialog(null);
             await onChanged(`Count recorded for ${session.document_number || session.branch_name}.`);
           }}
@@ -2348,15 +2087,15 @@ export function StockTransfersTab({
   balances,
   locations,
   onDialog,
-  transfers,
+  tenantId,
+  refresh = 0,
 }: {
   readonly balances: readonly HQInventoryBalanceItem[];
   readonly locations: readonly HQInventoryLocationItem[];
   readonly onDialog: (dialog: StockTransferDialogMode) => void;
-  readonly transfers: readonly HQStockTransfer[];
+  readonly tenantId: string;
+  readonly refresh?: number;
 }) {
-  const activeTransfers = transfers.filter((transfer) => !['RECEIVED', 'CLOSED', 'CANCELLED', 'REJECTED'].includes(transfer.status));
-  const inTransit = transfers.filter((transfer) => ['DISPATCHED', 'IN_TRANSIT', 'PARTIALLY_RECEIVED'].includes(transfer.status));
   const createBlockers = stockTransferCreateBlockers(balances, locations);
 
   return (
@@ -2381,13 +2120,6 @@ export function StockTransfersTab({
         </button>
       </div>
 
-      <section className="metric-grid network-metrics" aria-label="Stock transfer totals">
-        <SummaryCard icon="docs" label="Total transfers" value={transfers.length} detail="Complete custody history" />
-        <SummaryCard icon="alert" label="Open workflow" value={activeTransfers.length} detail="Awaiting approval, movement, or receipt" tone="amber" />
-        <SummaryCard icon="activity" label="In transit" value={inTransit.length} detail="Stock outside branch custody" tone="rose" />
-        <SummaryCard icon="check" label="Received" value={transfers.filter((transfer) => transfer.status === 'RECEIVED').length} detail="Destination acknowledged" tone="teal" />
-      </section>
-
       {createBlockers.length ? (
         <div className="inline-alert" id="stock-transfer-prerequisite-summary" role="status">
           <Icon name="alert" />
@@ -2395,30 +2127,17 @@ export function StockTransfersTab({
         </div>
       ) : null}
 
-      {transfers.length === 0 ? (
-        <EmptyState
-          detail="Create the first governed stock movement between active inventory locations."
-          icon="inventory"
-          title="No stock transfers"
-        />
-      ) : (
-        <div className="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Transfer</th>
-                <th>Route</th>
-                <th>Lines</th>
-                <th>Requested by</th>
-                <th>Status</th>
-                <th>Movement</th>
-                <th>Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {transfers.map((transfer) => (
-                <tr key={transfer.id}>
-                  <td>
+      <SearchableList
+        columns={['Transfer', 'Route', 'Lines', 'Requested by', 'Status', 'Movement', 'Action']}
+        empty="No stock transfers."
+        label="Stock transfers"
+        loader={loadStockTransferPage}
+        tenantId={tenantId}
+        refresh={refresh}
+        searchLabel="Find transfer, location, SKU or status"
+        renderRow={(transfer) => (
+          <>
+            <td>
                     <strong><code>{transfer.transfer_number}</code></strong>
                     <small className="row-detail">{transfer.document_reference || formatDate(transfer.created_at)}</small>
                   </td>
@@ -2462,12 +2181,9 @@ export function StockTransfersTab({
                       <span className="muted-cell">No action due</span>
                     ) : null}
                   </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+          </>
+        )}
+      />
     </>
   );
 }
@@ -2758,17 +2474,7 @@ export function StockTransferDialog({
   );
 
   return (
-    <div className="business-dialog-backdrop" role="presentation">
-      <section aria-labelledby="stock-transfer-dialog-title" aria-modal="true" className="business-dialog stock-transfer-dialog" role="dialog">
-        <header>
-          <div>
-            <p className="eyebrow">Inter-branch custody workflow</p>
-            <h2 id="stock-transfer-dialog-title">{title}</h2>
-          </div>
-          <button aria-label="Close dialog" disabled={busy} onClick={onClose} type="button">
-            <Icon name="close" />
-          </button>
-        </header>
+    <IntakeModal title={title} busy={busy} className="stock-transfer-dialog" onClose={onClose}>
         {transfer ? (
           <div className="business-dialog-record">
             <div>
@@ -3043,8 +2749,7 @@ export function StockTransferDialog({
             </button>
           </footer>
         </form>
-      </section>
-    </div>
+    </IntakeModal>
   );
 }
 
@@ -3074,6 +2779,16 @@ function OperationsView({
   return <ProcurementWorkspace csrfToken={csrfToken} overview={overview} />;
 }
 
+type PricingDialog = 'prices' | 'versions' | 'assignments' | 'resolution' | 'audit' | 'commercial';
+type PriceVersionAction = 'submit' | 'approve' | 'publish';
+
+const priceVersionActions = {
+  submit: { label: 'Submit for review', confirmation: 'Submit price version for review', detail: 'Submission locks this draft for independent review.' },
+  approve: { label: 'Approve version', confirmation: 'Approve price version', detail: 'Approval records your decision. Publishing is the next step.' },
+  publish: { label: 'Publish version', confirmation: 'Publish price version', detail: 'Eligible tills can use these prices from the effective date.' },
+};
+const pendingPriceStates = ['DRAFT', 'UNDER_REVIEW', 'APPROVED'];
+
 function PricingView({
   csrfToken,
   overview,
@@ -3081,65 +2796,65 @@ function PricingView({
   readonly csrfToken: string;
   readonly overview: HQOverview;
 }) {
-  const selectableTenants = useMemo(
-    () => overview.network_items.filter((item) => item.status === 'ACTIVE'),
-    [overview.network_items],
-  );
-  const [tenantId, setTenantId] = useState(
-    overview.tenant_id || selectableTenants[0]?.id || '',
-  );
+  const tenants = overview.network_items.filter((item) => item.status === 'ACTIVE');
+  const [choice, setChoice] = useState('');
+  const tenantId = overview.tenant_id || tenants.find((tenant) => tenant.id === choice)?.id || tenants[0]?.id || '';
 
-  useEffect(() => {
-    const nextTenantId = overview.tenant_id
-      || (selectableTenants.some((tenant) => tenant.id === tenantId)
-        ? tenantId
-        : selectableTenants[0]?.id || '');
-    if (nextTenantId !== tenantId) setTenantId(nextTenantId);
-  }, [overview.tenant_id, selectableTenants, tenantId]);
-
-  if (!tenantId) {
-    return <TenantWorkspaceRequired domain="pricing control" />;
-  }
+  if (!tenantId) return <TenantWorkspaceRequired domain="pricing" />;
   return (
-    <>
-      {overview.is_platform_overview ? (
-        <section className="procurement-scope panel">
-          <div>
-            <p className="eyebrow">Tenant pricing authority</p>
-            <h2>Commercial pricing workspace</h2>
-            <span>Prepare, review, publish, assign, and test one tenant's prices without combining pharmacy records.</span>
-          </div>
-          <label>
-            <span>Operating tenant</span>
-            <select onChange={(event) => setTenantId(event.target.value)} value={tenantId}>
-              {selectableTenants.map((tenant) => (
-                <option key={tenant.id} value={tenant.id}>{tenant.name}</option>
-              ))}
-            </select>
-          </label>
-        </section>
+    <TenantPricingView
+      csrfToken={csrfToken}
+      key={tenantId}
+      tenantId={tenantId}
+      tenantName={overview.tenant_name || tenants.find((tenant) => tenant.id === tenantId)?.name || 'Tenant workspace'}
+      tenantPicker={overview.is_platform_overview && !overview.tenant_id ? (
+        <label className="business-field">
+          <span>Operating tenant</span>
+          <select value={tenantId} onChange={(event) => setChoice(event.target.value)}>
+            {tenants.map((tenant) => <option key={tenant.id} value={tenant.id}>{tenant.name}</option>)}
+          </select>
+        </label>
       ) : null}
-      <TenantPricingView csrfToken={csrfToken} tenantId={tenantId} />
-      <CommercialPricing csrfToken={csrfToken} tenantId={tenantId} />
-    </>
+    />
   );
 }
 
 function TenantPricingView({
   csrfToken,
   tenantId,
+  tenantName,
+  tenantPicker,
 }: {
   readonly csrfToken: string;
   readonly tenantId: string;
+  readonly tenantName: string;
+  readonly tenantPicker: ReactNode;
 }) {
+  const [activeDialog, setActiveDialog] = useState<PricingDialog | null>(null);
+  const [access, setAccess] = useState<PriceBookWorkspaceAccess | null>(null);
+  const [accessFailed, setAccessFailed] = useState(false);
   const [books, setBooks] = useState<readonly PriceBookSummary[] | null>(null);
-  const [overrides, setOverrides] = useState<readonly ManualPriceOverride[] | null>(null);
-  const [locks, setLocks] = useState<readonly PriceLock[] | null>(null);
-  const [appliedPrices, setAppliedPrices] = useState<readonly AppliedPriceSnapshot[] | null>(null);
-  const [assignments, setAssignments] = useState<readonly PriceAssignment[] | null>(null);
-  const [tenantSkus, setTenantSkus] = useState<readonly HQSku[] | null>(null);
-  const [failed, setFailed] = useState(false);
-  const [pricingReload, setPricingReload] = useState(0);
+  const [booksFailed, setBooksFailed] = useState(false);
+  const [reloadBooks, setReloadBooks] = useState(0);
+  const [bookCode, setBookCode] = useState('');
+  const [versionId, setVersionId] = useState('');
+  const [versionData, setVersionData] = useState<{
+    readonly bookId: string;
+    readonly revision: number;
+    readonly rows: readonly PriceBookVersion[] | null;
+  } | null>(null);
+  const [versionRevision, setVersionRevision] = useState(0);
+  const [entryRevision, setEntryRevision] = useState(0);
+  const [notice, setNotice] = useState('');
+  const [versionAction, setVersionAction] = useState<{
+    readonly action: PriceVersionAction;
+    readonly version: PriceBookVersion;
+  } | null>(null);
+  const [versionActionBusy, setVersionActionBusy] = useState(false);
+  const [versionActionError, setVersionActionError] = useState('');
+  const versionHeading = useRef<HTMLHeadingElement>(null);
+  const focusVersionAfterRefresh = useRef(false);
+
   const [priceDraftOpen, setPriceDraftOpen] = useState(false);
   const [priceDraftSku, setPriceDraftSku] = useState('');
   const [priceDraftAmount, setPriceDraftAmount] = useState('');
@@ -3148,7 +2863,8 @@ function TenantPricingView({
   const [priceDraftBusy, setPriceDraftBusy] = useState(false);
   const [priceDraftError, setPriceDraftError] = useState('');
   const [priceImportOpen, setPriceImportOpen] = useState(false);
-  const [priceNotice, setPriceNotice] = useState('');
+
+  const [detailReload, setDetailReload] = useState(0);
   const [busyOverrideId, setBusyOverrideId] = useState<string | null>(null);
   const [overrideError, setOverrideError] = useState('');
   const [overrideDecision, setOverrideDecision] = useState<{
@@ -3157,766 +2873,435 @@ function TenantPricingView({
   } | null>(null);
   const [overrideReason, setOverrideReason] = useState('');
 
-  // Selected state for versions and entries
-  const [selectedBook, setSelectedBook] = useState<PriceBookSummary | null>(null);
-  const [versions, setVersions] = useState<readonly PriceBookVersion[] | null>(null);
-  const [selectedVersion, setSelectedVersion] = useState<PriceBookVersion | null>(null);
-  const [entries, setEntries] = useState<readonly PriceBookEntry[] | null>(null);
-  const [versionReload, setVersionReload] = useState(0);
-  const [versionAction, setVersionAction] = useState<{
-    readonly action: 'approve' | 'publish' | 'submit';
-    readonly version: PriceBookVersion;
-  } | null>(null);
-  const [versionActionBusy, setVersionActionBusy] = useState(false);
-  const [versionActionError, setVersionActionError] = useState('');
-
-  // Simulator State
   const [simBranch, setSimBranch] = useState('');
   const [simSku, setSimSku] = useState('');
+  const [simSkuLabel, setSimSkuLabel] = useState('');
   const [simQty, setSimQty] = useState('1');
-  const [simDate, setSimDate] = useState(() => new Date().toISOString().split('T')[0] ?? '');
+  const [simDate, setSimDate] = useState('');
   const [simCurrency, setSimCurrency] = useState('KES');
   const [resolutionResult, setResolutionResult] = useState<PriceResolutionResult | null>(null);
   const [resolving, setResolving] = useState(false);
   const [resolutionError, setResolutionError] = useState<string | null>(null);
 
-  const fetchOverrides = useCallback((signal?: AbortSignal) => {
-    loadPriceOverrides(false, tenantId, signal)
-      .then(setOverrides)
-      .catch(() => {});
-  }, [tenantId]);
+  const retailBook = books?.find((book) => book.code === 'DEFAULT-RETAIL')
+    ?? books?.find((book) => book.code === 'RETAIL-DEFAULT');
+  const selectedBook = bookCode ? books?.find((book) => book.code === bookCode) : retailBook ?? books?.[0];
+  const selectedBookId = selectedBook?.id;
+  const versions = versionData?.bookId === selectedBookId ? versionData?.rows : undefined;
+  const versionsRefreshing = versionData?.bookId !== selectedBookId || versionData?.revision !== versionRevision;
+  const orderedVersions = useMemo(
+    () => [...(versions ?? [])].sort((a, b) => a.version_number - b.version_number),
+    [versions],
+  );
+  const pendingVersions = orderedVersions.filter((version) => pendingPriceStates.includes(version.status));
+  const historyVersions = orderedVersions.filter((version) => !pendingPriceStates.includes(version.status)).reverse();
+
+  function versionCommand(version: PriceBookVersion): PriceVersionAction | null {
+    if (version.status === 'DRAFT' && access?.can_manage) return 'submit';
+    if (version.status === 'UNDER_REVIEW' && access?.can_approve && !version.prepared_by_current_user) return 'approve';
+    if (version.status === 'APPROVED' && access?.can_publish) return 'publish';
+    return null;
+  }
+
+  const reviewQueue = pendingVersions.filter((version) => {
+    const command = versionCommand(version);
+    return command === 'approve' || command === 'publish';
+  });
+  const selectedVersion = orderedVersions.find((version) => version.id === versionId)
+    ?? reviewQueue[0]
+    ?? pendingVersions.find((version) => version.status !== 'DRAFT')
+    ?? pendingVersions.at(-1)
+    ?? orderedVersions.find((version) => version.version_number === selectedBook?.live_version)
+    ?? orderedVersions.at(-1);
+  const currentCommand = selectedVersion ? versionCommand(selectedVersion) : null;
+  const nextReview = reviewQueue.find((version) => version.version_number > (selectedVersion?.version_number ?? 0));
+  const canEditSelected = Boolean(
+    access?.can_manage
+    && selectedBook?.id === retailBook?.id
+    && selectedVersion?.status === 'DRAFT'
+    && selectedVersion.id === pendingVersions.filter((version) => version.status === 'DRAFT').at(-1)?.id,
+  );
+  useEffect(() => {
+    if (focusVersionAfterRefresh.current && selectedVersion && !versionAction && !versionsRefreshing) {
+      focusVersionAfterRefresh.current = false;
+      versionHeading.current?.focus({ preventScroll: true });
+    }
+  }, [selectedVersion, versionAction, versionsRefreshing]);
 
   useEffect(() => {
     const controller = new AbortController();
-    Promise.all([
-      loadPriceBooks(tenantId, controller.signal),
-      loadPriceOverrides(false, tenantId, controller.signal),
-      loadPriceLocks(tenantId, controller.signal),
-      loadAppliedPrices(tenantId, controller.signal),
-      loadPriceAssignments(tenantId, controller.signal),
-      loadTenantSkus(tenantId, controller.signal),
-    ])
-      .then(([b, o, l, a, ass, skus]) => {
-        setBooks(b);
-        setOverrides(o);
-        setLocks(l);
-        setAppliedPrices(a);
-        setAssignments(ass);
-        setTenantSkus(skus);
-        setSelectedBook((current) => (
-          b.find((book) => book.id === current?.id) ?? b[0] ?? null
-        ));
-        setFailed(false);
+    loadPriceBooks(tenantId, controller.signal)
+      .then((rows) => {
+        if (controller.signal.aborted) return;
+        setBooks(rows);
+        setBookCode((code) => rows.some((book) => book.code === code) ? code : '');
+        setBooksFailed(false);
+      })
+      .catch(() => { if (!controller.signal.aborted) setBooksFailed(true); });
+    loadPriceBookWorkspaceAccess(tenantId, controller.signal)
+      .then((options) => {
+        if (controller.signal.aborted) return;
+        setAccess(options);
+        setAccessFailed(false);
       })
       .catch(() => {
-        if (!controller.signal.aborted) setFailed(true);
+        if (controller.signal.aborted) return;
+        setAccess(null);
+        setAccessFailed(true);
       });
     return () => controller.abort();
-  }, [pricingReload, tenantId]);
+  }, [reloadBooks, tenantId]);
 
-  // Fetch versions when selectedBook changes
   useEffect(() => {
-    if (!selectedBook) return;
+    if (!selectedBookId) return;
     const controller = new AbortController();
-    setVersions(null);
-    setSelectedVersion(null);
-    setEntries(null);
-    loadPriceBookVersions(selectedBook.id, tenantId, controller.signal)
-      .then((vList) => {
-        setVersions(vList);
-        if (vList.length > 0) {
-          setSelectedVersion(vList[0] ?? null);
-        }
+    loadPriceBookVersions(selectedBookId, tenantId, controller.signal)
+      .then((rows) => {
+        if (!controller.signal.aborted) setVersionData({ bookId: selectedBookId, revision: versionRevision, rows });
       })
       .catch(() => {
-        if (!controller.signal.aborted) setVersions([]);
+        if (!controller.signal.aborted) setVersionData({ bookId: selectedBookId, revision: versionRevision, rows: null });
       });
     return () => controller.abort();
-  }, [selectedBook, tenantId, versionReload]);
+  }, [selectedBookId, tenantId, versionRevision]);
 
-  // Fetch entries when selectedVersion changes
-  useEffect(() => {
-    if (!selectedVersion) return;
-    const controller = new AbortController();
-    setEntries(null);
-    loadPriceBookEntries(selectedVersion.id, tenantId, controller.signal)
-      .then(setEntries)
-      .catch(() => {
-        if (!controller.signal.aborted) setEntries([]);
-      });
-    return () => controller.abort();
-  }, [selectedVersion, tenantId]);
+  const refreshPricing = () => {
+    setReloadBooks((value) => value + 1);
+    setVersionRevision((value) => value + 1);
+    setEntryRevision((value) => value + 1);
+  };
 
-  const handleResolvePrice = async (e: FormEvent) => {
-    e.preventDefault();
+  const chooseVersion = (id: string) => {
+    setVersionId(id);
+    setNotice('');
+  };
+
+  const showDraft = (entry?: PriceBookEntry) => {
+    setPriceDraftSku(entry?.sku_code ?? '');
+    setPriceDraftAmount(entry?.unit_price ?? '');
+    setPriceDraftFloor(entry?.minimum_allowed_price ?? '');
+    setPriceDraftTaxInclusive(entry?.tax_inclusive ?? retailBook?.tax_inclusive ?? true);
+    setPriceDraftError('');
+    setPriceDraftOpen(true);
+  };
+
+  const showSavedDraft = (code: string, id: string, number: number, message: string) => {
+    setBookCode(code);
+    chooseVersion(id);
+    setNotice(`${code} v${number} · ${message}`);
+    refreshPricing();
+  };
+
+  const handleResolvePrice = async (event: FormEvent) => {
+    event.preventDefault();
     setResolving(true);
     setResolutionError(null);
     setResolutionResult(null);
     try {
-      const res = await resolvePrice({
-        branch: simBranch,
-        sku: simSku,
-        quantity: simQty,
-        service_date: simDate,
-        currency: simCurrency,
-      });
-      setResolutionResult(res);
-    } catch (err: unknown) {
-      if (err instanceof HQApiError) {
-        setResolutionError(err.message);
-      } else {
-        setResolutionError('Price resolution failed.');
-      }
+      const result = await resolvePrice({
+        branch: simBranch.trim(), sku: simSku.trim(), quantity: simQty,
+        service_date: simDate, currency: simCurrency,
+      }, undefined, tenantId);
+      setResolutionResult(result);
+    } catch (reason) {
+      setResolutionError(reason instanceof Error ? reason.message : 'The price could not be resolved.');
     } finally {
       setResolving(false);
     }
   };
 
-  if (failed) return <Unavailable />;
-  if (!books || !overrides || !locks || !appliedPrices || !assignments || !tenantSkus) {
-    return <p className="muted-cell">Loading pricing & commercial governance data…</p>;
-  }
-
-  const inert = books.filter((book) => book.live_version === null);
-  const branchScoped = books.filter((book) => book.scope_type === 'BRANCH');
-  const pendingOverrides = overrides.filter((o) => o.status === 'REQUESTED');
-  const liveLocks = locks.filter((l) => l.is_live);
+  const handleVersionAction = async () => {
+    if (!versionAction || versionActionBusy) return;
+    setVersionActionBusy(true);
+    setVersionActionError('');
+    try {
+      const updated = await transitionPriceBookVersion(versionAction.version.id, versionAction.action, csrfToken, tenantId);
+      focusVersionAfterRefresh.current = true;
+      setVersionId(updated.id);
+      setVersionAction(null);
+      setNotice(`${updated.price_book_code} v${updated.version_number} · ${titleCase(updated.status)}.`);
+      setReloadBooks((value) => value + 1);
+      setVersionRevision((value) => value + 1);
+    } catch (reason) {
+      setVersionActionError(reason instanceof Error ? reason.message : 'The price version action failed.');
+    } finally {
+      setVersionActionBusy(false);
+    }
+  };
 
   return (
-    <>
-      <article className="panel price-control-guide">
-        <div className="price-control-guide-head">
-          <div>
-            <p className="eyebrow">Controlled selling-price workflow</p>
-            <h2>From tenant catalogue to a price every till can charge</h2>
-            <p>
-              Prices are prepared in a draft, independently approved, then published.
-              Tills only resolve active or scheduled versions assigned to their scope.
-            </p>
-          </div>
-          <div className="price-control-guide-actions">
-            <button
-              className="secondary-button"
-              onClick={() => setPriceImportOpen(true)}
-              type="button"
-            >
-              <Icon name="plus" />
-              Bulk upload price draft
-            </button>
-            <button
-              className="primary-button"
-              onClick={() => {
-                setPriceDraftError('');
-                setPriceDraftOpen(true);
-              }}
-              type="button"
-            >
-              <Icon name="database" />
-              Create or update price draft
-            </button>
-          </div>
+    <div className="pricing-workspace">
+      <header className="panel pricing-workspace-head">
+        <div>
+          <p className="eyebrow">{tenantName}</p>
+          <h1>Pricing</h1>
         </div>
-        <div className="price-control-steps" aria-label="Price control workflow">
-          <div><span>1</span><strong>Prepare</strong><small>Select a tenant SKU and set its selling price and floor.</small></div>
-          <div><span>2</span><strong>Submit</strong><small>Lock the draft and send the complete version for review.</small></div>
-          <div><span>3</span><strong>Approve</strong><small>A different authorised person checks the version.</small></div>
-          <div><span>4</span><strong>Publish</strong><small>Make approved prices available from their effective date.</small></div>
-          <div><span>5</span><strong>Resolve</strong><small>Verify the exact branch and SKU price before tills use it.</small></div>
+        <div className="pricing-head-actions">
+          {tenantPicker}
+          <button className="secondary-button" type="button" onClick={refreshPricing}><Icon name="refresh" /> Refresh</button>
+          {access?.can_manage ? (
+            <>
+              <button className="secondary-button" type="button" onClick={() => setPriceImportOpen(true)}>
+                <Icon name="docs" /> Import CSV
+              </button>
+              <button className="primary-button" type="button" onClick={() => showDraft()}>
+                <Icon name="plus" /> Set retail price
+              </button>
+            </>
+          ) : null}
         </div>
-        {tenantSkus.length === 0 ? (
-          <div className="inline-alert" role="status" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
-              <Icon name="alert" />
-              No governed tenant SKU is selected yet. Click "Create or update price draft" to set prices directly, or select items from the Government Catalogue.
-            </span>
-            <a href="#catalogue" className="secondary-button" style={{ padding: '4px 12px', fontSize: '0.8rem', textDecoration: 'none' }}>
-              <Icon name="inventory" /> Go to Medicine Catalogue
-            </a>
+      </header>
+      <nav aria-label="Pricing tools" className="pricing-tool-links">
+        <button className="secondary-button" aria-haspopup="dialog" type="button" onClick={() => setActiveDialog('assignments')}><Icon name="building" /> Assignments</button>
+        <button className="secondary-button" aria-haspopup="dialog" type="button" onClick={() => setActiveDialog('resolution')}><Icon name="search" /> Test a till price</button>
+        <button className="secondary-button" aria-haspopup="dialog" type="button" onClick={() => setActiveDialog('audit')}><Icon name="shield" /> Overrides &amp; audit</button>
+        <button className="secondary-button" aria-haspopup="dialog" type="button" onClick={() => setActiveDialog('commercial')}><Icon name="docs" /> Commercial lists</button>
+      </nav>
+      {accessFailed ? <PricingLoadError text="Pricing permissions and branch choices could not load." onRetry={refreshPricing} /> : null}
+
+      {booksFailed ? (
+        <PricingLoadError text="Price books could not load." onRetry={refreshPricing} />
+      ) : !books ? (
+        <p className="pricing-message" role="status">Loading price books…</p>
+      ) : !books.length ? (
+        <section className="panel">
+          <EmptyState detail={access?.can_manage ? 'Set a retail price or import a CSV to create the first draft.' : 'A pricing preparer can create the first draft.'} icon="database" title="No price books" />
+        </section>
+      ) : (
+        <section className="panel pricing-books" id="pricing-books" aria-labelledby="pricing-book-title">
+          <div className="pricing-book-heading">
+            <div>
+              <h3 id="pricing-book-title">{selectedBook?.name ?? 'Price books'}</h3>
+              {selectedBook ? (
+                <p><code>{selectedBook.code}</code> · {titleCase(selectedBook.scope_type)} scope · {titleCase(selectedBook.price_type)} · {selectedBook.currency}</p>
+              ) : null}
+            </div>
+            <div className="pricing-book-controls">
+              {selectedBook ? (
+                <span className={`pricing-status ${selectedBook.is_active && selectedBook.live_version != null ? 'pricing-status-active' : 'pricing-status-neutral'}`}>
+                  {!selectedBook.is_active ? 'Book inactive' : selectedBook.live_version == null ? 'No active version' : `Active v${selectedBook.live_version}`}
+                </span>
+              ) : null}
+              {books.length > 1 ? (
+                <label className="business-field">
+                  <span>Price book</span>
+                  <select value={selectedBookId ?? ''} onChange={(event) => {
+                    setBookCode(books.find((book) => book.id === event.target.value)?.code ?? '');
+                    chooseVersion('');
+                  }}>
+                    {books.map((book) => <option value={book.id} key={book.id}>{book.code} · {book.name}</option>)}
+                  </select>
+                </label>
+              ) : null}
+            </div>
           </div>
-        ) : null}
-        {priceNotice ? <p className="inline-alert" role="status"><Icon name="check" /> {priceNotice}</p> : null}
-      </article>
+          {notice ? <p className="pricing-feedback" role="status"><Icon name="check" /> {notice}</p> : null}
+          {!selectedBook || versions === undefined ? (
+            <p className="pricing-message" role="status">Loading versions…</p>
+          ) : versions === null ? (
+            <PricingLoadError text="Versions could not load." onRetry={() => setVersionRevision((value) => value + 1)} />
+          ) : !selectedVersion ? (
+            <p className="pricing-message">This book has no saved versions.</p>
+          ) : (
+            <div className="pricing-version-detail">
+              <div className="pricing-version-head">
+                <div>
+                  <div className="pricing-version-name">
+                    <h4 ref={versionHeading} tabIndex={-1}>Version {selectedVersion.version_number}</h4>
+                    <PricingVersionStatus status={pricingDisplayStatus(selectedVersion, selectedBook.live_version)} />
+                  </div>
+                  <p>{selectedVersion.entry_count} {selectedVersion.entry_count === 1 ? 'price' : 'prices'} · Effective {selectedVersion.effective_from}{selectedVersion.effective_to ? ` to ${selectedVersion.effective_to}` : ''}</p>
+                </div>
+                <div className="pricing-version-actions">
+                  <button className="secondary-button" aria-haspopup="dialog" type="button" onClick={() => setActiveDialog('versions')}>
+                    Versions <span>{orderedVersions.length}</span>
+                  </button>
+                  <button className="secondary-button" aria-haspopup="dialog" type="button" onClick={() => setActiveDialog('prices')}>View prices</button>
+                  {canEditSelected ? <button className="secondary-button" aria-haspopup="dialog" type="button" onClick={() => showDraft()}>Add price</button> : null}
+                  {currentCommand ? (
+                    <button
+                      aria-haspopup="dialog"
+                      className="primary-button"
+                      disabled={versionsRefreshing || (currentCommand !== 'publish' && selectedVersion.entry_count === 0)}
+                      onClick={() => {
+                        setVersionAction({ action: currentCommand, version: selectedVersion });
+                        setVersionActionError('');
+                      }}
+                      type="button"
+                    >
+                      <Icon name={currentCommand === 'approve' ? 'check' : 'arrow'} />
+                      {priceVersionActions[currentCommand].label}
+                    </button>
+                  ) : nextReview && nextReview.id !== selectedVersion.id ? (
+                    <button className="secondary-button" type="button" onClick={() => chooseVersion(nextReview.id)}>
+                      Open v{nextReview.version_number} for {nextReview.status === 'APPROVED' ? 'publication' : 'review'}
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+              {selectedVersion.status === 'UNDER_REVIEW' && !currentCommand && access ? (
+                <p className="pricing-state-note">
+                  {selectedVersion.prepared_by_current_user ? 'Another authorised user must approve this version.' : 'Awaiting approval by an authorised reviewer.'}
+                </p>
+              ) : selectedVersion.status === 'APPROVED' && !currentCommand && access ? (
+                <p className="pricing-state-note">Awaiting publication by an authorised user.</p>
+              ) : null}
+            </div>
+          )}
+        </section>
+      )}
 
-      <section className="metric-grid network-metrics" aria-label="Price book totals">
-        <SummaryCard icon="database" label="Price books" value={books.length} detail={`${inert.length} without live version`} onActivate={() => document.getElementById('pricing-books')?.scrollIntoView({ behavior: 'smooth', block: 'start' })} />
-        <SummaryCard
-          icon="building"
-          label="Branch assignments"
-          value={assignments.length}
-          detail={`${branchScoped.length} branch price overrides`}
-          tone="teal"
-          onActivate={() => document.getElementById('pricing-assignments')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-        />
-        <SummaryCard
-          icon="alert"
-          label="Pending overrides"
-          value={pendingOverrides.length}
-          detail="Supervisor review required"
-          tone={pendingOverrides.length ? 'rose' : 'navy'}
-          onActivate={() => document.getElementById('pricing-overrides')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-        />
-        <SummaryCard
-          icon="check"
-          label="Active price locks"
-          value={liveLocks.length}
-          detail="Active till basket locks"
-          tone="amber"
-          onActivate={() => document.getElementById('pricing-locks')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-        />
-      </section>
-
-      {/* Section 1: Interactive Price Resolution Simulator */}
-      <section className="content-grid content-grid-primary">
-        <article className="panel">
-          <PanelHeader eyebrow="Simulation Sandbox" title="Live Price Resolution Engine" />
-          <form className="resolution-form" onSubmit={(e) => void handleResolvePrice(e)} style={{ display: 'grid', gap: '12px', padding: '16px 0' }}>
-            <p className="muted-cell" style={{ margin: 0 }}>
-              Test pricing rules without recording a sale. Computes active price book precedence, customer/branch scope, and tax inclusion.
-            </p>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '12px' }}>
-              <label>
-                <small className="muted-cell">Branch ID (UUID / Code)</small>
-                <input
-                  className="search-field"
-                  onChange={(e) => setSimBranch(e.target.value)}
-                  placeholder="e.g. branch-nairobi"
-                  style={{ width: '100%', padding: '8px 12px', marginTop: '4px' }}
-                  type="text"
-                  value={simBranch}
-                />
-              </label>
-              <label>
-                <small className="muted-cell">SKU Code / ID</small>
-                <input
-                  className="search-field"
-                  onChange={(e) => setSimSku(e.target.value)}
-                  placeholder="e.g. SKU-PARA-500"
-                  style={{ width: '100%', padding: '8px 12px', marginTop: '4px' }}
-                  type="text"
-                  value={simSku}
-                />
-              </label>
-              <label>
-                <small className="muted-cell">Quantity</small>
-                <input
-                  className="search-field"
-                  onChange={(e) => setSimQty(e.target.value)}
-                  placeholder="1"
-                  style={{ width: '100%', padding: '8px 12px', marginTop: '4px' }}
-                  type="number"
-                  value={simQty}
-                />
-              </label>
-              <label>
-                <small className="muted-cell">Currency</small>
-                <select
-                  className="search-field"
-                  onChange={(e) => setSimCurrency(e.target.value)}
-                  style={{ width: '100%', padding: '8px 12px', marginTop: '4px' }}
-                  value={simCurrency}
-                >
-                  <option value="KES">KES</option>
-                  <option value="USD">USD</option>
-                  <option value="EUR">EUR</option>
-                  <option value="UGX">UGX</option>
-                  <option value="TZS">TZS</option>
+      {activeDialog === 'versions' && selectedBook && selectedVersion ? createPortal(
+        <PricingVersionsDialog
+          current={selectedVersion.id}
+          liveVersion={selectedBook.live_version}
+          onClose={() => setActiveDialog(null)}
+          onSelect={(id) => {
+            chooseVersion(id);
+            setActiveDialog(null);
+          }}
+          versions={[...pendingVersions, ...historyVersions]}
+        />, document.body,
+      ) : null}
+      {activeDialog === 'prices' && selectedBook && selectedVersion ? createPortal(
+        <IntakeModal className="pricing-dialog" title={`Version ${selectedVersion.version_number} prices`} onClose={() => setActiveDialog(null)}>
+          <p className="pricing-dialog-context"><code>{selectedBook.code}</code> <PricingVersionStatus status={pricingDisplayStatus(selectedVersion, selectedBook.live_version)} /></p>
+          <SearchableList
+            columns={['Item / SKU', 'Unit price', 'Quantity range', 'Floor price', 'Tax in price', ...(canEditSelected ? ['Actions'] : [])]}
+            empty="No prices in this version."
+            key={selectedVersion.id}
+            label="Version prices"
+            loader={loadPriceBookEntries}
+            refresh={entryRevision}
+            scope={selectedVersion.id}
+            searchLabel="Find item or SKU"
+            tenantId={tenantId}
+            renderRow={(entry) => (
+              <>
+                <td>{entry.sku_name ? <strong>{entry.sku_name}</strong> : null}<code>{entry.sku_code}</code></td>
+                <td className="pricing-number"><strong>{formatMoney(entry.unit_price, selectedBook.currency)}</strong>{entry.sales_unit ? <small>per {entry.sales_unit}</small> : null}</td>
+                <td className="pricing-number">
+                  {formatStockQuantity(entry.minimum_quantity)}{entry.maximum_quantity ? `–${formatStockQuantity(entry.maximum_quantity)}` : '+'}
+                </td>
+                <td className="pricing-number">{entry.minimum_allowed_price === null ? '—' : formatMoney(entry.minimum_allowed_price, selectedBook.currency)}</td>
+                <td>{entry.tax_inclusive ? 'Included' : 'Excluded'}</td>
+                {canEditSelected ? <td>{Number(entry.minimum_quantity) === 1 ? (
+                  <button className="secondary-button" aria-label={`Edit price for ${entry.sku_name || entry.sku_code}`} aria-haspopup="dialog" onClick={() => showDraft(entry)} type="button">Edit</button>
+                ) : null}</td> : null}
+              </>
+            )}
+          />
+        </IntakeModal>, document.body,
+      ) : null}
+      {activeDialog === 'resolution' ? createPortal(
+        <IntakeModal className="pricing-dialog pricing-test" title="Test a till price" busy={resolving} onClose={() => setActiveDialog(null)}>
+          <form onSubmit={(event) => void handleResolvePrice(event)}>
+            <fieldset className="pricing-test-fields" disabled={resolving}>
+              <label className="business-field">
+                <span>Branch</span>
+                <select aria-label="Branch" required disabled={!access?.branches.length} value={simBranch} onChange={(event) => setSimBranch(event.target.value)}>
+                  <option value="">{!access ? 'Branch choices unavailable' : access.branches.length ? 'Select branch' : 'No active branches'}</option>
+                  {access?.branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name} · {branch.code}</option>)}
                 </select>
               </label>
-              <label>
-                <small className="muted-cell">Service Date</small>
-                <input
-                  className="search-field"
-                  onChange={(e) => setSimDate(e.target.value)}
-                  style={{ width: '100%', padding: '8px 12px', marginTop: '4px' }}
-                  type="date"
-                  value={simDate}
-                />
+              <PricingSkuPicker
+                tenantId={tenantId}
+                value={simSku}
+                valueKey="id"
+                selectedLabel={simSkuLabel}
+                onChange={(value, label) => {
+                  setSimSku(value);
+                  setSimSkuLabel(label);
+                }}
+              />
+              <label className="business-field">
+                <span>Quantity</span>
+                <input required min="0.0001" step="any" type="number" value={simQty} onChange={(event) => setSimQty(event.target.value)} />
               </label>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '12px', marginTop: '4px' }}>
-              <button className="primary-button" disabled={resolving} type="submit">
-                <Icon className={resolving ? 'spin' : ''} name="activity" />
-                {resolving ? 'Calculating…' : 'Calculate & Resolve Price'}
-              </button>
-            </div>
+              <label className="business-field">
+                <span>Currency</span>
+                <select value={simCurrency} onChange={(event) => setSimCurrency(event.target.value)}>
+                  {['KES', 'USD', 'EUR', 'UGX', 'TZS'].map((currency) => <option key={currency}>{currency}</option>)}
+                </select>
+              </label>
+              <label className="business-field">
+                <span>Price date</span>
+                <input type="date" value={simDate} onChange={(event) => setSimDate(event.target.value)} />
+                <small>Uses today when blank.</small>
+              </label>
+            </fieldset>
+            <button className="primary-button" disabled={resolving || !access?.branches.some((branch) => branch.id === simBranch) || !simSku.trim()} type="submit">
+              <Icon name="search" /> {resolving ? 'Checking…' : 'Check price'}
+            </button>
           </form>
-
-          {resolutionError ? (
-            <div className="inline-alert" role="status" style={{ marginTop: '12px' }}>
-              <Icon name="alert" />
-              {resolutionError}
-            </div>
-          ) : null}
-
+          {resolutionError ? <p className="business-dialog-error" role="alert"><Icon name="alert" />{resolutionError}</p> : null}
           {resolutionResult ? (
-            <div className="resolution-result-card" style={{ marginTop: '16px', padding: '16px', borderRadius: '10px', background: 'var(--panel)', border: '1px solid var(--teal-500)', boxShadow: 'var(--shadow)' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-                <span className="status-badge status-active"><i /> Price Resolved</span>
-                <strong style={{ fontSize: '1.2rem', color: 'var(--teal-600)' }}>
-                  {formatMoney(resolutionResult.unit_price, resolutionResult.currency)} / unit
-                </strong>
-              </div>
-              <p style={{ margin: '4px 0', fontSize: '0.85rem' }}>
-                <strong>Explanation:</strong> {resolutionResult.explanation}
-              </p>
-              <div style={{ display: 'flex', gap: '16px', fontSize: '0.75rem', color: 'var(--muted)', marginTop: '8px' }}>
-                <span>Source: <strong>{resolutionResult.source}</strong> ({resolutionResult.source_reference})</span>
-                <span>Tax: <strong>{resolutionResult.tax_inclusive ? 'Tax Inclusive' : 'Tax Exclusive'}</strong></span>
-                <span>Hash: <code>{resolutionResult.context_hash.slice(0, 12)}…</code></span>
-              </div>
-
-              {resolutionResult.considered && resolutionResult.considered.length > 0 ? (
-                <div style={{ marginTop: '12px', paddingTop: '8px', borderTop: '1px dashed var(--line)' }}>
-                  <small className="muted-cell">Books Considered in Precedence Order:</small>
-                  <ul style={{ margin: '4px 0 0 16px', padding: 0, fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-                    {resolutionResult.considered.map((item, idx) => (
-                      <li key={idx}>{item}</li>
-                    ))}
-                  </ul>
-                </div>
-              ) : null}
+            <div className="pricing-test-result" role="status">
+              <strong>{formatMoney(resolutionResult.unit_price, resolutionResult.currency)} per unit</strong>
+              <p>{resolutionResult.tax_inclusive ? 'Tax included' : 'Tax excluded'} · {titleCase(resolutionResult.source)}</p>
+              <p>{resolutionResult.explanation}</p>
+              <details>
+                <summary>Resolution details</summary>
+                <p>Source <code>{resolutionResult.source_reference}</code></p>
+                <p>Context <code>{resolutionResult.context_hash}</code></p>
+                {resolutionResult.considered.length ? <ul>{resolutionResult.considered.map((item, index) => <li key={index}>{item}</li>)}</ul> : null}
+              </details>
             </div>
           ) : null}
-        </article>
-      </section>
-
-      {/* Section 2: Master Price Books & Version Explorer */}
-      <section className="content-grid content-grid-primary" style={{ marginTop: '24px' }}>
-        <article className="panel" id="pricing-books">
-          <PanelHeader eyebrow="Commercial Control" title="Price Books Directory" />
-          {books.length === 0 ? (
-            <EmptyState detail="No price books are configured for this tenant." icon="database" title="No price books" />
-          ) : (
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Code</th>
-                    <th>Name</th>
-                    <th>Scope</th>
-                    <th>Type</th>
-                    <th>Priority</th>
-                    <th>Currency</th>
-                    <th>Live Version</th>
-                    <th>Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {books.map((book) => {
-                    const isSelected = selectedBook?.id === book.id;
-                    return (
-                      <tr key={book.id} style={isSelected ? { background: 'var(--teal-50)' } : undefined}>
-                        <td><code>{book.code}</code></td>
-                        <td><strong>{book.name}</strong></td>
-                        <td><small>{book.scope_type}</small></td>
-                        <td><span className="muted-cell">{book.price_type}</span></td>
-                        <td>{book.priority}</td>
-                        <td>{book.currency}</td>
-                        <td>
-                          {book.live_version === null ? (
-                            <span className="muted-cell">No live version</span>
-                          ) : (
-                            <span className="status-badge status-active"><i /> v{book.live_version}</span>
-                          )}
-                        </td>
-                        <td>
-                          <button
-                            className="secondary-button"
-                            onClick={() => setSelectedBook(book)}
-                            style={{ padding: '4px 8px', fontSize: '0.75rem' }}
-                            type="button"
-                          >
-                            {isSelected ? 'Viewing' : 'Inspect'}
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </article>
-
-        {/* Versions & Entries Explorer */}
-        <article className="panel">
-          <PanelHeader
-            eyebrow={selectedBook ? `Book: ${selectedBook.code}` : 'Versions'}
-            title={selectedBook ? `${selectedBook.name} Versions & Entries` : 'Select a Price Book'}
+        </IntakeModal>, document.body,
+      ) : null}
+      {activeDialog === 'assignments' ? createPortal(
+        <IntakeModal className="pricing-dialog" title="Price book assignments" onClose={() => setActiveDialog(null)}>
+          <p className="pricing-dialog-context">Higher-priority assignments take precedence within the same scope.</p>
+          <SearchableList
+            columns={['Price book', 'Scope', 'Target', 'Priority', 'Validity', 'State']}
+            empty="No price assignments."
+            label="Assignments"
+            loader={loadPriceAssignments}
+            searchLabel="Find book, branch or scope"
+            tenantId={tenantId}
+            renderRow={(assignment) => (
+              <>
+                <td><code>{assignment.price_book_code}</code></td>
+                <td>{titleCase(assignment.scope_type)}</td>
+                <td>{assignment.branch_code
+                  ? `${assignment.branch_code} · ${assignment.branch_name ?? 'Branch'}`
+                  : assignment.branch_group || assignment.region || assignment.customer_segment || 'Whole tenant'}</td>
+                <td>{assignment.priority}</td>
+                <td>{assignment.valid_from ?? 'Immediately'} → {assignment.valid_to ?? 'No end date'}</td>
+                <td><StatusBadge value={assignment.is_active ? 'ACTIVE' : 'INACTIVE'} /></td>
+              </>
+            )}
           />
-          {!selectedBook ? (
-            <EmptyState detail="Click Inspect on any price book to explore its versions and price entries." icon="docs" title="Select a Price Book" />
-          ) : !versions ? (
-            <p className="muted-cell">Loading book versions…</p>
-          ) : versions.length === 0 ? (
-            <EmptyState detail="This price book has no published or draft versions." icon="alert" title="No versions found" />
-          ) : (
-            <div style={{ display: 'grid', gap: '16px' }}>
-              <div>
-                <small className="muted-cell" style={{ display: 'block', marginBottom: '6px' }}>Version Timeline:</small>
-                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                  {versions.map((ver) => {
-                    const isVerSelected = selectedVersion?.id === ver.id;
-                    return (
-                      <button
-                        key={ver.id}
-                        onClick={() => setSelectedVersion(ver)}
-                        style={{
-                          padding: '6px 12px',
-                          borderRadius: '6px',
-                          border: isVerSelected ? '1px solid var(--teal-500)' : '1px solid var(--line)',
-                          background: isVerSelected ? 'var(--teal-100)' : 'var(--panel)',
-                          color: isVerSelected ? 'var(--teal-600)' : 'var(--ink)',
-                          cursor: 'pointer',
-                          fontSize: '0.78rem',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '6px',
-                        }}
-                        type="button"
-                      >
-                        <strong>v{ver.version_number}</strong>
-                        <span className={`status-badge status-${ver.status.toLowerCase()}`} style={{ padding: '2px 6px', fontSize: '0.65rem' }}>
-                          {ver.status}
-                        </span>
-                        <small className="muted-cell">({ver.entry_count} SKUs)</small>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {selectedVersion ? (
-                <div style={{ borderTop: '1px solid var(--line)', paddingTop: '12px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', flexWrap: 'wrap', gap: '8px' }}>
-                    <small className="muted-cell">
-                      Version v{selectedVersion.version_number} Entries ({selectedVersion.status}) — Effective: {selectedVersion.effective_from} to {selectedVersion.effective_to || 'Indefinite'}
-                    </small>
-                    <div style={{ display: 'flex', gap: '8px' }}>
-                      <button
-                        className="secondary-button"
-                        onClick={() => {
-                          setPriceDraftError('');
-                          setPriceDraftOpen(true);
-                        }}
-                        style={{ padding: '4px 10px', fontSize: '0.78rem' }}
-                        type="button"
-                      >
-                        <Icon name="database" /> + Add SKU Price Entry
-                      </button>
-                      {['DRAFT', 'UNDER_REVIEW', 'APPROVED'].includes(selectedVersion.status) ? (
-                        <button
-                          className="primary-button"
-                          onClick={() => {
-                            const action = selectedVersion.status === 'DRAFT'
-                              ? 'submit'
-                              : selectedVersion.status === 'UNDER_REVIEW'
-                                ? 'approve'
-                                : 'publish';
-                            setVersionAction({ action, version: selectedVersion });
-                            setVersionActionError('');
-                          }}
-                          style={{ padding: '4px 10px', fontSize: '0.78rem' }}
-                          type="button"
-                        >
-                          {selectedVersion.status === 'DRAFT'
-                            ? 'Submit for review'
-                            : selectedVersion.status === 'UNDER_REVIEW'
-                              ? 'Approve version'
-                              : 'Publish version'}
-                        </button>
-                      ) : null}
-                    </div>
-                  </div>
-                  {!entries ? (
-                    <p className="muted-cell">Loading SKU price entries…</p>
-                  ) : entries.length === 0 ? (
-                    <p className="muted-cell">No price entries recorded in version v{selectedVersion.version_number}.</p>
-                  ) : (
-                    <div className="table-scroll">
-                      <table>
-                        <thead>
-                          <tr>
-                            <th>SKU Code</th>
-                            <th>Unit Price</th>
-                            <th>Min Qty</th>
-                            <th>Max Qty</th>
-                            <th>Floor Price</th>
-                            <th>Tax</th>
-                            <th>Action</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {entries.map((entry) => (
-                            <tr key={entry.id}>
-                              <td><code>{entry.sku_code}</code></td>
-                              <td><strong>{formatMoney(entry.unit_price, selectedBook.currency)}</strong></td>
-                              <td>{entry.minimum_quantity}</td>
-                              <td>{entry.maximum_quantity || '—'}</td>
-                              <td>
-                                {entry.minimum_allowed_price
-                                  ? <span className="text-rose">{formatMoney(entry.minimum_allowed_price, selectedBook.currency)}</span>
-                                  : <span className="muted-cell">None</span>}
-                              </td>
-                              <td>{entry.tax_inclusive ? 'Inclusive' : 'Exclusive'}</td>
-                              <td>
-                                <button
-                                  className="secondary-button"
-                                  onClick={() => {
-                                    setPriceDraftSku(entry.sku_code);
-                                    setPriceDraftAmount(entry.unit_price);
-                                    setPriceDraftFloor(entry.minimum_allowed_price || '');
-                                    setPriceDraftTaxInclusive(entry.tax_inclusive);
-                                    setPriceDraftError('');
-                                    setPriceDraftOpen(true);
-                                  }}
-                                  style={{ padding: '2px 8px', fontSize: '0.75rem' }}
-                                  type="button"
-                                >
-                                  Edit price
-                                </button>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </div>
-              ) : null}
-            </div>
-          )}
-        </article>
-      </section>
-
-      <article className="panel" id="pricing-assignments" style={{ marginTop: '24px' }}>
-        <PanelHeader eyebrow="Resolution Scope" title="Price Book Assignments" />
-        <p className="panel-note">
-          Assignments decide which book is considered for a tenant, branch, group or customer
-          scope. Higher-priority books win only within the same scope; a true tie is refused.
-        </p>
-        {assignments.length === 0 ? (
-          <EmptyState
-            detail="Saving the first tenant retail draft creates its default tenant assignment automatically."
-            icon="building"
-            title="No price assignments"
-          />
-        ) : (
-          <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>Price Book</th>
-                  <th>Scope</th>
-                  <th>Target</th>
-                  <th>Priority</th>
-                  <th>Validity</th>
-                  <th>State</th>
-                </tr>
-              </thead>
-              <tbody>
-                {assignments.map((assignment) => {
-                  const target = assignment.branch_code
-                    ? `${assignment.branch_code} — ${assignment.branch_name ?? 'Branch'}`
-                    : assignment.branch_group || assignment.region || assignment.customer_segment || 'Whole tenant';
-                  return (
-                    <tr key={assignment.id}>
-                      <td><code>{assignment.price_book_code}</code></td>
-                      <td><strong>{titleCase(assignment.scope_type)}</strong></td>
-                      <td>{target}</td>
-                      <td>{assignment.priority}</td>
-                      <td>
-                        <small>
-                          {assignment.valid_from ?? 'Immediately'} → {assignment.valid_to ?? 'No end date'}
-                        </small>
-                      </td>
-                      <td><StatusBadge value={assignment.is_active ? 'ACTIVE' : 'INACTIVE'} /></td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </article>
-
-      {/* Section 3: Manual Supervisor Overrides & Applied Price Audit */}
-      <section className="content-grid content-grid-primary" style={{ marginTop: '24px' }}>
-        <article className="panel" id="pricing-overrides">
-          <PanelHeader eyebrow="Supervisor Governance" title="Manual Price Overrides Audit" />
-          {overrideError ? (
-            <div className="inline-alert" role="alert"><Icon name="alert" />{overrideError}</div>
-          ) : null}
-          {overrides.length === 0 ? (
-            <EmptyState detail="No manual price override requests recorded." icon="check" title="No price overrides" />
-          ) : (
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>SKU Code</th>
-                    <th>Transaction Ref</th>
-                    <th>Resolved Price</th>
-                    <th>Override Price</th>
-                    <th>Variance</th>
-                    <th>Reason</th>
-                    <th>Requested By</th>
-                    <th>Approver</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {overrides.map((ov) => (
-                    <tr key={ov.id}>
-                      <td><code>{ov.sku_code}</code></td>
-                      <td><small>{ov.transaction_reference}</small></td>
-                      <td>{formatMoney(ov.resolved_price)}</td>
-                      <td><strong>{formatMoney(ov.override_price)}</strong></td>
-                      <td>
-                        <span className={Number(ov.difference) < 0 ? 'text-rose' : 'muted-cell'}>
-                          {formatMoney(ov.difference)}
-                        </span>
-                      </td>
-                      <td><small>{ov.reason_code}</small></td>
-                      <td><small>{ov.requested_by_username}</small></td>
-                      <td><small>{ov.approved_by_username || '—'}</small></td>
-                      <td>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                          <span className={`status-badge status-${ov.status.toLowerCase()}`}>
-                            <i /> {ov.status}
-                          </span>
-                          {ov.status === 'REQUESTED' ? (
-                            <>
-                              <button
-                                className="segmented-option is-active"
-                                disabled={busyOverrideId === ov.id}
-                                onClick={() => {
-                                  setOverrideReason('');
-                                  setOverrideDecision({ decision: 'approve', override: ov });
-                                }}
-                                style={{ padding: '2px 8px', fontSize: '0.72rem' }}
-                                type="button"
-                              >
-                                Approve
-                              </button>
-                              <button
-                                className="segmented-option"
-                                disabled={busyOverrideId === ov.id}
-                                onClick={() => {
-                                  setOverrideReason('');
-                                  setOverrideDecision({ decision: 'reject', override: ov });
-                                }}
-                                style={{ padding: '2px 8px', fontSize: '0.72rem', color: '#f43f5e' }}
-                                type="button"
-                              >
-                                Reject
-                              </button>
-                            </>
-                          ) : null}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </article>
-
-        <article className="panel">
-          <PanelHeader eyebrow="Audit Trail" title="Applied Price Snapshots" />
-          {appliedPrices.length === 0 ? (
-            <EmptyState detail="No applied price snapshots recorded yet." icon="docs" title="No snapshots" />
-          ) : (
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Line Ref</th>
-                    <th>Type</th>
-                    <th>SKU Code</th>
-                    <th>Qty</th>
-                    <th>Unit Price</th>
-                    <th>Line Total</th>
-                    <th>Source</th>
-                    <th>Resolved At</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {appliedPrices.slice(0, 10).map((ap) => (
-                    <tr key={ap.id}>
-                      <td><code>{ap.line_reference}</code></td>
-                      <td><small>{ap.line_type}</small></td>
-                      <td><small>{ap.sku_code}</small></td>
-                      <td>{ap.quantity}</td>
-                      <td>{formatMoney(ap.unit_price, ap.currency)}</td>
-                      <td><strong>{formatMoney(ap.line_total, ap.currency)}</strong></td>
-                      <td><span className="muted-cell">{ap.source}</span></td>
-                      <td><small className="muted-cell">{formatTime(ap.resolved_at)}</small></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </article>
-      </section>
-
-      {/* Section 4: Active Price Locks Watchlist */}
-      <article className="panel" id="pricing-locks" style={{ marginTop: '24px' }}>
-        <PanelHeader eyebrow="Basket Custody" title="Active Price Locks Watchlist" />
-        {locks.length === 0 ? (
-          <EmptyState detail="No basket price locks currently active." icon="check" title="No active locks" />
-        ) : (
-          <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>Basket Reference</th>
-                  <th>Line Reference</th>
-                  <th>SKU Code</th>
-                  <th>Quantity</th>
-                  <th>Locked Price</th>
-                  <th>Status</th>
-                  <th>Live Status</th>
-                  <th>Expires At</th>
-                </tr>
-              </thead>
-              <tbody>
-                {locks.map((lock) => (
-                  <tr key={lock.id}>
-                    <td><code>{lock.basket_reference}</code></td>
-                    <td><small>{lock.line_reference}</small></td>
-                    <td><small>{lock.sku_code}</small></td>
-                    <td>{lock.quantity}</td>
-                    <td><strong>{formatMoney(lock.locked_unit_price, lock.currency)}</strong></td>
-                    <td><small>{lock.status}</small></td>
-                    <td>
-                      {lock.is_live ? (
-                        <span className="status-badge status-active"><i /> Live</span>
-                      ) : (
-                        <span className="muted-cell">Expired / Consumed</span>
-                      )}
-                    </td>
-                    <td><small className="muted-cell">{formatTime(lock.expires_at)}</small></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </article>
-      {priceImportOpen ? (
-        <CsvBulkImportDialog
+        </IntakeModal>, document.body,
+      ) : null}
+      {activeDialog === 'audit' ? createPortal(
+        <PricingAuditDialog
+          canReview={Boolean(access?.can_review_overrides)}
+          onClose={() => setActiveDialog(null)}
+          onDecision={(decision, override) => {
+            setOverrideReason('');
+            setOverrideError('');
+            setOverrideDecision({ decision, override });
+          }}
+          refresh={detailReload}
+          tenantId={tenantId}
+        />, document.body,
+      ) : null}
+      {activeDialog === 'commercial' ? createPortal(
+        <CommercialPricing csrfToken={csrfToken} tenantId={tenantId} onClose={() => setActiveDialog(null)} />, document.body,
+      ) : null}
+      {priceImportOpen ? createPortal(
+        <CsvBulkImportDialog<PriceDraftBulkImportResult>
           columns={['sku_code', 'unit_price', 'minimum_allowed_price', 'tax_inclusive']}
-          description="Validate a complete retail price file before it touches the editable tenant draft. The import never changes live till prices; submit, independent approval and publication still apply."
+          description="Preview the CSV before saving it to the default retail draft. Submit the draft for independent review when ready."
           example={['SKU-EXAMPLE-001', '250.00', '200.00', 'true']}
           filename="tibatrace-tenant-retail-prices-template.csv"
           onClose={() => setPriceImportOpen(false)}
-          onImported={async () => {
-            setPricingReload((value) => value + 1);
-            setVersionReload((value) => value + 1);
+          onImported={async (result) => {
+            if (result.version_id && result.version_number != null) {
+              showSavedDraft(result.price_book, result.version_id, result.version_number, 'Draft imported.');
+            }
           }}
           preview={(rows) => importTenantPriceDraft(
             rows.map((row) => ({
@@ -3943,167 +3328,73 @@ function TenantPricingView({
             false,
           )}
           summarise={(result) => result.errors.length
-            ? `${result.received} row${result.received === 1 ? '' : 's'} checked; correct the listed rows before importing.`
+            ? `${result.received} rows checked. Correct the listed rows before importing.`
             : result.dry_run
-              ? `${result.ready_to_create} price${result.ready_to_create === 1 ? '' : 's'} will be added and ${result.ready_to_update} will update in draft ${result.price_book}.`
-              : `${result.saved} price${result.saved === 1 ? '' : 's'} saved to ${result.price_book} draft v${result.version_number ?? '—'}. Submit it for independent review when ready.`}
+              ? `${result.ready_to_create} new and ${result.ready_to_update} updated prices for the ${result.price_book} draft.`
+              : `${result.saved} prices saved to ${result.price_book} draft v${result.version_number ?? '—'}.`}
           title="Bulk upload tenant retail prices"
-        />
+        />, document.body,
       ) : null}
-      {priceDraftOpen ? (
-        <div className="business-dialog-backdrop" role="presentation">
-          <section aria-labelledby="price-draft-title" aria-modal="true" className="business-dialog" role="dialog">
-            <header>
-              <div>
-                <p className="eyebrow">Prepare controlled prices</p>
-                <h2 id="price-draft-title">Create or update tenant retail draft</h2>
-              </div>
-              <button
-                aria-label="Close dialog"
-                disabled={priceDraftBusy}
-                onClick={() => setPriceDraftOpen(false)}
-                type="button"
-              >
-                <Icon name="close" />
-              </button>
-            </header>
-            <form
-              onSubmit={async (event) => {
-                event.preventDefault();
-                setPriceDraftBusy(true);
-                setPriceDraftError('');
-                try {
-                  const saved = await saveTenantPriceDraft(
-                    {
-                      sku_code: priceDraftSku,
-                      unit_price: priceDraftAmount,
-                      minimum_allowed_price: priceDraftFloor || null,
-                      tax_inclusive: priceDraftTaxInclusive,
-                    },
-                    tenantId,
-                    csrfToken,
-                  );
-                  setPriceNotice(
-                    `${saved.sku_code} saved in ${saved.price_book} draft v${saved.version_number}. `
-                    + 'Complete the draft, then submit it for independent review.',
-                  );
-                  setPriceDraftOpen(false);
-                  setPriceDraftSku('');
-                  setPriceDraftAmount('');
-                  setPriceDraftFloor('');
-                  setPricingReload((value) => value + 1);
-                } catch (reason) {
-                  setPriceDraftError(
-                    reason instanceof Error ? reason.message : 'The price draft could not be saved.',
-                  );
-                } finally {
-                  setPriceDraftBusy(false);
-                }
-              }}
-            >
-              <p className="business-dialog-confirm">
-                <Icon name="shield" />
-                This only changes the editable draft. Active till prices remain unchanged until
-                a different authorised person approves and publishes the full version.
-              </p>
-              {priceDraftError ? <p className="business-dialog-error" role="alert"><Icon name="alert" /> {priceDraftError}</p> : null}
-              <label className="business-field">
-                <span>Tenant commercial SKU</span>
-                {tenantSkus.length > 0 ? (
-                  <select
-                    onChange={(event) => setPriceDraftSku(event.target.value)}
-                    required
-                    value={priceDraftSku}
-                  >
-                    <option value="">Select an eligible SKU</option>
-                    {tenantSkus.map((sku) => (
-                      <option key={sku.id} value={sku.sku_code}>
-                        {sku.sku_code} — {sku.display_name}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    onChange={(event) => setPriceDraftSku(event.target.value)}
-                    placeholder="Enter SKU Code (e.g. SKU-PARA-500, Amoxicillin 500mg)"
-                    required
-                    type="text"
-                    value={priceDraftSku}
-                  />
-                )}
-              </label>
+      {priceDraftOpen ? createPortal(
+        <IntakeModal title="Set retail draft price" busy={priceDraftBusy} onClose={() => setPriceDraftOpen(false)}>
+          <form onSubmit={async (event) => {
+            event.preventDefault();
+            if (priceDraftBusy) return;
+            setPriceDraftBusy(true);
+            setPriceDraftError('');
+            try {
+              const saved = await saveTenantPriceDraft({
+                sku_code: priceDraftSku.trim(),
+                unit_price: priceDraftAmount,
+                minimum_allowed_price: priceDraftFloor || null,
+                tax_inclusive: priceDraftTaxInclusive,
+              }, tenantId, csrfToken);
+              setPriceDraftOpen(false);
+              showSavedDraft(saved.price_book, saved.version_id, saved.version_number, `${saved.sku_code} saved.`);
+            } catch (reason) {
+              setPriceDraftError(reason instanceof Error ? reason.message : 'The price draft could not be saved.');
+            } finally {
+              setPriceDraftBusy(false);
+            }
+          }}>
+            <fieldset className="intake-fields" disabled={priceDraftBusy}>
+              <p className="panel-note">Saves to the <strong>{retailBook?.name ?? 'default tenant retail book'}</strong> draft.</p>
+              <PricingSkuPicker
+                tenantId={tenantId}
+                saleableOnly
+                value={priceDraftSku}
+                valueKey="sku_code"
+                onChange={setPriceDraftSku}
+              />
               <div className="tenant-form-grid">
                 <label className="business-field">
-                  <span>Unit selling price (KES)</span>
-                  <input
-                    min="0"
-                    onChange={(event) => setPriceDraftAmount(event.target.value)}
-                    required
-                    step="0.01"
-                    type="number"
-                    value={priceDraftAmount}
-                  />
+                  <span>Unit selling price ({retailBook?.currency ?? 'KES'})</span>
+                  <input min="0" onChange={(event) => setPriceDraftAmount(event.target.value)} required step="0.01" type="number" value={priceDraftAmount} />
                 </label>
                 <label className="business-field">
-                  <span>Minimum allowed price (KES)</span>
-                  <input
-                    min="0"
-                    onChange={(event) => setPriceDraftFloor(event.target.value)}
-                    step="0.01"
-                    type="number"
-                    value={priceDraftFloor}
-                  />
-                  <small>Optional floor for supervised transaction overrides.</small>
+                  <span>Minimum allowed price ({retailBook?.currency ?? 'KES'})</span>
+                  <input min="0" max={priceDraftAmount || undefined} onChange={(event) => setPriceDraftFloor(event.target.value)} step="0.01" type="number" value={priceDraftFloor} />
+                  <small>Optional floor for supervised overrides.</small>
                 </label>
               </div>
               <label className="business-checkbox">
-                <input
-                  checked={priceDraftTaxInclusive}
-                  onChange={(event) => setPriceDraftTaxInclusive(event.target.checked)}
-                  type="checkbox"
-                />
-                <span>Displayed selling price includes applicable tax</span>
+                <input checked={priceDraftTaxInclusive} onChange={(event) => setPriceDraftTaxInclusive(event.target.checked)} type="checkbox" />
+                <span>Selling price includes applicable tax</span>
               </label>
+              {priceDraftError ? <p className="business-dialog-error" role="alert"><Icon name="alert" /> {priceDraftError}</p> : null}
               <footer>
-                <button
-                  className="secondary-button"
-                  disabled={priceDraftBusy}
-                  onClick={() => setPriceDraftOpen(false)}
-                  type="button"
-                >
-                  Cancel
-                </button>
-                <button
-                  className="primary-button"
-                  disabled={priceDraftBusy || !priceDraftSku || !priceDraftAmount}
-                  type="submit"
-                >
+                <button className="secondary-button" onClick={() => setPriceDraftOpen(false)} type="button">Cancel</button>
+                <button className="primary-button" disabled={!priceDraftSku.trim() || !priceDraftAmount} type="submit">
                   {priceDraftBusy ? 'Saving…' : 'Save to draft'}
                 </button>
               </footer>
-            </form>
-          </section>
-        </div>
+            </fieldset>
+          </form>
+        </IntakeModal>, document.body,
       ) : null}
       {overrideDecision ? (
-        <div className="business-dialog-backdrop" role="presentation">
-          <section aria-labelledby="override-decision-title" aria-modal="true" className="business-dialog" role="dialog">
-            <header>
-              <div>
-                <p className="eyebrow">Independent supervisor decision</p>
-                <h2 id="override-decision-title">
-                  {overrideDecision.decision === 'approve' ? 'Approve price override' : 'Reject price override'}
-                </h2>
-              </div>
-              <button
-                aria-label="Close dialog"
-                disabled={Boolean(busyOverrideId)}
-                onClick={() => setOverrideDecision(null)}
-                type="button"
-              >
-                <Icon name="close" />
-              </button>
-            </header>
+        createPortal(
+          <IntakeModal title={overrideDecision.decision === 'approve' ? 'Approve price override' : 'Reject price override'} busy={Boolean(busyOverrideId)} onClose={() => setOverrideDecision(null)}>
             <div className="business-dialog-record">
               <div>
                 <code>{overrideDecision.override.transaction_reference}</code>
@@ -4152,9 +3443,10 @@ function TenantPricingView({
                       overrideDecision.decision,
                       csrfToken,
                       overrideReason,
+                      tenantId,
                     );
                     setOverrideDecision(null);
-                    fetchOverrides();
+                    setDetailReload((value) => value + 1);
                   } catch (reason) {
                     setOverrideError(
                       reason instanceof Error ? reason.message : 'The override decision failed.',
@@ -4172,98 +3464,187 @@ function TenantPricingView({
                     : 'Reject override'}
               </button>
             </footer>
-          </section>
-        </div>
+          </IntakeModal>, document.body,
+        )
       ) : null}
-      {versionAction ? (
-        <div className="business-dialog-backdrop" role="presentation">
-          <section aria-labelledby="price-version-action-title" aria-modal="true" className="business-dialog" role="dialog">
-            <header>
-              <div>
-                <p className="eyebrow">Price book governance</p>
-                <h2 id="price-version-action-title">
-                  {versionAction.action === 'submit'
-                    ? 'Submit price version for review'
-                    : versionAction.action === 'approve'
-                      ? 'Approve price version'
-                      : 'Publish price version'}
-                </h2>
-              </div>
-              <button
-                aria-label="Close dialog"
-                disabled={versionActionBusy}
-                onClick={() => setVersionAction(null)}
-                type="button"
-              >
-                <Icon name="close" />
-              </button>
-            </header>
-            <div className="business-dialog-record">
-              <div>
-                <code>{versionAction.version.price_book_code}</code>
-                <strong>Version {versionAction.version.version_number}</strong>
-              </div>
+      {versionAction ? createPortal(
+        <IntakeModal title={priceVersionActions[versionAction.action].confirmation} busy={versionActionBusy} onClose={() => setVersionAction(null)}>
+          <div className="business-dialog-record">
+            <div>
+              <code>{versionAction.version.price_book_code}</code>
+              <strong>Version {versionAction.version.version_number}</strong>
+              <small>{versionAction.version.entry_count} prices · Effective {versionAction.version.effective_from}</small>
             </div>
-            <p className="business-dialog-confirm">
-              <Icon name={versionAction.action === 'publish' ? 'alert' : 'shield'} />
-              {versionAction.action === 'submit'
-                ? 'Submission locks this draft for independent commercial review.'
-                : versionAction.action === 'approve'
-                  ? 'The preparer cannot approve their own price version. Your identity is recorded.'
-                  : 'Publishing makes these approved prices available to tills from the effective date.'}
-            </p>
-            {versionActionError ? (
-              <p className="auth-error" role="alert"><Icon name="alert" /> {versionActionError}</p>
-            ) : null}
-            <footer>
-              <button
-                className="secondary-button"
-                disabled={versionActionBusy}
-                onClick={() => setVersionAction(null)}
-                type="button"
-              >
-                Cancel
-              </button>
-              <button
-                className="primary-button"
-                disabled={versionActionBusy}
-                onClick={async () => {
-                  setVersionActionBusy(true);
-                  setVersionActionError('');
-                  try {
-                    await transitionPriceBookVersion(
-                      versionAction.version.id,
-                      versionAction.action,
-                      csrfToken,
-                    );
-                    setVersionAction(null);
-                    setVersionReload((current) => current + 1);
-                    setPricingReload((current) => current + 1);
-                  } catch (reason) {
-                    setVersionActionError(
-                      reason instanceof Error ? reason.message : 'Price version action failed.',
-                    );
-                  } finally {
-                    setVersionActionBusy(false);
-                  }
-                }}
-                type="button"
-              >
-                {versionActionBusy
-                  ? 'Working…'
-                  : versionAction.action === 'submit'
-                    ? 'Submit for review'
-                    : versionAction.action === 'approve'
-                      ? 'Approve version'
-                      : 'Publish prices'}
-              </button>
-            </footer>
-          </section>
-        </div>
+          </div>
+          <p className="business-dialog-confirm">
+            <Icon name={versionAction.action === 'publish' ? 'alert' : 'shield'} />
+            {priceVersionActions[versionAction.action].detail}
+          </p>
+          {versionActionError ? <p className="business-dialog-error" role="alert"><Icon name="alert" /> {versionActionError}</p> : null}
+          <footer>
+            <button className="secondary-button" disabled={versionActionBusy} onClick={() => setVersionAction(null)} type="button">Cancel</button>
+            <button className="primary-button" disabled={versionActionBusy} onClick={() => void handleVersionAction()} type="button">
+              {versionActionBusy ? 'Working…' : priceVersionActions[versionAction.action].label}
+            </button>
+          </footer>
+        </IntakeModal>, document.body,
       ) : null}
-    </>
+    </div>
   );
 }
+
+function PricingLoadError({ text, onRetry }: { readonly text: string; readonly onRetry: () => void }) {
+  return (
+    <div className="pricing-load-error" role="alert">
+      <span><Icon name="alert" /> {text}</span>
+      <button className="secondary-button" onClick={onRetry} type="button">Try again</button>
+    </div>
+  );
+}
+
+function PricingVersionStatus({ status }: { readonly status: string }) {
+  const label = status === 'APPROVED' ? 'Ready to publish' : status === 'ACTIVE' ? 'Active' : titleCase(status);
+  const tone = status === 'ACTIVE' || status === 'APPROVED'
+    ? 'active'
+    : status === 'UNDER_REVIEW' || status === 'SCHEDULED' ? 'pending' : 'neutral';
+  return <span className={`pricing-status pricing-status-${tone}`}>{label}</span>;
+}
+
+function pricingDisplayStatus(version: PriceBookVersion, liveVersion: number | null) {
+  if (version.version_number === liveVersion) return 'ACTIVE';
+  return version.status === 'ACTIVE' ? 'PUBLISHED' : version.status;
+}
+
+function PricingVersionsDialog({ current, liveVersion, onClose, onSelect, versions }: {
+  readonly current: string;
+  readonly liveVersion: number | null;
+  readonly onClose: () => void;
+  readonly onSelect: (id: string) => void;
+  readonly versions: readonly PriceBookVersion[];
+}) {
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const term = search.trim().toLowerCase();
+  const matches = versions.filter((version) => (
+    `v${version.version_number} version ${version.version_number} ${titleCase(pricingDisplayStatus(version, liveVersion))} ${version.effective_from}`
+  ).toLowerCase().includes(term));
+  const start = (page - 1) * WORKSPACE_PAGE_SIZE;
+  return (
+    <IntakeModal className="pricing-dialog pricing-versions-dialog" title="Price book versions" onClose={onClose}>
+      <ListSearch label="Find version or status" value={search} onChange={(value) => { setSearch(value); setPage(1); }} />
+      {matches.length ? (
+        <div className="pricing-version-list">
+          {matches.slice(start, start + WORKSPACE_PAGE_SIZE).map((version) => (
+            <button className="pricing-version-option" aria-pressed={version.id === current} key={version.id} onClick={() => onSelect(version.id)} type="button">
+              <strong>Version {version.version_number}</strong>
+              <PricingVersionStatus status={pricingDisplayStatus(version, liveVersion)} />
+              <small>{version.entry_count} {version.entry_count === 1 ? 'price' : 'prices'} · {version.effective_from}</small>
+            </button>
+          ))}
+        </div>
+      ) : <p className="pricing-message" role="status">No matching versions.</p>}
+      <ListPagination count={matches.length} page={page} onPage={setPage} />
+    </IntakeModal>
+  );
+}
+
+function PricingAuditDialog({ canReview, onClose, onDecision, refresh, tenantId }: {
+  readonly canReview: boolean;
+  readonly onClose: () => void;
+  readonly onDecision: (action: 'approve' | 'reject', override: ManualPriceOverride) => void;
+  readonly refresh: number;
+  readonly tenantId: string;
+}) {
+  const [view, setView] = useState<'overrides' | 'applied' | 'locks'>('overrides');
+  return (
+    <IntakeModal className="pricing-dialog" title="Overrides &amp; audit" onClose={onClose}>
+      <div className="pricing-navigation" role="group" aria-label="Pricing audit lists">
+        <button aria-pressed={view === 'overrides'} type="button" onClick={() => setView('overrides')}>Overrides</button>
+        <button aria-pressed={view === 'applied'} type="button" onClick={() => setView('applied')}>Applied prices</button>
+        <button aria-pressed={view === 'locks'} type="button" onClick={() => setView('locks')}>Basket locks</button>
+      </div>
+      {view === 'overrides' ? (
+        <SearchableList
+          columns={['SKU', 'Transaction', 'Resolved price', 'Override price', 'Difference', 'Reason', 'Requested by', 'Approver', 'Status']}
+          empty="No price overrides recorded."
+          key="overrides"
+          label="Price overrides"
+          loader={loadPriceOverrides}
+          refresh={refresh}
+          searchLabel="Find SKU, transaction or reviewer"
+          tenantId={tenantId}
+          renderRow={(override) => (
+            <>
+              <td><code>{override.sku_code}</code></td>
+              <td>{override.transaction_reference}</td>
+              <td className="pricing-number">{formatMoney(override.resolved_price)}</td>
+              <td className="pricing-number"><strong>{formatMoney(override.override_price)}</strong></td>
+              <td className="pricing-number">{formatMoney(override.difference)}</td>
+              <td>{titleCase(override.reason_code)}</td>
+              <td>{override.requested_by_username}</td>
+              <td>{override.approved_by_username || '—'}</td>
+              <td>
+                <div className="pricing-row-actions">
+                  <StatusBadge value={override.status} />
+                  {override.status === 'REQUESTED' && canReview ? (
+                    <>
+                      <button className="secondary-button" aria-haspopup="dialog" type="button" onClick={() => onDecision('approve', override)}>Approve</button>
+                      <button className="secondary-button" aria-haspopup="dialog" type="button" onClick={() => onDecision('reject', override)}>Reject</button>
+                    </>
+                  ) : null}
+                </div>
+              </td>
+            </>
+          )}
+        />
+      ) : view === 'applied' ? (
+        <SearchableList
+          columns={['Line reference', 'Type', 'SKU', 'Quantity', 'Unit price', 'Line total', 'Source', 'Resolved at']}
+          empty="No applied prices recorded."
+          key="applied"
+          label="Applied prices"
+          loader={loadAppliedPrices}
+          searchLabel="Find SKU, line or price source"
+          tenantId={tenantId}
+          renderRow={(price) => (
+            <>
+              <td><code>{price.line_reference}</code></td>
+              <td>{titleCase(price.line_type)}</td>
+              <td><code>{price.sku_code}</code></td>
+              <td>{formatStockQuantity(price.quantity)}</td>
+              <td className="pricing-number">{formatMoney(price.unit_price, price.currency)}</td>
+              <td className="pricing-number"><strong>{formatMoney(price.line_total, price.currency)}</strong></td>
+              <td>{titleCase(price.source)}</td>
+              <td>{formatTime(price.resolved_at)}</td>
+            </>
+          )}
+        />
+      ) : (
+        <SearchableList
+          columns={['Basket', 'Line reference', 'SKU', 'Quantity', 'Locked price', 'Status', 'Expires at']}
+          empty="No basket locks recorded."
+          key="locks"
+          label="Basket locks"
+          loader={loadPriceLocks}
+          searchLabel="Find SKU, basket or status"
+          tenantId={tenantId}
+          renderRow={(lock) => (
+            <>
+              <td><code>{lock.basket_reference}</code></td>
+              <td>{lock.line_reference}</td>
+              <td><code>{lock.sku_code}</code></td>
+              <td>{formatStockQuantity(lock.quantity)}</td>
+              <td className="pricing-number"><strong>{formatMoney(lock.locked_unit_price, lock.currency)}</strong></td>
+              <td><StatusBadge value={lock.is_live ? 'LIVE' : lock.status} /></td>
+              <td>{formatTime(lock.expires_at)}</td>
+            </>
+          )}
+        />
+      )}
+    </IntakeModal>
+  );
+}
+
 
 /**
  * POS installers.
@@ -7494,231 +6875,207 @@ const CATALOGUE_LAYERS: readonly { readonly key: CatalogueLayer; readonly label:
   { key: 'manufacturers', label: 'Manufacturers', detail: 'Registered product sources' },
 ];
 
-function CatalogueLayers() {
-  const [layer, setLayer] = useState<CatalogueLayer>('substances');
-  const [substances, setSubstances] = useState<readonly ActiveSubstanceSummary[] | null>(null);
-  const [clinical, setClinical] = useState<readonly ClinicalProductSummary[] | null>(null);
-  const [manufactured, setManufactured] = useState<readonly ManufacturedProductSummary[] | null>(null);
-  const [manufacturers, setManufacturers] = useState<readonly ManufacturerSummary[] | null>(null);
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    const fail = () => {
-      if (!controller.signal.aborted) setFailed(true);
-    };
-    // Each layer is fetched once and kept. Switching tabs should not re-request
-    // data that has not changed.
-    loadActiveSubstances(controller.signal).then(setSubstances).catch(fail);
-    loadClinicalProducts(controller.signal).then(setClinical).catch(fail);
-    loadManufacturedProducts(controller.signal).then(setManufactured).catch(fail);
-    loadManufacturers(controller.signal).then(setManufacturers).catch(fail);
-    return () => controller.abort();
-  }, []);
-
-  if (failed) return <Unavailable />;
-
-  const rows = { substances, clinical, manufactured, manufacturers }[layer];
-
+function CatalogueLayers({ layer, onLayer, tenantId }: {
+  readonly layer: CatalogueLayer;
+  readonly onLayer: (layer: CatalogueLayer) => void;
+  readonly tenantId: string;
+}) {
   return (
-    <article className="panel table-panel">
-      <div className="table-toolbar">
-        <PanelHeader eyebrow="Catalogue layers" title="Product governance records" />
-        <nav className="segmented" aria-label="Catalogue layer">
-          {CATALOGUE_LAYERS.map((option) => (
-            <button
-              key={option.key}
-              type="button"
-              className={option.key === layer ? 'segmented-option is-active' : 'segmented-option'}
-              aria-pressed={option.key === layer}
-              title={option.detail}
-              onClick={() => setLayer(option.key)}
-            >
-              {option.label}
-            </button>
-          ))}
-        </nav>
-      </div>
-
-      {rows === null ? (
-        <p className="muted-cell">Loading {layer === 'clinical' ? 'clinical products' : layer}…</p>
-      ) : rows.length === 0 ? (
-        <EmptyState
-          icon="clinical"
-          title={`No ${CATALOGUE_LAYERS.find((o) => o.key === layer)?.label.toLowerCase()}`}
-          detail="Records added to the product master appear here."
-        />
-      ) : (
-        <div className="table-scroll">
-          {layer === 'substances' && (
-            <table>
-              <thead><tr><th>Code</th><th>Canonical name</th><th>Type</th><th>Controlled</th><th>Scope</th><th>Status</th></tr></thead>
-              <tbody>
-                {substances?.map((row) => (
-                  <tr key={row.id}>
-                    <td><code>{row.code}</code></td>
-                    <td><strong>{row.canonical_name}</strong>{row.display_name && row.display_name !== row.canonical_name ? <small> · {row.display_name}</small> : null}</td>
-                    <td><small>{row.substance_type || '—'}</small></td>
-                    <td>{row.controlled_classification && row.controlled_classification !== 'NONE'
-                      ? <StatusBadge value={row.controlled_classification} />
-                      : <span className="muted-cell">—</span>}</td>
-                    <td><small>{row.is_global ? 'Global' : 'Tenant'}</small></td>
-                    <td><StatusBadge value={row.status} /></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-
-          {layer === 'clinical' && (
-            <table>
-              <thead><tr><th>Code</th><th>Product</th><th>Dose form</th><th>Ingredients</th><th>Classification</th><th>Status</th></tr></thead>
-              <tbody>
-                {clinical?.map((row) => (
-                  <tr key={row.id}>
-                    <td><code>{row.code}</code></td>
-                    <td><strong>{row.canonical_name}</strong></td>
-                    <td><small>{row.dose_form_name || '—'}</small></td>
-                    <td><small>{row.ingredients.length
-                      ? row.ingredients.map((i) => `${i.active_substance_name} ${i.numerator_value}${i.numerator_unit}`).join(' + ')
-                      : '—'}</small></td>
-                    <td><small>{[
-                      row.prescription_classification,
-                      row.controlled_classification !== 'NONE' ? row.controlled_classification : null,
-                      row.antimicrobial_classification !== 'NONE' ? row.antimicrobial_classification : null,
-                    ].filter(Boolean).join(' · ') || '—'}</small></td>
-                    <td><StatusBadge value={row.status} /></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-
-          {layer === 'manufactured' && (
-            <table>
-              <thead><tr><th>Code</th><th>Brand</th><th>Clinical product</th><th>Manufacturer</th><th>Authorisation</th><th>Licence</th></tr></thead>
-              <tbody>
-                {manufactured?.map((row) => (
-                  <tr key={row.id}>
-                    <td><code>{row.code}</code></td>
-                    <td><strong>{row.brand_name}</strong></td>
-                    <td><small>{row.clinical_product_name || '—'}</small></td>
-                    <td><span className="muted-cell">{row.manufacturer_name || '—'}</span></td>
-                    <td><code>{row.market_authorisation_number || '—'}</code></td>
-                    <td><StatusBadge value={row.licence_status || row.status} /></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-
-          {layer === 'manufacturers' && (
-            <table>
-              <thead><tr><th>Code</th><th>Legal name</th><th>Trading as</th><th>Country</th><th>Regulator ID</th><th>Status</th></tr></thead>
-              <tbody>
-                {manufacturers?.map((row) => (
-                  <tr key={row.id}>
-                    <td><code>{row.code}</code></td>
-                    <td><strong>{row.legal_name}</strong></td>
-                    <td><span className="muted-cell">{row.trading_name || '—'}</span></td>
-                    <td><small>{row.country || '—'}</small></td>
-                    <td><code>{row.regulator_identifier || '—'}</code></td>
-                    <td><StatusBadge value={row.is_active ? 'ACTIVE' : 'INACTIVE'} /></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-      )}
-    </article>
+    <div className="compact-reference-list">
+      <nav className="segmented" aria-label="Catalogue layer">
+        {CATALOGUE_LAYERS.map((option) => (
+          <button key={option.key} type="button" aria-pressed={option.key === layer}
+            className={option.key === layer ? 'segmented-option is-active' : 'segmented-option'}
+            onClick={() => onLayer(option.key)}>{option.label}</button>
+        ))}
+      </nav>
+      {layer === 'substances' ? (
+        <SearchableList key="substances" tenantId={tenantId} loader={loadCatalogueSubstancePage} label="Active substances" empty="No active substances found."
+          searchLabel="Find substance name or code" columns={['Code', 'Canonical name', 'Type', 'Controlled', 'Scope', 'Status']} renderRow={(row) => (
+            <>
+            <td><code>{row.code}</code></td>
+            <td><strong>{row.canonical_name}</strong>{row.display_name && row.display_name !== row.canonical_name ? <small> · {row.display_name}</small> : null}</td>
+            <td><small>{row.substance_type || '—'}</small></td>
+            <td>{row.controlled_classification && row.controlled_classification !== 'NONE'
+              ? <StatusBadge value={row.controlled_classification} />
+              : <span className="muted-cell">—</span>}</td>
+            <td><small>{row.is_global ? 'Global' : 'Tenant'}</small></td>
+            <td><StatusBadge value={row.status} /></td>
+            </>
+          )} />
+      ) : null}
+      {layer === 'clinical' ? (
+        <SearchableList key="clinical" tenantId={tenantId} loader={loadCatalogueClinicalPage} label="Clinical products" empty="No clinical products found."
+          searchLabel="Find medicine, dose form or ingredient" columns={['Code', 'Product', 'Dose form', 'Ingredients', 'Classification', 'Status']} renderRow={(row) => (
+            <>
+            <td><code>{row.code}</code></td>
+            <td><strong>{row.canonical_name}</strong></td>
+            <td><small>{row.dose_form_name || '—'}</small></td>
+            <td><small>{row.ingredients.length
+              ? row.ingredients.map((i) => `${i.active_substance_name} ${i.numerator_value}${i.numerator_unit}`).join(' + ')
+              : '—'}</small></td>
+            <td><small>{[
+              row.prescription_classification,
+              row.controlled_classification !== 'NONE' ? row.controlled_classification : null,
+              row.antimicrobial_classification !== 'NONE' ? row.antimicrobial_classification : null,
+            ].filter(Boolean).join(' · ') || '—'}</small></td>
+            <td><StatusBadge value={row.status} /></td>
+            </>
+          )} />
+      ) : null}
+      {layer === 'manufactured' ? (
+        <SearchableList key="manufactured" tenantId={tenantId} loader={loadCatalogueManufacturedPage} label="Manufactured products" empty="No manufactured products found."
+          searchLabel="Find brand, manufacturer or authorisation" columns={['Code', 'Brand', 'Clinical product', 'Manufacturer', 'Authorisation', 'Licence']} renderRow={(row) => (
+            <>
+            <td><code>{row.code}</code></td>
+            <td><strong>{row.brand_name}</strong></td>
+            <td><small>{row.clinical_product_name || '—'}</small></td>
+            <td><span className="muted-cell">{row.manufacturer_name || '—'}</span></td>
+            <td><code>{row.market_authorisation_number || '—'}</code></td>
+            <td><StatusBadge value={row.licence_status || row.status} /></td>
+            </>
+          )} />
+      ) : null}
+      {layer === 'manufacturers' ? (
+        <SearchableList key="manufacturers" tenantId={tenantId} loader={loadCatalogueManufacturerPage} label="Manufacturers" empty="No manufacturers found."
+          searchLabel="Find manufacturer name or code" columns={['Code', 'Legal name', 'Trading as', 'Country', 'Regulator ID', 'Status']} renderRow={(row) => (
+            <>
+            <td><code>{row.code}</code></td>
+            <td><strong>{row.legal_name}</strong></td>
+            <td><span className="muted-cell">{row.trading_name || '—'}</span></td>
+            <td><small>{row.country || '—'}</small></td>
+            <td><code>{row.regulator_identifier || '—'}</code></td>
+            <td><StatusBadge value={row.is_active ? 'ACTIVE' : 'INACTIVE'} /></td>
+            </>
+          )} />
+      ) : null}
+    </div>
   );
 }
 
-function CatalogueView({
-  csrfToken,
-  data,
-  failed,
-  onWorkspaceChanged,
-  overview,
-}: BusinessViewProps & { readonly overview: HQOverview }) {
+type CatalogueDialog = 'setup' | 'national' | 'skus' | 'layers' | 'workflows';
+
+function CatalogueView({ csrfToken, data, failed, onWorkspaceChanged, overview }: BusinessViewProps & { readonly overview: HQOverview }) {
+  const tenants = overview.network_items.filter((tenant) => tenant.status === 'ACTIVE');
+  const [choice, setChoice] = useState('');
+  const tenant = tenants.find((item) => item.id === choice) ?? tenants[0];
+  const tenantId = overview.tenant_id || tenant?.id || '';
+  const tenantName = overview.tenant_id ? overview.tenant_name : tenant?.name ?? '';
+  const [active, setActive] = useState<CatalogueDialog | null>(null);
+  const [layer, setLayer] = useState<CatalogueLayer>('substances');
+  const [skuScope, setSkuScope] = useState('');
   const [intakeOpen, setIntakeOpen] = useState(false);
   const [openingSkuItem, setOpeningSkuItem] = useState<LegacySetupItem>();
   const [catalogueRevision, setCatalogueRevision] = useState(0);
   const [createdNotice, setCreatedNotice] = useState('');
-  if (failed) return <WorkspaceSectionError domain="medicine catalogue" />;
-  if (!data) return <WorkspaceSectionLoading domain="medicine catalogue" />;
 
-  const { counts, skus } = data.catalogue;
-  const scrollCatalogue = (id: string) => {
-    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  };
+  useEffect(() => {
+    const openFromLink = () => {
+      const [view, target] = window.location.hash.slice(1).split('/');
+      if (view === 'catalogue' && (target === 'skus' || target === 'layers')) {
+        setSkuScope('');
+        setActive(target);
+      }
+    };
+    openFromLink();
+    window.addEventListener('hashchange', openFromLink);
+    return () => window.removeEventListener('hashchange', openFromLink);
+  }, []);
+
+  const close = () => setActive(null);
+  const createSku = (item?: LegacySetupItem) => { setOpeningSkuItem(item); setIntakeOpen(true); };
+  const counts = data?.catalogue.counts;
+  const scopedOverview = { ...overview, tenant_id: tenantId, tenant_name: tenantName, is_platform_overview: false };
+
   return (
-    <>
-      <section className="metric-grid network-metrics" aria-label="Medicine catalogue totals">
-        <SummaryCard icon="inventory" label="Commercial SKUs" value={counts.skus} detail={`${formatNumber(counts.active_skus)} active`} onActivate={() => scrollCatalogue('catalogue-skus')} />
-        <SummaryCard icon="clinical" label="Active substances" value={counts.substances} detail="Governed ingredient records" tone="teal" onActivate={() => scrollCatalogue('catalogue-layers')} />
-        <SummaryCard icon="building" label="Manufacturers" value={counts.manufacturers} detail="Registered product sources" onActivate={() => scrollCatalogue('catalogue-layers')} />
-        <SummaryCard icon="alert" label="Inactive SKUs" value={Math.max(counts.skus - counts.active_skus, 0)} detail="Draft, inactive or recalled" tone={counts.skus === counts.active_skus ? 'teal' : 'amber'} onActivate={() => scrollCatalogue('catalogue-skus')} />
-      </section>
-
-      <LegacyItemSetup key={overview.tenant_id} csrfToken={csrfToken} tenantId={overview.tenant_id} catalogueRevision={catalogueRevision}
-        onCreateMedicineSku={(item) => { setOpeningSkuItem(item); setIntakeOpen(true); }} />
-
-      <GovernmentCatalogue csrfToken={csrfToken} overview={overview} />
-
-      <BusinessWorkbench csrfToken={csrfToken} data={data} domain="catalogue" onChanged={onWorkspaceChanged} />
-
-      <article className="panel table-panel" id="catalogue-skus">
-        <div className="table-toolbar">
-          <PanelHeader eyebrow="Product master" title="Commercial medicine catalogue" />
-          <button className="primary-button" onClick={() => { setOpeningSkuItem(undefined); setIntakeOpen(true); }} type="button">
+    <div className="compact-workspace">
+      <header className="panel compact-workspace-header">
+        <div><p className="eyebrow">{tenantName || 'Platform workspace'}</p><h1>Medicine catalogue</h1></div>
+        <div className="compact-dialog-actions">
+          {!overview.tenant_id && tenants.length ? <label className="business-field">
+            <span>Operating tenant</span>
+            <select value={tenantId} onChange={(event) => { setChoice(event.target.value); setCreatedNotice(''); }}>
+              {tenants.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </label> : null}
+          <button className="primary-button" disabled={!tenantId} aria-haspopup="dialog" onClick={() => createSku()} type="button">
             <Icon name="plus" /> Create product &amp; SKU
           </button>
         </div>
-        {createdNotice ? <p className="inline-success" role="status">{createdNotice}</p> : null}
-        {skus.length ? (
-          <div className="table-scroll">
-            <table>
-              <thead><tr><th>SKU</th><th>Display name</th><th>Medicine</th><th>Brand</th><th>Barcode</th><th>Uses</th><th>Status</th></tr></thead>
-              <tbody>
-                {skus.map((sku) => (
-                  <tr key={sku.id}>
-                    <td><code>{sku.sku_code}</code></td>
-                    <td><strong>{sku.display_name}</strong></td>
-                    <td><small>{sku.canonical_medicine_name}</small></td>
-                    <td><span className="muted-cell">{sku.brand_name || 'Generic'}</span></td>
-                    <td><code>{sku.default_barcode || '—'}</code></td>
-                    <td><small>{[sku.is_saleable && 'Sale', sku.is_purchasable && 'Purchase', sku.is_dispensable && 'Dispense'].filter(Boolean).join(' · ') || 'Reference only'}</small></td>
-                    <td><StatusBadge value={sku.status} /></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : <EmptyState icon="inventory" title="No commercial SKUs" detail="Create governed products, packages and identifiers before stock can be transacted." />}
-      </article>
+      </header>
+      <section className="panel compact-workspace-tools" aria-label="Catalogue tools">
+        <div className="compact-tool-grid">
+          <button className="secondary-button" disabled={!tenantId} aria-haspopup="dialog" onClick={() => setActive('setup')} type="button"><Icon name="inventory" /> Items &amp; opening stock</button>
+          <button className="secondary-button" aria-haspopup="dialog" onClick={() => setActive('national')} type="button"><Icon name="network" /> National catalogue</button>
+          <button id="catalogue-skus" className="secondary-button" disabled={!tenantId} aria-haspopup="dialog" onClick={() => { setSkuScope(''); setActive('skus'); }} type="button"><Icon name="clinical" /> Commercial SKUs {counts && overview.tenant_id ? <small>{formatNumber(counts.skus)}</small> : null}</button>
+          <button id="catalogue-layers" className="secondary-button" disabled={!tenantId} aria-haspopup="dialog" onClick={() => setActive('layers')} type="button"><Icon name="database" /> Product reference records</button>
+          <button className="secondary-button" aria-haspopup="dialog" onClick={() => setActive('workflows')} type="button"><Icon name="docs" /> Catalogue workflows</button>
+        </div>
+      </section>
+      {createdNotice ? <p className="pricing-feedback" role="status">{createdNotice}</p> : null}
 
-      <div id="catalogue-layers">
-        <CatalogueLayers />
-      </div>
-      {intakeOpen ? (
+      {active === 'setup' && tenantId ? createPortal(
+        <IntakeModal className="pricing-dialog catalogue-compact-dialog" title="Items & opening stock" onClose={close}>
+          <LegacyItemSetup key={tenantId} csrfToken={csrfToken} tenantId={tenantId} catalogueRevision={catalogueRevision}
+            compact onCreateMedicineSku={(item) => createSku(item)} />
+        </IntakeModal>, document.body,
+      ) : null}
+      {active === 'national' ? createPortal(
+        <IntakeModal className="pricing-dialog catalogue-compact-dialog" title="Kenya eTCD national catalogue" onClose={close}>
+          <GovernmentCatalogue csrfToken={csrfToken} overview={scopedOverview} />
+        </IntakeModal>, document.body,
+      ) : null}
+      {active === 'workflows' ? createPortal(
+        <IntakeModal className="pricing-dialog catalogue-compact-dialog" title="Catalogue workflows" onClose={close}>
+          {failed ? <PricingLoadError text="Could not load catalogue workflows." onRetry={() => void onWorkspaceChanged()} />
+            : data ? <BusinessWorkbench csrfToken={csrfToken} data={data} domain="catalogue" onChanged={onWorkspaceChanged} />
+              : <p role="status" className="pricing-message">Loading catalogue workflows…</p>}
+        </IntakeModal>, document.body,
+      ) : null}
+      {active === 'layers' && tenantId ? createPortal(
+        <IntakeModal className="pricing-dialog catalogue-compact-dialog" title="Product reference records" onClose={close}>
+          <CatalogueLayers key={tenantId} layer={layer} onLayer={setLayer} tenantId={tenantId} />
+        </IntakeModal>, document.body,
+      ) : null}
+      {active === 'skus' && tenantId ? createPortal(
+        <IntakeModal className="pricing-dialog catalogue-compact-dialog" title="Commercial medicine catalogue" onClose={close}>
+          <div className="compact-dialog-actions">
+            <nav className="segmented" aria-label="SKU status">
+              <button className={skuScope ? 'segmented-option' : 'segmented-option is-active'} aria-pressed={!skuScope} type="button" onClick={() => setSkuScope('')}>All SKUs</button>
+              <button className={skuScope ? 'segmented-option is-active' : 'segmented-option'} aria-pressed={Boolean(skuScope)} type="button" onClick={() => setSkuScope('inactive')}>Inactive SKUs</button>
+            </nav>
+            <button className="secondary-button" type="button" aria-haspopup="dialog" onClick={() => createSku()}><Icon name="plus" /> Create product &amp; SKU</button>
+          </div>
+          <SearchableList key={`${tenantId}:${skuScope}`} tenantId={tenantId} scope={skuScope} refresh={catalogueRevision} loader={loadCatalogueSkuPage}
+            columns={['SKU', 'Display name', 'Medicine', 'Brand', 'Barcode', 'Uses', 'Status']}
+            empty="No commercial SKUs in this view." label="Commercial SKUs" searchLabel="Find item, SKU or barcode"
+            renderRow={(sku) => (
+              <>
+                <td><code>{sku.sku_code}</code></td><td><strong>{sku.display_name}</strong></td>
+                <td>{sku.canonical_medicine_name || '—'}</td><td>{sku.brand_name || '—'}</td><td><code>{sku.default_barcode || '—'}</code></td>
+                <td>{[sku.is_saleable && 'Sale', sku.is_purchasable && 'Purchase', sku.is_dispensable && 'Dispense'].filter(Boolean).join(' · ') || 'Reference only'}</td>
+                <td><StatusBadge value={sku.status} /></td>
+              </>
+            )} />
+        </IntakeModal>, document.body,
+      ) : null}
+      {intakeOpen && tenantId ? createPortal(
         <CatalogueSkuIntakeDialog
           csrfToken={csrfToken}
-          initialTenantId={overview.tenant_id || overview.network_items.find((tenant) => tenant.status === 'ACTIVE')?.id || ''}
-          tenants={!openingSkuItem && overview.is_platform_overview ? overview.network_items.filter((tenant) => tenant.status === 'ACTIVE') : []}
+          initialTenantId={tenantId}
+          tenants={!openingSkuItem && overview.is_platform_overview ? tenants : []}
           openingItem={openingSkuItem}
           onClose={() => { setOpeningSkuItem(undefined); setIntakeOpen(false); }}
           onCreated={async (sku) => {
-            if (openingSkuItem) setCatalogueRevision((revision) => revision + 1);
-            setOpeningSkuItem(undefined); setIntakeOpen(false);
-            setCreatedNotice(`${sku.sku_code} saved as a draft. After catalogue activation, select the exact SKU when staging opening stock.`);
-            scrollCatalogue('catalogue-skus');
+            setCatalogueRevision((revision) => revision + 1);
+            setOpeningSkuItem(undefined);
+            setIntakeOpen(false);
+            setCreatedNotice(`${sku.sku_code} saved as a draft. Activate the SKU before staging opening stock.`);
             await onWorkspaceChanged();
           }}
-        />
+        />, document.body,
       ) : null}
-    </>
+    </div>
   );
 }
 
@@ -7804,12 +7161,7 @@ function CatalogueSkuIntakeDialog({
   };
 
   return (
-    <div className="business-dialog-backdrop" onClick={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }} role="presentation">
-      <section aria-labelledby="catalogue-intake-title" aria-modal="true" className="business-dialog catalogue-intake-dialog" role="dialog">
-        <header>
-          <div><p className="eyebrow">Governed product onboarding</p><h2 id="catalogue-intake-title">Create product &amp; SKU</h2></div>
-          <button aria-label="Close dialog" disabled={busy} onClick={onClose} type="button"><Icon name="close" /></button>
-        </header>
+    <IntakeModal title="Create product & SKU" className="catalogue-intake-dialog" busy={busy} onClose={onClose}>
         {tenants.length ? (
           <label className="business-field"><span>Operating tenant</span><select onChange={(event) => setTenantId(event.target.value)} required value={tenantId}>{tenants.map((tenant) => <option key={tenant.id} value={tenant.id}>{tenant.name}</option>)}</select></label>
         ) : null}
@@ -7841,8 +7193,7 @@ function CatalogueSkuIntakeDialog({
             <footer><button className="secondary-button" disabled={busy} onClick={onClose} type="button">Cancel</button><button className="primary-button" disabled={busy || loading} type="submit">{busy ? 'Creating draft…' : 'Create draft product'}</button></footer>
           </form>
         ) : null}
-      </section>
-    </div>
+    </IntakeModal>
   );
 }
 
@@ -7880,7 +7231,6 @@ function GovernmentCatalogue({
   const [modalUnitPrice, setModalUnitPrice] = useState('250.00');
   const [modalMinPrice, setModalMinPrice] = useState('200.00');
   const [modalTaxInc, setModalTaxInc] = useState(true);
-  const [tenantSkus, setTenantSkus] = useState<readonly HQSku[]>([]);
   const [priceSkuCode, setPriceSkuCode] = useState('');
   const [priceSubmitting, setPriceSubmitting] = useState(false);
   const [priceSuccess, setPriceSuccess] = useState('');
@@ -7893,25 +7243,6 @@ function GovernmentCatalogue({
   }, [overview.network_items, overview.tenant_id]);
 
   useEffect(() => {
-    if (!tenantId) {
-      setTenantSkus([]);
-      return;
-    }
-    const controller = new AbortController();
-    loadTenantSkus(tenantId, controller.signal)
-      .then((skus) => {
-        setTenantSkus(skus);
-        setPriceSkuCode((current) => (
-          skus.some((sku) => sku.sku_code === current) ? current : ''
-        ));
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setTenantSkus([]);
-      });
-    return () => controller.abort();
-  }, [tenantId]);
-
-  useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
     setFailed(false);
@@ -7920,7 +7251,7 @@ function GovernmentCatalogue({
         kemlStatus,
         levelOfUse,
         page,
-        pageSize: 50,
+        pageSize: WORKSPACE_PAGE_SIZE,
         query: appliedQuery,
         selectedOnly: catalogueMode === 'tenant',
         tenantId,
@@ -7993,14 +7324,6 @@ function GovernmentCatalogue({
   return (
     <article className="panel table-panel government-catalogue">
       <div className="government-catalogue-head">
-        <div>
-          <p className="eyebrow">Universal medicine master</p>
-          <h2>Kenya eTCD product catalogue</h2>
-          <p>
-            The national catalogue is shared across TibaTrace. Each tenant selects only
-            the medicines it carries, then completes package, price and branch governance.
-          </p>
-        </div>
         <div className="government-catalogue-summary">
           <span><strong>{formatNumber(catalogue?.catalogue_count ?? 0)}</strong> reference products</span>
           <small>
@@ -8059,12 +7382,12 @@ function GovernmentCatalogue({
               ))}
             </select>
           </label>
-        ) : (
+        ) : tenantId ? (
           <div className="catalogue-tenant-label">
             <span>Tenant catalogue</span>
             <strong>{overview.tenant_name}</strong>
           </div>
-        )}
+        ) : null}
       </div>
 
       <form className="government-catalogue-filters" onSubmit={submitSearch}>
@@ -8117,7 +7440,7 @@ function GovernmentCatalogue({
       {mutationError ? <div className="catalogue-action-error" role="status"><Icon name="alert" />{mutationError}</div> : null}
 
       {failed ? (
-        <EmptyState icon="alert" title="National catalogue unavailable" detail="The government catalogue could not be loaded. Try again after checking the API service." />
+        <PricingLoadError text="Could not load the national catalogue." onRetry={() => setReloadVersion((version) => version + 1)} />
       ) : catalogue === null ? (
         <p className="catalogue-loading">Loading national catalogue…</p>
       ) : catalogue.results.length === 0 ? (
@@ -8177,9 +7500,7 @@ function GovernmentCatalogue({
                                   code: medicine.code,
                                   name: medicine.generic_name || medicine.brand_name || medicine.code,
                                 });
-                                setPriceSkuCode(
-                                  tenantSkus.find((sku) => sku.sku_code === medicine.code)?.sku_code ?? '',
-                                );
+                                setPriceSkuCode('');
                                 setPriceSuccess('');
                                 setPriceError('');
                               }}
@@ -8252,13 +7573,9 @@ function GovernmentCatalogue({
         </>
       )}
 
-      {pendingSelection ? (
-        <div className="business-dialog-backdrop" role="presentation">
-          <section aria-labelledby="catalogue-selection-title" aria-modal="true" className="business-dialog" role="dialog">
-            <header>
-              <div><p className="eyebrow">Tenant catalogue</p><h2 id="catalogue-selection-title">{pendingSelection.selected ? 'Add product to tenant' : 'Remove product from tenant'}</h2></div>
-              <button aria-label="Close dialog" disabled={Boolean(mutationId)} onClick={() => setPendingSelection(null)} type="button"><Icon name="close" /></button>
-            </header>
+      {pendingSelection ? createPortal(
+        <IntakeModal title={pendingSelection.selected ? 'Add product to tenant' : 'Remove product from tenant'} busy={Boolean(mutationId)} onClose={() => setPendingSelection(null)}>
+          {mutationError ? <p className="business-dialog-error" role="alert">{mutationError}</p> : null}
             <div className="business-dialog-record"><div><code>Universal master</code><strong>{pendingSelection.productName}</strong></div></div>
             <p className="business-dialog-confirm"><Icon name={pendingSelection.selected ? 'shield' : 'alert'} /> {pendingSelection.selected
               ? 'Adding makes this government master product available for this tenant’s package, price and assortment governance.'
@@ -8269,22 +7586,10 @@ function GovernmentCatalogue({
                 {mutationId ? 'Saving…' : pendingSelection.selected ? 'Add to tenant catalogue' : 'Remove from tenant catalogue'}
               </button>
             </footer>
-          </section>
-        </div>
+        </IntakeModal>, document.body,
       ) : null}
-      {priceModal ? (
-        <div
-          className="business-dialog-backdrop"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !priceSubmitting) setPriceModal(null);
-          }}
-          role="presentation"
-        >
-          <div aria-modal="true" className="business-dialog" role="dialog" style={{ maxWidth: '460px' }}>
-            <header>
-              <h2>Create Tenant Price Draft</h2>
-              <button aria-label="Close" onClick={() => setPriceModal(null)} type="button"><Icon name="close" /></button>
-            </header>
+      {priceModal ? createPortal(
+        <IntakeModal title="Create tenant price draft" busy={priceSubmitting} onClose={() => setPriceModal(null)}>
             <form onSubmit={async (e) => {
               e.preventDefault();
               setPriceError('');
@@ -8334,24 +7639,7 @@ function GovernmentCatalogue({
               {priceError ? <p className="auth-error" role="alert"><Icon name="alert" /> {priceError}</p> : null}
               {priceSuccess ? <p className="inline-alert" role="status"><Icon name="check" /> {priceSuccess}</p> : null}
 
-              <label className="business-field">
-                <span>Commercial SKU</span>
-                <select
-                  onChange={(event) => setPriceSkuCode(event.target.value)}
-                  required
-                  value={priceSkuCode}
-                >
-                  <option value="">Select a governed tenant SKU</option>
-                  {tenantSkus.map((sku) => (
-                    <option key={sku.id} value={sku.sku_code}>
-                      {sku.sku_code} — {sku.display_name}
-                    </option>
-                  ))}
-                </select>
-                {tenantSkus.length === 0 ? (
-                  <small>Complete product and package governance before pricing this catalogue item.</small>
-                ) : null}
-              </label>
+              <PricingSkuPicker tenantId={tenantId} saleableOnly value={priceSkuCode} valueKey="sku_code" onChange={setPriceSkuCode} />
 
               <label className="business-field">
                 <span>Unit Selling Price (KES)</span>
@@ -8398,8 +7686,7 @@ function GovernmentCatalogue({
                 </button>
               </footer>
             </form>
-          </div>
-        </div>
+        </IntakeModal>, document.body,
       ) : null}
       {catalogueImportOpen ? (
         <CsvBulkImportDialog
@@ -10293,13 +9580,16 @@ function BusinessWorkbench({
     if (!activeModuleKey) return () => controller.abort();
     setQueueLoading(true);
     const timer = window.setTimeout(() => {
-      loadHQWorkspace(controller.signal, { module: activeModuleKey, q: query, page: queuePage })
+      loadHQWorkspace(controller.signal, {
+        module: activeModuleKey, q: query, page: queuePage,
+        pageSize: domain === 'catalogue' ? WORKSPACE_PAGE_SIZE : undefined,
+      })
         .then((workspace) => { if (!controller.signal.aborted) setServerModule(workspace.business_modules.find((module) => module.key === activeModuleKey) ?? null); })
         .catch((reason: unknown) => { if (!controller.signal.aborted) setQueueError(reason instanceof Error ? reason.message : 'Could not load this queue.'); })
         .finally(() => { if (!controller.signal.aborted) setQueueLoading(false); });
     }, 200);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [activeModuleKey, query, queuePage, data.generated_at]);
+  }, [activeModuleKey, query, queuePage, data.generated_at, domain]);
   const activeModule = serverModule ?? initialModule;
   // Do not represent previous-page or previous-tenant rows as a new search result.
   const records = queueLoading || queueError ? [] : activeModule?.records ?? [];
@@ -10470,14 +9760,6 @@ function BusinessActionDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !busy) onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [busy, onClose]);
-
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const missingField = action.fields.find((field) => {
@@ -10506,22 +9788,8 @@ function BusinessActionDialog({
     }
   };
 
-  return (
-    <div
-      className="business-dialog-backdrop"
-      onMouseDown={(event) => {
-        if (event.currentTarget === event.target && !busy) onClose();
-      }}
-      role="presentation"
-    >
-      <section aria-labelledby="business-dialog-title" aria-modal="true" className="business-dialog" role="dialog">
-        <header>
-          <div>
-            <p className="eyebrow">Governed action</p>
-            <h2 id="business-dialog-title">{action.label}</h2>
-          </div>
-          <button aria-label="Close action" disabled={busy} onClick={onClose} type="button"><Icon name="close" /></button>
-        </header>
+  return createPortal(
+    <IntakeModal title={action.label} busy={busy} onClose={onClose}>
         <div className="business-dialog-record">
           <div><code>{item.reference}</code><strong>{item.title}</strong></div>
           <StatusBadge value={item.status} />
@@ -10544,8 +9812,7 @@ function BusinessActionDialog({
             </button>
           </footer>
         </form>
-      </section>
-    </div>
+    </IntakeModal>, document.body,
   );
 }
 

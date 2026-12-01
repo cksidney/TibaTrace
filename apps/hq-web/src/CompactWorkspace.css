@@ -1,0 +1,168 @@
+.compact-workspace {
+  display: grid;
+  min-width: 0;
+  gap: 14px;
+}
+
+.compact-workspace > * {
+  min-width: 0;
+}
+
+.compact-workspace > .compact-workspace-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px 18px;
+  padding: 18px 22px;
+  border-top: 3px solid var(--teal-600);
+}
+
+.compact-workspace-header h1 {
+  margin: 0;
+  font-size: clamp(1.3rem, 2.4vw, 1.65rem);
+  letter-spacing: -0.03em;
+}
+
+.compact-workspace-header select {
+  max-width: 250px;
+}
+
+.compact-workspace > .compact-workspace-tools {
+  padding: 16px;
+}
+
+.compact-tool-grid {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(min(225px, 100%), 1fr));
+}
+
+.compact-tool-grid .secondary-button {
+  min-height: 43px;
+  justify-content: flex-start;
+  text-align: left;
+}
+
+.compact-tool-grid .secondary-button small {
+  margin-left: auto;
+  color: var(--muted);
+}
+
+.compact-dialog-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.compact-workspace-header .compact-dialog-actions {
+  margin: 0;
+}
+
+.compact-reference-list {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+}
+
+.catalogue-compact-dialog .legacy-setup,
+.catalogue-compact-dialog .government-catalogue,
+.catalogue-compact-dialog .business-workbench {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.catalogue-compact-dialog .government-catalogue-head,
+.catalogue-compact-dialog .government-catalogue-filters,
+.catalogue-compact-dialog .catalogue-scopebar,
+.catalogue-compact-dialog .catalogue-pagination {
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.catalogue-compact-dialog .government-catalogue-head {
+  padding-top: 0;
+  padding-bottom: 10px;
+  align-items: center;
+  gap: 8px;
+}
+
+.catalogue-compact-dialog .government-catalogue-summary {
+  padding: 6px 9px;
+}
+
+.catalogue-compact-dialog .catalogue-table,
+.catalogue-compact-dialog .business-records,
+.catalogue-compact-dialog .legacy-setup .table-scroll {
+  max-height: min(475px, 54dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.catalogue-compact-dialog .catalogue-table th,
+.catalogue-compact-dialog .legacy-setup table th {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  background: var(--panel);
+}
+
+.catalogue-compact-dialog .catalogue-table td,
+.catalogue-compact-dialog .legacy-setup td {
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+.compact-opening-tools {
+  margin: 8px 0;
+}
+
+.compact-opening-tools > summary,
+.stocktake-outstanding > summary {
+  padding: 7px 0;
+  color: var(--ink);
+  font-size: .85rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.inventory-compact-dialog .stocktake-session-card {
+  border: 0;
+  padding: 0;
+  box-shadow: none;
+}
+
+.inventory-compact-dialog .stocktake-session-card footer {
+  margin-top: 10px;
+}
+
+.inventory-compact-dialog .stocktake-outstanding .pricing-list {
+  padding: 8px 0;
+}
+
+.inventory-compact-dialog .compact-dialog-actions .muted-cell {
+  margin-left: 4px;
+}
+
+.inventory-available {
+  color: var(--teal-600);
+  font-variant-numeric: tabular-nums;
+}
+
+.inventory-held {
+  color: var(--amber-700);
+}
+
+@media (max-width: 560px) {
+  .compact-workspace { gap: 10px; }
+  .compact-workspace > .compact-workspace-header,
+  .compact-workspace > .compact-workspace-tools { padding: 14px; }
+  .compact-tool-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .compact-tool-grid .secondary-button { padding: 8px; gap: 5px; }
+  .catalogue-compact-dialog .government-catalogue-filters { padding-top: 10px; }
+}

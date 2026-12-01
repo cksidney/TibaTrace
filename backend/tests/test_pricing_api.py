@@ -457,10 +457,73 @@ class TestCostConfidentiality:
 
 
 class TestWorkbenchViews:
+    def test_workspace_reports_scoped_branch_choices_and_price_authority(self, world):
+        other = Tenant.objects.create(name="Unrelated Pharmacy", slug="unrelated-pricing")
+        other_org = Organization.all_objects.create(tenant=other, code="ORG-OTHER", name="Other")
+        Location.all_objects.create(tenant=other, organization=other_org, code="OTHER", name="Other")
+        read_only = world["client"].get("/api/pricing/books/workspace/")
+        assert read_only.status_code == 200
+        assert read_only.json() == {
+            "can_manage": False,
+            "can_approve": False,
+            "can_publish": False,
+            "can_review_overrides": False,
+            "branches": [{"id": str(world["branch"].id), "name": "Eldoret", "code": "ELD-PA"}],
+        }
+
+        grant(world["user"], APPROVE_CAPABILITY, PUBLISH_CAPABILITY)
+        reviewer = world["client"].get("/api/pricing/books/workspace/").json()
+        assert reviewer["can_approve"] and reviewer["can_publish"]
+        assert not reviewer["can_manage"]
+
+    def test_price_review_exposes_item_identity_and_indicates_own_version(self, world):
+        book, version = publish(world, status="UNDER_REVIEW")
+        version.created_by = world["user"]
+        version.save(update_fields=["created_by"])
+        version_data = rows(world["client"].get("/api/pricing/versions/", {"price_book": book.id}))[0]
+        entry = rows(world["client"].get("/api/pricing/entries/", {"version": version.id}))[0]
+        assert version_data["prepared_by_current_user"] is True
+        assert entry["sku_code"] == world["sku"].sku_code
+        assert entry["sku_name"] == "Amoxil"
+        assert entry["sales_unit"] == "cap"
+
+    def test_prices_page_and_search_only_within_the_selected_version(self, world):
+        _, version = publish(world, code="PAGED")
+        _, unrelated = publish(world, code="OTHER")
+        for minimum in range(2, 15):
+            PriceBookEntry.all_objects.create(
+                tenant=world["tenant"], version=version, sku=world["sku"],
+                minimum_quantity=minimum, unit_price=cash("500.00"),
+            )
+        PriceBookEntry.all_objects.filter(version=unrelated).update(unit_price=cash("42.00"))
+        client = world["client"]
+        params = {"version": version.id, "page": 2, "search": "Amoxil"}
+        paged = client.get("/api/pricing/entries/", params)
+        assert paged.status_code == 200
+        assert paged.json()["count"] == 14
+        assert [Decimal(row["minimum_quantity"]) for row in rows(paged)] == [13, 14]
+        assert all(row["unit_price"] != "42.00" for row in rows(paged))
+        assert client.get("/api/pricing/entries/", {**params, "page": 1, "search": "unknown"}).json()["count"] == 0
+        unpaged = client.get("/api/pricing/entries/", {"version": version.id})
+        assert isinstance(unpaged.json(), list) and len(unpaged.json()) == 14
+
     def test_a_book_reports_its_live_version(self, world):
         publish(world)
         row = rows(world["client"].get("/api/pricing/books/"))[0]
         assert row["live_version"] == 1
+
+    def test_live_version_matches_effective_scheduled_prices_but_excludes_future_versions(self, world):
+        book, _ = publish(world)
+        PriceBookVersion.all_objects.create(
+            tenant=world["tenant"], price_book=book, version_number=2,
+            status="SCHEDULED", effective_from=TODAY,
+        )
+        PriceBookVersion.all_objects.create(
+            tenant=world["tenant"], price_book=book, version_number=3,
+            status="SCHEDULED", effective_from=TODAY + timedelta(days=1),
+        )
+        row = rows(world["client"].get("/api/pricing/books/"))[0]
+        assert row["live_version"] == 2
 
     def test_a_book_with_only_a_draft_reports_no_live_version(self, world):
         # Configured but inert, which is worth seeing on the list rather than

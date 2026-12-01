@@ -10,6 +10,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.core.api.pagination import OptionalPageNumberPagination
 from apps.core.tenant_context import get_current_tenant_id
 from apps.medicines.api.serializers import (
     ActiveSubstanceSerializer,
@@ -143,6 +144,7 @@ class ManufacturerViewSet(TenantScopedQuerysetMixin, viewsets.ReadOnlyModelViewS
     serializer_class = ManufacturerSerializer
     filter_backends = [filters.SearchFilter]
     search_fields = ["code", "legal_name", "trading_name"]
+    pagination_class = OptionalPageNumberPagination
 
     def get_queryset(self):
         tenant_id = self.tenant_id()
@@ -150,7 +152,7 @@ class ManufacturerViewSet(TenantScopedQuerysetMixin, viewsets.ReadOnlyModelViewS
             return Manufacturer.all_objects.none()
         return Manufacturer.all_objects.filter(
             Q(tenant_id=tenant_id) | Q(tenant__isnull=True, is_global=True)
-        )
+        ).order_by("legal_name", "pk")
 
 
 class TherapeuticClassificationViewSet(viewsets.ReadOnlyModelViewSet):
@@ -165,6 +167,7 @@ class ActiveSubstanceViewSet(TenantScopedQuerysetMixin, viewsets.ReadOnlyModelVi
     serializer_class = ActiveSubstanceSerializer
     filter_backends = [filters.SearchFilter]
     search_fields = ["code", "canonical_name", "display_name", "search_name"]
+    pagination_class = OptionalPageNumberPagination
 
     def get_queryset(self):
         tenant_id = self.tenant_id()
@@ -172,7 +175,7 @@ class ActiveSubstanceViewSet(TenantScopedQuerysetMixin, viewsets.ReadOnlyModelVi
             return ActiveSubstance.all_objects.none()
         return ActiveSubstance.all_objects.filter(
             Q(tenant_id=tenant_id) | Q(tenant__isnull=True, is_global=True)
-        )
+        ).order_by("canonical_name", "pk")
 
 
 class ClinicalMedicinalProductViewSet(TenantScopedQuerysetMixin, viewsets.ReadOnlyModelViewSet):
@@ -189,7 +192,11 @@ class ClinicalMedicinalProductViewSet(TenantScopedQuerysetMixin, viewsets.ReadOn
     ]
     serializer_class = ClinicalMedicinalProductSerializer
     filter_backends = [filters.SearchFilter]
-    search_fields = ["code", "canonical_name"]
+    search_fields = ["code", "canonical_name", "dose_form__name", "ingredients__active_substance__canonical_name"]
+    pagination_class = OptionalPageNumberPagination
+
+    def get_queryset(self):
+        return super().get_queryset().order_by("canonical_name", "pk")
 
     @action(detail=True, methods=["post"], url_path="activate")
     def activate(self, request, pk=None):
@@ -210,7 +217,11 @@ class ManufacturedMedicinalProductViewSet(TenantScopedQuerysetMixin, viewsets.Re
     select_related = ["clinical_product", "manufacturer"]
     serializer_class = ManufacturedMedicinalProductSerializer
     filter_backends = [filters.SearchFilter]
-    search_fields = ["code", "brand_name", "clinical_product__canonical_name"]
+    search_fields = ["code", "brand_name", "clinical_product__canonical_name", "manufacturer__legal_name", "market_authorisation_number"]
+    pagination_class = OptionalPageNumberPagination
+
+    def get_queryset(self):
+        return super().get_queryset().order_by("brand_name", "pk")
 
 
 class PackageDefinitionViewSet(viewsets.ReadOnlyModelViewSet):
@@ -231,6 +242,18 @@ class CommercialSKUViewSet(TenantScopedQuerysetMixin, viewsets.ReadOnlyModelView
     serializer_class = CommercialSKUSerializer
     filter_backends = [filters.SearchFilter]
     search_fields = ["sku_code", "display_name", "default_barcode", "manufactured_product__brand_name"]
+    pagination_class = OptionalPageNumberPagination
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        status_filter = self.request.query_params.get("status")
+        if self.action == "list" and status_filter == "inactive":
+            queryset = queryset.exclude(status=CommercialSKU.STATUS_ACTIVE)
+        if self.action == "list" and self.request.query_params.get("priceable") == "true":
+            queryset = queryset.filter(is_saleable=True).exclude(
+                status__in=[CommercialSKU.STATUS_DISCONTINUED, CommercialSKU.STATUS_RECALLED],
+            )
+        return queryset.order_by("sku_code", "pk")
 
     @action(detail=False, methods=["post"], url_path="intake")
     def intake(self, request):
