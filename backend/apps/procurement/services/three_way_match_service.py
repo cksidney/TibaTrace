@@ -4,8 +4,14 @@ import decimal
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Value
+from django.db.models.functions import Lower, Trim
 
-from apps.procurement.models import GoodsReceiptLine, ThreeWayMatch
+from apps.procurement.models import GoodsReceiptLine, Supplier, ThreeWayMatch
+
+
+class DuplicateInvoiceMatch(ValidationError):
+    pass
 
 
 def _accepted_value(goods_receipt) -> decimal.Decimal:
@@ -36,6 +42,20 @@ class ThreeWayMatchService:
     def perform_three_way_match(*, purchase_order, goods_receipt, invoice_reference, invoice_amount) -> ThreeWayMatch:
         if goods_receipt.purchase_order != purchase_order:
             raise ValidationError("Goods Receipt does not belong to the specified Purchase Order.")
+
+        invoice_reference = str(invoice_reference or "").strip()
+        if invoice_reference:
+            # Serialize across receipts and orders for this supplier, including the
+            # first submission when there is no invoice record to lock.
+            Supplier.all_objects.select_for_update().get(pk=purchase_order.supplier_id)
+            existing = ThreeWayMatch.all_objects.filter(
+                tenant_id=purchase_order.tenant_id,
+                purchase_order__supplier_id=purchase_order.supplier_id,
+            ).alias(normalized_reference=Lower(Trim("invoice_reference")))
+            if existing.filter(normalized_reference=Lower(Value(invoice_reference))).exists():
+                raise DuplicateInvoiceMatch(
+                    "This supplier invoice is already recorded. Open Invoice matches and search for its reference."
+                )
 
         expected_amount = _accepted_value(goods_receipt)
 

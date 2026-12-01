@@ -12,7 +12,7 @@ import pytest
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from apps.identity.models import User
+from apps.identity.models import Role, User, UserRole
 from apps.medicines.models import (
     ClinicalMedicinalProduct,
     CommercialSKU,
@@ -41,6 +41,8 @@ def world(db):
     buyer = User.objects.create_user(
         username="rfq-buyer", password=PASSWORD, tenant=tenant
     )
+    role = Role.all_objects.create(tenant=tenant, code="RFQ-AWARD", name="RFQ-AWARD", capabilities=['procurement.approve'])
+    UserRole.all_objects.create(tenant=tenant, user=buyer, role=role)
     dose = DoseForm.objects.get_or_create(code="TAB", defaults={"name": "Tablet"})[0]
     pack = PackageDefinition.objects.get_or_create(
         code="PK-API", defaults={"description": "Pack", "unit_of_measure": "tablet"}
