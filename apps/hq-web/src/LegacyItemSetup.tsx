@@ -15,6 +15,7 @@ import { formatStockQuantity } from './stockQuantity.js';
 import { Icon } from './icons.js';
 
 const labels: Record<string, string> = { AWAITING_MANAGER: 'Awaiting manager', IN_PROGRESS: 'In progress', DETAILS_COMPLETE: 'Details complete', EXCLUDED: 'Excluded' };
+const setupColumns = ['Item / source code', 'Source unit', 'Source quantity', 'Cost / selling price (KES)', 'Setup status', 'Action'];
 
 export function LegacyItemSetup({ csrfToken, tenantId = '', catalogueRevision = 0, compact = false, onCreateMedicineSku }: {
   readonly csrfToken: string; readonly tenantId?: string;
@@ -43,6 +44,7 @@ export function LegacyItemSetup({ csrfToken, tenantId = '', catalogueRevision = 
   const [catalogueAction, setCatalogueAction] = useState<'lock' | 'unlock' | null>(null);
   const [catalogueReason, setCatalogueReason] = useState('');
   const [catalogueBusy, setCatalogueBusy] = useState(false);
+  const listContent = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (selected) {
@@ -99,7 +101,8 @@ export function LegacyItemSetup({ csrfToken, tenantId = '', catalogueRevision = 
     } finally { setCatalogueBusy(false); }
   };
 
-  if (!data && !error) return <article className="panel legacy-setup"><p>Loading initial item setup…</p></article>;
+  const setupClassName = compact ? 'legacy-setup' : 'panel legacy-setup';
+  if (!data && !error) return <article className={setupClassName}><p role="status">Loading initial item setup…</p></article>;
   const catalogueLocked = data?.catalogue_lock.is_locked ?? false;
   const overviewTools = <>
     <p className="legacy-explainer">Add one item or upload a list, then confirm prices and physical counts. Staging sends stock to quarantine for independent release.</p>
@@ -123,7 +126,13 @@ export function LegacyItemSetup({ csrfToken, tenantId = '', catalogueRevision = 
       <div><strong>{data.summary.negative_stock}</strong><span>Negative balances to recount</span></div><div><strong>{data.summary.details_complete}</strong><span>Details complete for catalogue review</span></div>
     </div> : null}
   </>;
-  return <article className="panel legacy-setup" id="catalogue-initial-setup">
+  const changePage = (next: number) => {
+    setPage(next);
+    if (compact && listContent.current) listContent.current.scrollTop = 0;
+  };
+
+  return <article className={setupClassName} id="catalogue-initial-setup">
+    <div className="legacy-setup-content" ref={listContent} tabIndex={compact ? 0 : undefined} role={compact ? 'region' : undefined} aria-label={compact ? 'Opening stock catalogue' : undefined}>
     <header className="legacy-heading">{!compact && <div><h2>Items &amp; opening stock</h2></div>}
       <div className="legacy-heading-actions">
         <button className="primary-button" type="button" disabled={!data?.can_edit || loading || catalogueLocked} onClick={() => setAddOpen(true)}>Add item</button>
@@ -146,27 +155,39 @@ export function LegacyItemSetup({ csrfToken, tenantId = '', catalogueRevision = 
       : data ? <p className="item-onboarding-empty">No items to review yet.</p> : null}
     {error && <p role="alert" className="legacy-error">{error}</p>}{notice && <p role="status" className="legacy-notice">{notice}</p>}
     {!data?.can_edit && data && <p className="legacy-explainer">Read-only. A tenant administrator with inventory management access can complete these details.</p>}
-    {data && data.summary.total > 0 && <><div className="table-scroll" aria-busy={loading}><table><thead><tr><th>Item / source code</th><th>Source unit</th><th>Source quantity</th><th>Cost / selling price (KES)</th><th>Setup status</th><th>Action</th></tr></thead><tbody>
-      {data.results.map((item) => <tr key={item.id}><td><strong>{item.display_name ?? item.source_name}</strong>
+    {data && data.summary.total > 0 && (data.results.length ? <table className="legacy-setup-table" role="table" aria-label="Opening stock items" aria-busy={loading}>
+      <thead role="rowgroup"><tr role="row">{setupColumns.map((column) => <th key={column} role="columnheader" scope="col">{column}</th>)}</tr></thead>
+      <tbody role="rowgroup">
+      {data.results.map((item) => <tr key={item.id} role="row"><td role="cell" className="legacy-setup-name"><strong>{item.display_name ?? item.source_name}</strong>
         <small className="legacy-code">Item code {item.legacy_code || item.proposed_sku_code}{item.assigned_sku_code && !item.completion?.phase ? ` · Reserved SKU ${item.assigned_sku_code}` : ''}</small></td>
-        <td>{item.source_uom || 'Not supplied'}</td><td>{sourceValue(item, 'source_quantity', formatStockQuantity(item.source_quantity))}</td><td>{sourceValue(item, 'cost_price', item.source_cost)} / {sourceValue(item, 'selling_price', item.source_price)}</td>
-        <td>
+        <td role="cell"><span className="legacy-setup-cell-label" aria-hidden="true">{setupColumns[1]}</span>{item.source_uom || 'Not supplied'}</td>
+        <td role="cell"><span className="legacy-setup-cell-label" aria-hidden="true">{setupColumns[2]}</span>{sourceValue(item, 'source_quantity', formatStockQuantity(item.source_quantity))}</td>
+        <td role="cell"><span className="legacy-setup-cell-label" aria-hidden="true">{setupColumns[3]}</span>{sourceValue(item, 'cost_price', item.source_cost)} / {sourceValue(item, 'selling_price', item.source_price)}</td>
+        <td role="cell">
+          <span className="legacy-setup-cell-label" aria-hidden="true">{setupColumns[4]}</span>
           <span className="status-badge status-warning">{item.completion?.phase || labels[item.status] || item.status}</span>
           {item.completion?.sku_code && <small className="legacy-code">{item.completion.sku_code}</small>}
           {item.count_confirmation && !item.completion?.phase && <small className="legacy-code">Count from {item.count_confirmation.counted_on} confirmed</small>}
-          {!item.completion?.phase && item.status === 'IN_PROGRESS' && item.missing_details.length > 0 &&
-            (compact ? <small className="legacy-code">{item.missing_details.length} details needed</small> :
+          {!item.completion?.phase && item.status === 'IN_PROGRESS' && item.missing_details.length > 0 && <details className="legacy-setup-issues">
+            <summary tabIndex={0}>{item.missing_details.length} {item.missing_details.length === 1 ? 'detail' : 'details'} needed</summary>
             <ul className="legacy-code legacy-setup-blockers" aria-label="Still needed before staging">
               {item.missing_details.map((detail) => <li key={detail}>{detail}</li>)}
-            </ul>)}
+            </ul>
+          </details>}
         </td>
-        <td>{!item.completion?.phase && <button type="button" className="secondary-button" disabled={!data.can_edit || loading} onClick={() => { setSelected(item); setNotice(''); }}>Complete details</button>}
+        <td role="cell" className="legacy-setup-row-actions"><div className="legacy-setup-buttons">
+          {!item.completion?.phase && <button type="button" className="secondary-button" disabled={!data.can_edit || loading} onClick={() => { setSelected(item); setNotice(''); }}>Complete details</button>}
           {((data.can_stage_opening_file && item.status === 'DETAILS_COMPLETE' && !item.completion?.phase) || (data.can_release_opening_file && item.completion?.phase === 'QUARANTINED')) && <button type="button" className="secondary-button" disabled={loading} onClick={() => { setSelected(null); setCompletionItem(item); }}>{item.completion?.phase === 'QUARANTINED' ? 'Independent release' : 'Stage opening setup'}</button>}
+          </div>
           {item.completion?.price_version_id && <small className="legacy-code">Linked price version: {item.completion.price_version_id}. Review and publish in Pricing.</small>}
         </td></tr>)}
-      {data.results.length === 0 && <tr><td colSpan={6}>No items match this search.</td></tr>}
-    </tbody></table></div><div className="legacy-pagination"><span>{data.count} matching items · Page {data.page} of {data.pages}{loading ? ' · Loading…' : ''}</span>
-      <div><button type="button" className="secondary-button" disabled={loading || data.page <= 1} onClick={() => setPage(data.page - 1)}>Previous</button> <button type="button" className="secondary-button" disabled={loading || data.page >= data.pages} onClick={() => setPage(data.page + 1)}>Next</button></div></div></>}
+      </tbody>
+    </table> : <p role="status">{loading ? 'Loading items…' : 'No items match this search.'}</p>)}
+    </div>
+    {data && data.summary.total > 0 && <nav className="legacy-pagination" aria-label="Opening stock pages">
+      <span aria-live="polite">{data.count} matching items · Page {data.page} of {data.pages}{loading ? ' · Loading…' : ''}</span>
+      <div><button type="button" className="secondary-button" disabled={loading || data.page <= 1} onClick={() => changePage(data.page - 1)}>Previous</button> <button type="button" className="secondary-button" disabled={loading || data.page >= data.pages} onClick={() => changePage(data.page + 1)}>Next</button></div>
+    </nav>}
     {countUploadOpen && <CountSheetUpload opening path="/api/medicines/initial-setup/stocktake-upload/" csrfToken={csrfToken} tenantId={tenantId} onClose={() => setCountUploadOpen(false)} onSaved={() => { setCountUploadOpen(false); setRefresh((value) => value + 1); setNotice('Physical counts saved. Complete manager details, product mapping, prices and independent release next.'); }} />}
     {confirmCountOpen && createPortal(<ConfirmCountDialog csrfToken={csrfToken} tenantId={tenantId}
       onClose={() => setConfirmCountOpen(false)} onSaved={(message) => {

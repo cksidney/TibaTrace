@@ -7015,7 +7015,7 @@ function CatalogueView({ csrfToken, data, failed, onWorkspaceChanged, overview }
       {createdNotice ? <p className="pricing-feedback" role="status">{createdNotice}</p> : null}
 
       {active === 'setup' && tenantId ? createPortal(
-        <IntakeModal className="pricing-dialog catalogue-compact-dialog" title="Items & opening stock" onClose={close}>
+        <IntakeModal className="pricing-dialog catalogue-compact-dialog catalogue-opening-dialog" title="Items & opening stock" onClose={close}>
           <LegacyItemSetup key={tenantId} csrfToken={csrfToken} tenantId={tenantId} catalogueRevision={catalogueRevision}
             compact onCreateMedicineSku={(item) => createSku(item)} />
         </IntakeModal>, document.body,

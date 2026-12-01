@@ -73,6 +73,108 @@
 .item-upload-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line, #cbd5e1); }
 .item-upload-actions .primary-button:disabled, .legacy-heading > .primary-button:disabled { opacity: .45; cursor: not-allowed; box-shadow: none; }
 
+.business-dialog.intake-modal.pricing-dialog.catalogue-opening-dialog {
+  width: min(1160px, 100%);
+  max-height: calc(100dvh - 32px);
+  overflow: hidden;
+}
+
+.catalogue-opening-dialog .legacy-setup {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.catalogue-opening-dialog .legacy-setup-content {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 3px;
+}
+
+.legacy-setup-content:focus-visible { outline-offset: -2px; }
+.catalogue-opening-dialog .legacy-heading-actions { justify-content: flex-start; }
+.catalogue-opening-dialog .legacy-tools label:first-child { min-width: min(240px, 100%); }
+
+.legacy-setup-table { table-layout: fixed; }
+
+.legacy-setup-table th,
+.legacy-setup-table td {
+  padding: 9px 8px;
+  vertical-align: top;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.legacy-setup-table th:nth-child(1) { width: 27%; }
+.legacy-setup-table th:nth-child(2) { width: 9%; }
+.legacy-setup-table th:nth-child(3) { width: 10%; }
+.legacy-setup-table th:nth-child(4) { width: 14%; }
+.legacy-setup-table th:nth-child(5) { width: 19%; }
+.legacy-setup-table th:nth-child(6) { width: 21%; }
+
+.catalogue-opening-dialog .legacy-setup-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #101827;
+}
+
+[data-theme='light'] .catalogue-opening-dialog .legacy-setup-table th { background: #fff; }
+
+.legacy-setup-cell-label { display: none; }
+.legacy-setup-table .status-badge { white-space: normal; }
+.legacy-setup-issues { margin-top: 4px; }
+.legacy-setup-issues summary { color: var(--muted); font-size: .78rem; cursor: pointer; }
+
+.legacy-setup-buttons { display: flex; flex-wrap: wrap; gap: 5px; }
+.legacy-setup-buttons button {
+  min-height: 34px;
+  padding: 5px 9px;
+  font-size: .78rem;
+  line-height: 1.35;
+  white-space: normal;
+}
+
+.catalogue-opening-dialog .legacy-pagination {
+  flex: none;
+  flex-flow: row wrap;
+  gap: 8px 12px;
+  margin: 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.legacy-pagination > div { display: flex; flex-wrap: wrap; gap: 6px; }
+
+@media (max-width: 780px) {
+  .legacy-setup-table, .legacy-setup-table tbody { display: block; }
+  .legacy-setup-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .legacy-setup-table tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 14px;
+    margin-bottom: 8px;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+  }
+
+  .legacy-setup-table tbody td { display: block; padding: 0; border: 0; }
+  .legacy-setup-table :is(.legacy-setup-name, .legacy-setup-row-actions) { grid-column: 1 / -1; }
+  .legacy-setup-table .legacy-setup-name { padding-bottom: 8px; border-bottom: 1px solid var(--line-soft); }
+  .legacy-setup-cell-label { display: block; color: var(--muted); font-size: .72rem; margin-bottom: 4px; }
+  .legacy-setup-buttons button { min-height: 40px; }
+}
+
 .business-dialog.intake-modal.add-item-dialog {
   --add-item-inset: 24px;
   width: min(568px, 100%);
