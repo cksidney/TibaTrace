@@ -1,0 +1,65 @@
+name: Android POS unsigned build
+
+on:
+  push:
+    branches: [codex/android-unsigned-1.1.1]
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      NODE_BINARY: node
+      RELEASE_SOURCE: 380584314e95cc995ff06b5410518ed606ff0eaa
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 380584314e95cc995ff06b5410518ed606ff0eaa
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Prepare SDK
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;27.1.12297006"
+      - run: npm ci --ignore-scripts
+      - run: npm run build --workspace @dawatrace/shared
+      - run: npm run typecheck --workspace @dawatrace/pos-android
+      - run: npm run test --workspace @dawatrace/pos-android
+      - name: Build unsigned APK and app bundle for local signing
+        run: |
+          test "$(git rev-parse HEAD)" = "$RELEASE_SOURCE"
+          python3 scripts/pos_version.py --platform android
+          python3 - <<'PY'
+          from pathlib import Path
+          file = Path('apps/pos-android/android/app/build.gradle')
+          text = file.read_text()
+          start = text.index("if (releaseRequested && releaseSigningValues.values().any { !it })")
+          end = text.index("\ndependencies {", start)
+          file.write_text(text[:start] + text[end:])
+          PY
+          cd apps/pos-android/android
+          ./gradlew :app:assembleRelease :app:bundleRelease --no-daemon --console=plain
+      - name: Verify unsigned files and record source checksums
+        run: |
+          mkdir unsigned
+          cp apps/pos-android/android/app/build/outputs/apk/release/app-release-unsigned.apk unsigned/
+          cp apps/pos-android/android/app/build/outputs/bundle/release/app-release.aab unsigned/
+          cd unsigned
+          printf '%s\n' "$RELEASE_SOURCE" > SOURCE_SHA
+          sha256sum app-release-unsigned.apk app-release.aab SOURCE_SHA > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tibatrace-pos-android-unsigned-1.1.1
+          path: unsigned/
+          if-no-files-found: error
