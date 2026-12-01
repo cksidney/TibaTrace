@@ -72,6 +72,183 @@
 .catalogue-lock-form p { color: var(--muted, #475569); line-height: 1.55; }
 .item-upload-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line, #cbd5e1); }
 .item-upload-actions .primary-button:disabled, .legacy-heading > .primary-button:disabled { opacity: .45; cursor: not-allowed; box-shadow: none; }
+
+.business-dialog.intake-modal.add-item-dialog {
+  --add-item-inset: 24px;
+  width: min(568px, 100%);
+  padding: 0;
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.add-item-dialog.intake-modal > header {
+  align-items: center;
+  margin: 0;
+  padding: 14px var(--add-item-inset);
+}
+
+.add-item-dialog.intake-modal > header h2 {
+  font-size: 1.25rem;
+  line-height: 1.25;
+}
+
+.add-item-dialog.intake-modal > header button {
+  width: 40px;
+  height: 40px;
+  background: transparent;
+}
+
+.add-item-dialog.intake-modal > header button:hover {
+  background: var(--teal-50);
+}
+
+.add-item-dialog.intake-modal .add-item-form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  gap: 0;
+}
+
+.add-item-body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 18px var(--add-item-inset);
+}
+
+.add-item-dialog .add-item-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 14px 16px;
+}
+
+.add-item-dialog .business-field {
+  min-width: 0;
+  gap: 6px;
+}
+
+.add-item-dialog .business-field > span:first-child {
+  display: block;
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+.add-item-dialog .business-field > span:first-child small {
+  margin-inline-start: 4px;
+  color: var(--muted);
+  font-size: .75rem;
+  font-weight: 400;
+}
+
+.add-item-dialog .business-field :is(input, select) {
+  box-sizing: border-box;
+  min-height: 42px;
+  border-color: color-mix(in srgb, var(--muted) 63%, transparent);
+  background: color-mix(in srgb, var(--ink) 2%, transparent);
+  border-radius: 8px;
+  font-size: .875rem;
+  font-weight: 500;
+}
+
+.add-item-dialog .add-item-select {
+  position: relative;
+  display: block;
+}
+
+.add-item-select select {
+  display: block;
+  padding-inline-end: 34px;
+  text-overflow: ellipsis;
+}
+
+.add-item-select svg {
+  position: absolute;
+  inset-inline-end: 11px;
+  top: 50%;
+  width: 16px;
+  height: 16px;
+  color: var(--teal-700);
+  transform: translateY(-50%) rotate(90deg);
+  pointer-events: none;
+}
+
+.add-item-dialog .business-field select:invalid,
+.add-item-dialog .business-field input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+.add-item-dialog .business-field :is(input, select):focus {
+  border-color: var(--teal-700);
+  outline: 2px solid var(--teal-700);
+  outline-offset: 1px;
+}
+
+.add-item-ppb > small {
+  display: block;
+  margin-top: 5px;
+  color: var(--muted);
+  font-size: .75rem;
+  line-height: 1.4;
+}
+
+.add-item-next {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 16px 0 0;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--teal-50);
+  color: var(--muted);
+  font-size: .81rem;
+  line-height: 1.45;
+}
+
+.add-item-next svg {
+  flex: 0 0 17px;
+  width: 17px;
+  height: 17px;
+  color: var(--teal-600);
+}
+
+.add-item-dialog .add-item-form > .add-item-footer {
+  display: grid;
+  flex: none;
+  gap: 10px;
+  justify-content: stretch;
+  margin: 0;
+  padding: 12px var(--add-item-inset);
+  background: color-mix(in srgb, var(--ink) 2%, transparent);
+}
+
+.add-item-footer .business-dialog-error {
+  margin: 0;
+  color: var(--danger-ink);
+  overflow-wrap: anywhere;
+}
+
+.add-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.add-item-actions button {
+  min-height: 42px;
+  font-weight: 650;
+}
+
+@media (max-width: 560px) {
+  .business-dialog.intake-modal.add-item-dialog { --add-item-inset: 16px; }
+  .add-item-dialog .add-item-fields { grid-template-columns: minmax(0, 1fr); gap: 11px; }
+  .add-item-dialog .business-field :is(input, select) { min-height: 44px; font-size: 1rem; }
+  .add-item-actions button { min-height: 44px; }
+  .add-item-actions .primary-button { flex: 1; }
+}
+
 @media (max-width: 720px) { .item-upload-mapping-list { grid-template-columns: 1fr; } }
 @media (max-width: 600px) { .item-onboarding-steps, .item-upload-fields { grid-template-columns: 1fr; } .item-onboarding-download > div, .item-onboarding-download label, .item-onboarding-download > button { width: 100%; max-width: none; min-width: 0; } .legacy-heading-actions { width: 100%; justify-content: flex-start; } }
 @media (max-width: 800px) { .legacy-setup, .legacy-detail { padding: 16px; } .legacy-stats { grid-template-columns: repeat(2, 1fr); } .legacy-fields, .legacy-batch { grid-template-columns: 1fr; } .legacy-heading, .legacy-pagination { flex-direction: column; } }

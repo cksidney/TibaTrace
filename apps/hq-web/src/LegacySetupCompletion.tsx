@@ -81,8 +81,7 @@ export function LegacySetupCompletion({ item, tenantId, csrfToken, onClose, onSa
     } catch (cause: unknown) { setError(cause instanceof Error ? cause.message : 'Opening setup could not be completed.'); }
     finally { setBusy(false); }
   };
-  return <IntakeModal title={releasing ? 'Independent opening-stock release' : 'Stage opening setup'} busy={busy} onClose={onClose}><section className="legacy-detail" aria-labelledby="opening-setup-title">
-    <h3 id="opening-setup-title">{releasing ? 'Independent opening-stock release' : 'Link reviewed product and stage opening setup'}</h3>
+  return <IntakeModal title={releasing ? 'Independent opening-stock release' : 'Stage opening setup'} busy={busy} onClose={onClose}><div className="legacy-detail">
     <p><strong>{name}</strong> · confirmed {formatStockQuantity(item.review.counted_quantity)} {item.review.sales_unit}, KES {item.review.confirmed_price} per sales unit.</p>
     {!releasing && item.count_confirmation && <p>Verified physical count from {item.count_confirmation.counted_on} · {item.count_confirmation.branch}</p>}
     {!releasing && item.assigned_sku_code && <p>Reserved SKU <strong>{item.assigned_sku_code}</strong></p>}
@@ -109,5 +108,5 @@ export function LegacySetupCompletion({ item, tenantId, csrfToken, onClose, onSa
         && <button className="secondary-button" type="button" onClick={onCreateMedicineSku}>Create medicine SKU draft</button>}
       <footer className="legacy-actions"><button className="secondary-button" type="button" onClick={onClose}>Close</button><button className="primary-button" type="submit" disabled={searching || Boolean(searchError) || (!releasing && !nonmedicine && !selectedSku)}>{busy ? 'Working…' : releasing ? 'Release verified opening stock' : 'Stage for approval'}</button></footer>
     </fieldset></form>
-  </section></IntakeModal>;
+  </div></IntakeModal>;
 }

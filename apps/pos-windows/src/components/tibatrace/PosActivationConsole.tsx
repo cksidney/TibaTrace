@@ -152,7 +152,7 @@ export function PosActivationConsole({ apiFetch, userId, userCapabilities, isPla
           {dialog === 'resume' && <p>Resume this installation. An expired or missing credential still requires a renewal / recovery code.</p>}
           <label style={field}>Decision rationale<textarea required minLength={10} maxLength={2000} rows={3} style={input} value={rationale} onChange={e => setRationale(e.target.value)} /></label>
         </>}
-        <div style={{ display: 'flex', gap: 12 }}><button style={secondary} type="button" onClick={() => setDialog(null)}>Cancel</button><button style={primary} type="submit">{busy ? 'Saving…' : dialog === 'request' ? 'Submit request' : `Confirm ${labels[dialog]}`}</button></div>
+        <div className="pos-dialog-actions"><button style={secondary} type="button" onClick={() => setDialog(null)}>Cancel</button><button style={primary} type="submit">{busy ? 'Saving…' : dialog === 'request' ? 'Submit request' : `Confirm ${labels[dialog]}`}</button></div>
       </fieldset></form>
     </ActivationDialog>}
   </main>;

@@ -292,7 +292,7 @@ function ActionModal({ action, busy, simulatedOutcome, reason, physicalConfirmed
         {requiresReason ? <label style={fieldLabel}>{action.kind === 'reprint' ? 'Reprint reason (required)' : 'Cancellation reason (required)'}
           <textarea value={reason} onChange={(event) => onReasonChange(event.target.value)} rows={4} style={textarea} autoFocus />
         </label> : null}
-        <div style={modalActions}>
+        <div className="pos-dialog-actions" style={modalActions}>
           <button type="button" disabled={busy} onClick={onClose} style={secondaryButton}>Back</button>
           <button type="button" disabled={!ready} onClick={onConfirm} style={primaryButton(ready)}>{busy ? 'Working…' : confirmLabel}</button>
         </div>

@@ -1,6 +1,6 @@
 import { IntakeModal } from './IntakeModal.js';
 import { ListPagination } from './SearchableList.js';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { WORKSPACE_PAGE_SIZE, addTenantSetupItem, confirmPreviousOpeningCount, downloadOpeningStocktakeTemplate, downloadStarterItemCatalogue, loadGovernmentCatalogue, loadInventoryLocations, loadLegacySetup, saveLegacySetupDisplayName, saveLegacySetupReview, setTenantItemCatalogueLock } from './api.js';
@@ -12,6 +12,7 @@ import { CountSheetUpload } from './CountSheetUpload.js';
 import { TenantItemUploadDialog } from './TenantItemUploadDialog.js';
 import { OpeningStockFileDialog } from './OpeningStockFileDialog.js';
 import { formatStockQuantity } from './stockQuantity.js';
+import { Icon } from './icons.js';
 
 const labels: Record<string, string> = { AWAITING_MANAGER: 'Awaiting manager', IN_PROGRESS: 'In progress', DETAILS_COMPLETE: 'Details complete', EXCLUDED: 'Excluded' };
 
@@ -271,6 +272,7 @@ function AddItemDialog({ csrfToken, tenantId, onClose, onSaved }: {
   readonly csrfToken: string; readonly tenantId: string; readonly onClose: () => void;
   readonly onSaved: (item: LegacySetupItem) => void;
 }) {
+  const ppbHintId = useId();
   const [requestId] = useState(() => crypto.randomUUID());
   const [kind, setKind] = useState('');
   const [busy, setBusy] = useState(false);
@@ -292,23 +294,58 @@ function AddItemDialog({ csrfToken, tenantId, onClose, onSaved }: {
       setError(cause instanceof Error ? cause.message : 'The item could not be added.');
     } finally { inFlight.current = false; setBusy(false); }
   };
-  return <IntakeModal title="Add item" busy={busy} onClose={onClose}>
-    <form onSubmit={(event) => void submit(event)}><fieldset className="intake-fields" disabled={busy}>
-      <div className="legacy-fields">
-        <label>Item name<input name="name" maxLength={255} required /></label>
-        <label>Item type<select name="item_kind" value={kind} required onChange={(event) => setKind(event.target.value)}>
-          <option value="">Select item type</option><option value="MEDICINE">Medicine</option><option value="SUPPLY">Supply / merchandise</option><option value="SERVICE">Service</option>
-        </select></label>
-        <label>Selling unit<input name="sales_unit" placeholder="e.g. tablet, bottle, box" maxLength={50} required /></label>
-        <label>Selling pack<input name="pack_description" placeholder="e.g. bottle of 60 ml" maxLength={255} required /></label>
-        {kind !== 'SERVICE' && <label>Pack barcode (optional)<input name="barcode" maxLength={100} /></label>}
-        {kind === 'MEDICINE' && <label>PPB registration number (optional)<input name="ppb_registration_number" maxLength={160} /><small>Copy it from the pack to look up a national match.</small></label>}
+  return <IntakeModal title="Add item" busy={busy} onClose={onClose} className="add-item-dialog">
+    <form className="add-item-form" onSubmit={(event) => void submit(event)}>
+      <div className="add-item-body">
+        <fieldset className="intake-fields add-item-fields" disabled={busy}>
+          <label className="business-field">
+            <span>Item name</span>
+            <input name="name" placeholder="e.g. Paracetamol 500 mg" maxLength={255} autoComplete="off" required />
+          </label>
+          <label className="business-field">
+            <span>Item type</span>
+            <span className="add-item-select">
+              <select name="item_kind" value={kind} required onChange={(event) => setKind(event.target.value)}>
+                <option value="">Select item type</option>
+                <option value="MEDICINE">Medicine</option>
+                <option value="SUPPLY">Supply / merchandise</option>
+                <option value="SERVICE">Service</option>
+              </select>
+              <Icon name="chevron" />
+            </span>
+          </label>
+          <label className="business-field">
+            <span>Selling unit</span>
+            <input name="sales_unit" placeholder="e.g. tablet, bottle, box" maxLength={50} required />
+          </label>
+          <label className="business-field">
+            <span>Selling pack</span>
+            <input name="pack_description" placeholder="e.g. bottle of 60 ml" maxLength={255} required />
+          </label>
+          {kind !== 'SERVICE' && <label className="business-field">
+            <span>Pack barcode <small>Optional</small></span>
+            <input name="barcode" placeholder="Enter pack barcode" maxLength={100} autoComplete="off" />
+          </label>}
+          {kind === 'MEDICINE' && <div className="add-item-ppb">
+            <label className="business-field">
+              <span>PPB registration number <small>Optional</small></span>
+              <input name="ppb_registration_number" maxLength={160} autoComplete="off" aria-describedby={ppbHintId} />
+            </label>
+            <small id={ppbHintId}>Use the number on the pack to find a national catalogue match.</small>
+          </div>}
+        </fieldset>
+        <p className="add-item-next"><Icon name="inventory" />
+          <span>TibaTrace assigns the item code. {kind === 'SERVICE' ? 'Pricing comes next.' : 'Prices and opening stock come next.'}</span>
+        </p>
       </div>
-      <p className="legacy-explainer">HQ assigns the item code and opens the form for prices and stock counts.</p>
-      {error && <p className="legacy-error" role="alert">{error}</p>}
-      <footer className="legacy-actions"><button type="button" className="secondary-button" onClick={onClose}>Cancel</button>
-        <button type="submit" className="primary-button">{busy ? 'Adding…' : 'Add and continue'}</button></footer>
-    </fieldset></form>
+      <footer className="add-item-footer">
+        {error && <p className="business-dialog-error" role="alert">{error}</p>}
+        <div className="add-item-actions">
+          <button type="button" className="secondary-button" onClick={onClose} disabled={busy}>Cancel</button>
+          <button type="submit" className="primary-button" disabled={busy}>{busy ? 'Adding…' : 'Add and continue'}{!busy && <Icon name="arrow" />}</button>
+        </div>
+      </footer>
+    </form>
   </IntakeModal>;
 }
 
@@ -370,7 +407,8 @@ function ItemDetails({ item, csrfToken, tenantId, onCancel, onRenamed, onSaved }
     catch (err: unknown) { setError(err instanceof Error ? err.message : 'Could not save details.'); }
     finally { setBusy(false); }
   };
-  return <IntakeModal title={`Complete item details — ${savedName}`} busy={busy} onClose={onCancel}><section className="legacy-detail" aria-labelledby="legacy-item-title"><header className="legacy-heading"><div><p className="eyebrow">Manager confirmation</p><h3 id="legacy-item-title" tabIndex={-1}>{savedName}</h3><small className="legacy-code">{item.legacy_code || item.proposed_sku_code}{item.assigned_sku_code ? ` · Reserved SKU ${item.assigned_sku_code}` : ''}</small></div><button type="button" className="secondary-button" disabled={busy} onClick={onCancel}>Close</button></header>
+  return <IntakeModal title={`Complete item details — ${savedName}`} busy={busy} onClose={onCancel}><div className="legacy-detail">
+    <div className="legacy-code" id="legacy-item-title" tabIndex={-1}>Item code {item.legacy_code || item.proposed_sku_code}{item.assigned_sku_code ? ` · Reserved SKU ${item.assigned_sku_code}` : ''}</div>
     <form aria-label="Item display name" className="legacy-rename" onSubmit={(event) => void saveName(event)}>
       <label>Display name<input maxLength={255} value={name} disabled={busy} onChange={(event) => {
         setName(event.target.value); setNameNotice(''); setNameError('');
@@ -427,7 +465,7 @@ function ItemDetails({ item, csrfToken, tenantId, onCancel, onRenamed, onSaved }
     </div><label className="legacy-notes">Manager notes<textarea rows={3} maxLength={4000} value={review.notes ?? ''} onChange={(e) => edit('notes', e.target.value)} /></label>
       <label className="legacy-exclude"><input type="checkbox" checked={review.excluded ?? false} onChange={(e) => setReview((r) => ({ ...r, excluded: e.target.checked }))} />Exclude from initial setup (source record retained)</label>
       {error && <p role="alert" className="legacy-error">{error}</p>}<footer className="legacy-actions"><button className="secondary-button" type="button" onClick={onCancel}>Cancel</button><button className="primary-button" type="submit">{busy ? 'Saving…' : 'Save setup details'}</button></footer>
-    </fieldset></form></section></IntakeModal>;
+    </fieldset></form></div></IntakeModal>;
 }
 
 function ReferenceSearch({ sourceName, candidates, onChoose }: {

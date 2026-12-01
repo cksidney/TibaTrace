@@ -4,6 +4,7 @@ import type { DispensingEpisodeDTO } from '@dawatrace/shared/dispensing/index.js
 import { useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { dialogStyles } from '../components/tibatrace/dialogStyles';
 import { columnTrack, readableColumn } from '../components/tibatrace/layout';
 
 type ReviewDecision =
@@ -248,29 +249,31 @@ function OverrideLifecycle({
       {['REQUESTED', 'UNDER_REVIEW'].includes(current?.status ?? '') ? <ActionButton label="Reject override" busy={busy} onPress={() => setAction('reject')} /> : null}
       {['APPROVED', 'APPROVED_WITH_CONDITIONS'].includes(current?.status ?? '') ? <ActionButton label="Revoke override" busy={busy} onPress={() => setAction('revoke')} /> : null}
     </View>
-    <Modal visible={action !== null} transparent animationType="fade" onRequestClose={() => setAction(null)}>
-      <View style={styles.modalBackdrop} accessibilityViewIsModal>
-        <View style={styles.modalCard}>
+    <Modal visible={action !== null} transparent animationType="fade" onRequestClose={() => !busy && setAction(null)}>
+      <View style={dialogStyles.backdrop} accessibilityViewIsModal>
+        <View style={dialogStyles.card}>
           <Text style={styles.kicker}>Controlled clinical action</Text>
-          <Text style={styles.sectionTitle}>{actionLabel}</Text>
-          {action === 'request' ? <>
-            <Text style={styles.fieldLabel}>Override reason</Text>
-            <View style={styles.reasonChoices}>
-              {OVERRIDE_REASONS.map((option) => <Pressable key={option.value} accessibilityRole="radio" accessibilityState={{ selected: overrideReason === option.value }} onPress={() => setOverrideReason(option.value)} style={[styles.reasonChoice, overrideReason === option.value && styles.choiceSelected]}><Text style={styles.secondaryLabel}>{option.label}</Text></Pressable>)}
-            </View>
-            <Field label="Request rationale (required)" value={requestedReason} onChange={setRequestedReason} />
-            <Field label="Supporting notes" value={supportingNotes} onChange={setSupportingNotes} />
-          </> : null}
-          {action === 'approve' ? <>
-            <Field label="Clinical approval rationale (required)" value={clinicalJustification} onChange={setClinicalJustification} />
-            <Field label="Conditions (optional; keeps supply blocked until rescreened)" value={conditions} onChange={setConditions} />
-            <View style={styles.field}><Text style={styles.fieldLabel}>Expiry ISO time (optional; policy window applies by default)</Text><TextInput value={expiresAt} onChangeText={setExpiresAt} placeholder="2026-07-28T12:30:00Z" placeholderTextColor={text.tertiary} style={styles.singleLineInput} /></View>
-          </> : null}
-          {action === 'reject' || action === 'revoke' ? <Field label={`${action === 'reject' ? 'Rejection' : 'Revocation'} reason (required)`} value={reason} onChange={setReason} /> : null}
-          {action === 'start-review' ? <Text style={styles.body}>This records that an authorised pharmacist has opened the request for review. It does not approve supply.</Text> : null}
-          <View style={styles.modalActions}>
-            <Pressable accessibilityRole="button" onPress={() => setAction(null)} style={styles.secondary}><Text style={styles.secondaryLabel}>Cancel</Text></Pressable>
-            <Pressable accessibilityRole="button" accessibilityState={{ disabled: !modalReady }} disabled={!modalReady} onPress={submit} style={[styles.primary, !modalReady && styles.disabled]}><Text style={[styles.primaryLabel, !modalReady && styles.primaryLabelDisabled]}>{actionLabel}</Text></Pressable>
+          <Text accessibilityRole="header" style={dialogStyles.title}>{actionLabel}</Text>
+          <ScrollView style={dialogStyles.scroll} contentContainerStyle={dialogStyles.content} keyboardShouldPersistTaps="handled">
+            {action === 'request' ? <>
+              <Text style={styles.fieldLabel}>Override reason</Text>
+              <View style={styles.reasonChoices}>
+                {OVERRIDE_REASONS.map((option) => <Pressable key={option.value} accessibilityRole="radio" accessibilityState={{ selected: overrideReason === option.value }} onPress={() => setOverrideReason(option.value)} style={[styles.reasonChoice, overrideReason === option.value && styles.choiceSelected]}><Text style={styles.secondaryLabel}>{option.label}</Text></Pressable>)}
+              </View>
+              <Field label="Request rationale (required)" value={requestedReason} onChange={setRequestedReason} />
+              <Field label="Supporting notes" value={supportingNotes} onChange={setSupportingNotes} />
+            </> : null}
+            {action === 'approve' ? <>
+              <Field label="Clinical approval rationale (required)" value={clinicalJustification} onChange={setClinicalJustification} />
+              <Field label="Conditions (optional; keeps supply blocked until rescreened)" value={conditions} onChange={setConditions} />
+              <View style={styles.field}><Text style={styles.fieldLabel}>Expiry ISO time (optional; policy window applies by default)</Text><TextInput value={expiresAt} onChangeText={setExpiresAt} placeholder="2026-07-28T12:30:00Z" placeholderTextColor={text.tertiary} style={styles.singleLineInput} /></View>
+            </> : null}
+            {action === 'reject' || action === 'revoke' ? <Field label={`${action === 'reject' ? 'Rejection' : 'Revocation'} reason (required)`} value={reason} onChange={setReason} /> : null}
+            {action === 'start-review' ? <Text style={styles.body}>This records that an authorised pharmacist has opened the request for review. It does not approve supply.</Text> : null}
+          </ScrollView>
+          <View style={dialogStyles.actions}>
+            <Pressable accessibilityRole="button" disabled={busy} onPress={() => setAction(null)} style={[styles.secondary, dialogStyles.button]}><Text style={styles.secondaryLabel}>Cancel</Text></Pressable>
+            <Pressable accessibilityRole="button" accessibilityState={{ disabled: !modalReady }} disabled={!modalReady} onPress={submit} style={[styles.primary, dialogStyles.button, !modalReady && styles.disabled]}><Text style={[styles.primaryLabel, !modalReady && styles.primaryLabelDisabled]}>{actionLabel}</Text></Pressable>
           </View>
         </View>
       </View>
@@ -335,9 +338,6 @@ const styles = StyleSheet.create({
   actionPrimary: { minHeight: controlSize.touchTarget, justifyContent: 'center', paddingHorizontal: spacing.md, borderRadius: 8, backgroundColor: action.primary },
   actionPrimaryLabel: { color: action.primaryForeground, fontSize: fontSize.caption, fontWeight: '700' },
   actionSecondary: { minHeight: controlSize.touchTarget, justifyContent: 'center', paddingHorizontal: spacing.md, borderWidth: 1, borderColor: surface.borderStrong, borderRadius: 8 },
-  modalBackdrop: { flex: 1, justifyContent: 'center', padding: spacing.lg, backgroundColor: 'rgba(10, 24, 43, 0.52)' },
-  modalCard: { gap: spacing.md, padding: spacing.lg, borderRadius: 12, backgroundColor: surface.raised, maxHeight: '90%' },
-  modalActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: spacing.sm },
   reasonChoices: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   reasonChoice: { minHeight: controlSize.touchTarget, justifyContent: 'center', paddingHorizontal: spacing.md, borderWidth: 1, borderColor: surface.border, borderRadius: 8 },
   empty: { flex: 1, padding: spacing.xl, justifyContent: 'center', alignItems: 'center' },

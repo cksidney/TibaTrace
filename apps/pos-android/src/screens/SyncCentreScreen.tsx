@@ -8,6 +8,7 @@ import { action, fontSize, spacing, statusPalette, surface, text } from '@dawatr
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { dialogStyles } from '../components/tibatrace/dialogStyles';
 import { readableColumn } from '../components/tibatrace/layout';
 import { createAndroidPosRuntime } from '../native/runtime';
 
@@ -149,17 +150,19 @@ function JournalEntry({ entry, busy, onReconcile }: { readonly entry: OfflineAct
 function ReconciliationModal({ entry, busy, onClose, onConfirm }: { readonly entry: OfflineAction; readonly busy: boolean; readonly onClose: () => void; readonly onConfirm: () => void }) {
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable style={styles.modalBackdrop} accessibilityViewIsModal onPress={() => !busy && onClose()}>
-        <Pressable style={styles.modalCard} accessibilityLabel="Authoritative reconciliation" onPress={(e) => e.stopPropagation()}>
+      <Pressable style={dialogStyles.backdrop} accessibilityViewIsModal onPress={() => !busy && onClose()}>
+        <Pressable style={dialogStyles.card} accessibilityLabel="Authoritative reconciliation" onPress={(e) => e.stopPropagation()}>
           <Text style={styles.kicker}>Authoritative reconciliation</Text>
-          <Text style={styles.title}>Query original {entry.type.toLowerCase()} action</Text>
-          <Text style={styles.body}>TibaTrace will query the server using this exact idempotency key. It will not resend, cancel or modify the original action.</Text>
-          <Text selectable style={styles.key}>{entry.idempotencyKey}</Text>
-          <View style={styles.modalActions}>
-            <Pressable accessibilityRole="button" disabled={busy} onPress={onClose} style={[styles.secondary, busy && styles.disabled]}>
+          <Text accessibilityRole="header" style={dialogStyles.title}>Query original {entry.type.toLowerCase()} action</Text>
+          <ScrollView style={dialogStyles.scroll} contentContainerStyle={dialogStyles.content} keyboardShouldPersistTaps="handled">
+            <Text style={styles.body}>TibaTrace will query the server using this exact idempotency key. It will not resend, cancel or modify the original action.</Text>
+            <Text selectable style={styles.key}>{entry.idempotencyKey}</Text>
+          </ScrollView>
+          <View style={dialogStyles.actions}>
+            <Pressable accessibilityRole="button" disabled={busy} onPress={onClose} style={[styles.secondary, dialogStyles.button, busy && styles.disabled]}>
               <Text style={styles.secondaryLabel}>Back</Text>
             </Pressable>
-            <Pressable accessibilityRole="button" disabled={busy} onPress={onConfirm} style={[styles.primary, busy && styles.disabled]}>
+            <Pressable accessibilityRole="button" disabled={busy} onPress={onConfirm} style={[styles.primary, dialogStyles.button, busy && styles.disabled]}>
               <Text style={styles.primaryLabel}>{busy ? 'Working…' : 'Query server'}</Text>
             </Pressable>
           </View>
@@ -206,8 +209,5 @@ const styles = StyleSheet.create({
   primaryLabel: { color: action.primaryForeground, fontSize: fontSize.caption, fontWeight: '700' },
   disabled: { opacity: 0.55, backgroundColor: surface.sunken },
   progress: { position: 'absolute', top: spacing.lg, right: spacing.lg },
-  modalBackdrop: { flex: 1, justifyContent: 'center', padding: spacing.lg, backgroundColor: 'rgba(5, 18, 42, 0.72)' },
-  modalCard: { gap: spacing.md, padding: spacing.xl, borderRadius: 16, backgroundColor: surface.raised, elevation: 12 },
   key: { padding: spacing.sm, borderRadius: 8, backgroundColor: surface.sunken, color: text.primary, fontSize: fontSize.caption, fontFamily: 'monospace' },
-  modalActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: spacing.sm },
 });

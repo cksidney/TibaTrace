@@ -597,39 +597,41 @@ function WorkstationLockModal({
   return (
     <Modal visible={visible} animationType="fade" onRequestClose={() => undefined}>
       <SafeAreaView style={styles.lockScreen}>
-        <View accessibilityViewIsModal style={styles.lockCard}>
-          <TibaTraceBrand />
-          <Text style={styles.title}>Device locked</Text>
-          <Text style={styles.muted}>Re-verify the current operator. Register and shift accountability remain unchanged.</Text>
-          {error ? <View accessibilityLiveRegion="assertive" style={styles.notice}><Text style={styles.noticeText}>{error}</Text></View> : null}
-          <Text style={styles.label}>Username</Text>
-          <TextInput autoCapitalize="none" autoComplete="username" value={username} onChangeText={setUsername} style={styles.input} />
-          <Text style={styles.label}>Password</Text>
-          <TextInput autoComplete="password" secureTextEntry value={password} onChangeText={setPassword} style={styles.input} />
-          <Text style={styles.label}>Authenticator / recovery code (if enabled)</Text>
-          <TextInput accessibilityLabel="Authenticator or recovery code" autoCapitalize="none" autoCorrect={false} value={otpCode} onChangeText={setOtpCode} maxLength={80} style={styles.input} />
-          <Pressable
-            accessibilityRole="button"
-            disabled={busy || !username.trim() || !password}
-            onPress={() => {
-              setBusy(true);
-              setError('');
-              void onUnlock(username.trim(), password, otpCode)
-                .catch((cause: unknown) => setError(describe(cause)))
-                .finally(() => {
-                  setBusy(false);
-                  setPassword('');
-                  setOtpCode('');
-                });
-            }}
-            style={[styles.primary, (busy || !username.trim() || !password) && styles.primaryDisabled]}
-          >
-            <Text style={styles.primaryLabel}>{busy ? 'Verifying…' : 'Unlock device'}</Text>
-          </Pressable>
-          <Pressable accessibilityRole="button" disabled={busy} onPress={() => void onSignOut()} style={styles.secondary}>
-            <Text style={styles.secondaryLabel}>Sign out instead</Text>
-          </Pressable>
-        </View>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.lockScroll}>
+          <View accessibilityViewIsModal style={styles.lockCard}>
+            <TibaTraceBrand />
+            <Text style={styles.title}>Device locked</Text>
+            <Text style={styles.muted}>Re-verify the current operator. Register and shift accountability remain unchanged.</Text>
+            {error ? <View accessibilityLiveRegion="assertive" style={styles.notice}><Text style={styles.noticeText}>{error}</Text></View> : null}
+            <Text style={styles.label}>Username</Text>
+            <TextInput autoCapitalize="none" autoComplete="username" value={username} onChangeText={setUsername} style={styles.input} />
+            <Text style={styles.label}>Password</Text>
+            <TextInput autoComplete="password" secureTextEntry value={password} onChangeText={setPassword} style={styles.input} />
+            <Text style={styles.label}>Authenticator / recovery code (if enabled)</Text>
+            <TextInput accessibilityLabel="Authenticator or recovery code" autoCapitalize="none" autoCorrect={false} value={otpCode} onChangeText={setOtpCode} maxLength={80} style={styles.input} />
+            <Pressable
+              accessibilityRole="button"
+              disabled={busy || !username.trim() || !password}
+              onPress={() => {
+                setBusy(true);
+                setError('');
+                void onUnlock(username.trim(), password, otpCode)
+                  .catch((cause: unknown) => setError(describe(cause)))
+                  .finally(() => {
+                    setBusy(false);
+                    setPassword('');
+                    setOtpCode('');
+                  });
+              }}
+              style={[styles.primary, (busy || !username.trim() || !password) && styles.primaryDisabled]}
+            >
+              <Text style={styles.primaryLabel}>{busy ? 'Verifying…' : 'Unlock device'}</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" disabled={busy} onPress={() => void onSignOut()} style={styles.secondary}>
+              <Text style={styles.secondaryLabel}>Sign out instead</Text>
+            </Pressable>
+          </View>
+        </ScrollView>
       </SafeAreaView>
     </Modal>
   );
@@ -985,6 +987,7 @@ const styles = StyleSheet.create({
   secondaryLabel: { color: text.primary, fontSize: fontSize.caption, fontWeight: '600' },
   loading: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md },
   version: { marginTop: spacing.lg, color: text.tertiary, textAlign: 'center' },
-  lockScreen: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl, backgroundColor: surface.inverse },
+  lockScreen: { flex: 1, backgroundColor: surface.inverse },
+  lockScroll: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.lg },
   lockCard: { width: '100%', maxWidth: 440, gap: spacing.md, padding: spacing.xl, borderRadius: 16, backgroundColor: surface.raised },
 });

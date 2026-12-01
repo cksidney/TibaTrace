@@ -1,0 +1,150 @@
+.business-dialog-backdrop {
+  grid-template-columns: minmax(0, 1fr);
+  overscroll-behavior: contain;
+}
+
+.business-dialog {
+  min-width: 0;
+  max-width: 100%;
+  max-height: calc(100dvh - 32px);
+  background: #101827;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+}
+
+[data-theme='light'] .business-dialog { background: #fff; }
+
+.business-dialog > header {
+  align-items: center;
+  gap: 12px;
+}
+
+.business-dialog > header > :not(button) { min-width: 0; }
+.business-dialog > header .eyebrow { margin: 0 0 4px; }
+.business-dialog > header > button { width: 40px; height: 40px; }
+
+.business-dialog :where(form, fieldset, label, dd, .business-field > span) { min-width: 0; }
+.business-dialog :where(form > *, fieldset > *, .business-field > *) { min-inline-size: 0; }
+.business-dialog :where(p, li, dd) { line-height: 1.5; }
+.business-dialog > p:not([class]) { margin: 0 0 10px; color: var(--muted); font-size: .875rem; }
+
+/* A dialog may be portaled out of its workspace and lose the workspace's form styles. */
+.business-dialog label:not([class]):has(> :is(input:not([type='checkbox'], [type='radio']), select, textarea)),
+.business-dialog .legacy-notes {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  color: var(--ink);
+  font-size: .84rem;
+  font-weight: 650;
+}
+
+.business-dialog .legacy-notes { margin-block-start: 12px; }
+.business-dialog .business-field > span { flex-wrap: wrap; gap: 4px 10px; }
+
+.business-dialog:where(:not(.add-item-dialog)) :is(.business-field, label:not([class]), .legacy-notes) > :is(input:not([type='checkbox'], [type='radio']), select, textarea) {
+  inline-size: 100%;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  min-block-size: 40px;
+  padding: 8px 11px;
+  border: 1px solid color-mix(in srgb, var(--muted) 63%, transparent);
+  border-radius: 8px;
+  background-color: color-mix(in srgb, var(--ink) 2%, transparent);
+  color: var(--ink);
+  font-size: .875rem;
+  font-weight: 500;
+}
+
+.business-dialog:where(:not(.add-item-dialog)) :is(.business-field, label:not([class]), .legacy-notes) > :is(input, textarea) { background-image: none; }
+.business-dialog:where(:not(.add-item-dialog)) :is(.business-field, label:not([class])) > select {
+  appearance: auto;
+  background-image: none;
+  text-overflow: ellipsis;
+}
+
+.business-dialog:where(:not(.add-item-dialog)) :is(.business-field, label:not([class]), .legacy-notes) > textarea { min-height: 64px; resize: vertical; }
+
+.business-dialog:where(:not(.add-item-dialog)) :is(.business-field, label:not([class]), .legacy-notes) > :is(input, select, textarea):focus {
+  border-color: var(--teal-700);
+  outline: 2px solid var(--teal-700);
+  outline-offset: 1px;
+  box-shadow: none;
+}
+
+.business-dialog:where(:not(.add-item-dialog)) :is(.business-field, label:not([class])) > input[type='file'] {
+  padding: 5px 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.business-dialog input[type='file']::file-selector-button {
+  margin-inline-end: 8px;
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.business-dialog :is(.business-checkbox, .legacy-exclude, .opening-file-confirm) {
+  align-items: flex-start;
+  gap: 9px;
+  min-height: 0;
+  padding: 9px 11px;
+  line-height: 1.45;
+}
+
+.business-dialog :is(.business-checkbox, .legacy-exclude, .opening-file-confirm) input {
+  flex: 0 0 auto;
+  inline-size: 16px;
+  block-size: 16px;
+  margin: 2px 0 0;
+}
+
+.business-dialog :is(footer, .legacy-heading-actions, .access-user-dialog-footer) { flex-wrap: wrap; }
+.business-dialog :is(footer, .legacy-heading-actions) > button { padding-block: 7px; line-height: 1.3; white-space: normal; }
+.business-dialog .legacy-actions { padding-block-start: 12px; border-top: 1px solid var(--line-soft); }
+.business-dialog :is(.business-dialog-error, .legacy-error) {
+  border: 1px solid color-mix(in srgb, var(--danger-ink) 45%, var(--line));
+  background: var(--red-100);
+  color: var(--danger-ink);
+}
+.business-dialog .business-dialog-error svg { flex: 0 0 15px; }
+.business-dialog .business-dialog-record strong { white-space: normal; }
+
+.opening-stock-dialog .business-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.opening-stock-dialog .legacy-heading-actions {
+  justify-content: flex-start;
+  margin-block: 2px 14px;
+}
+
+.business-dialog .legacy-detail > .legacy-code { margin: 0 0 10px; }
+.business-dialog .legacy-detail .legacy-batches { margin-block: 16px; }
+.business-dialog .legacy-detail .legacy-batch { gap: 8px; }
+
+.command-dialog { max-height: calc(91dvh - 20px); overflow-y: auto; }
+.command-dialog footer { flex-wrap: wrap; gap: 6px 12px; }
+
+@media (max-width: 640px) {
+  .business-dialog > header h2 { font-size: 1.125rem; }
+  .opening-stock-dialog .business-fields,
+  .business-dialog :is(.item-upload-fields, .regulatory-form-grid, .stock-transfer-form-grid) { grid-template-columns: minmax(0, 1fr); }
+  .business-dialog:where(:not(.add-item-dialog)) :is(.business-field, label:not([class]), .legacy-notes) > :is(input, select, textarea):not([type='checkbox'], [type='radio']) {
+    min-block-size: 44px;
+    font-size: 1rem;
+  }
+  .business-dialog > header > button,
+  .business-dialog footer > button { min-height: 44px; }
+}

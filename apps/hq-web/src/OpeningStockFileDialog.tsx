@@ -91,7 +91,7 @@ export function OpeningStockFileDialog({ mode, csrfToken, tenantId, onClose, onA
   const canApply = Boolean(result?.dry_run && confirmed && (releasing ? selected.length : (result.staged ?? 0) + (result.pending ?? 0)));
   const exceptions = result?.items.filter((item) => item.issues.length) ?? [];
 
-  return <IntakeModal title={releasing ? 'Review and release opening stock' : 'Upload items and verified opening stock'} busy={busy} onClose={onClose}>
+  return <IntakeModal title={releasing ? 'Review and release opening stock' : 'Upload items and verified opening stock'} busy={busy} onClose={onClose} className="opening-stock-dialog">
     {!releasing && <>
       <p>Use one CSV for the branch. Use a separate row for each medicine batch, repeating the item code. Enter the actual count, including a verified zero, in the selling unit. Leave unknown values blank. Dates use YYYY-MM-DD.</p>
       <p>The starter template includes the shared item list. Keep only the products you carry, up to 5,000 rows per upload. Use the pending template for items already entered. An exact national medicine code or a unique PPB registration number links a medicine to the national reference.</p>
@@ -110,13 +110,13 @@ export function OpeningStockFileDialog({ mode, csrfToken, tenantId, onClose, onA
         <label className="business-field"><span>Quarantine location</span><select required value={quarantine} onChange={(event) => {
           setQuarantine(event.target.value); resetPreview();
         }}><option value="">Select quarantine location</option>{quarantineOptions.map((place) => <option key={place.id} value={place.id}>{place.name}</option>)}</select></label>
-        {releasing ? <label className="business-field"><span>Saleable location</span><select required value={destination} onChange={(event) => {
+        {releasing ? <label className="business-field intake-wide"><span>Saleable location</span><select required value={destination} onChange={(event) => {
           setDestination(event.target.value); resetPreview();
         }}><option value="">Select saleable location</option>{saleableOptions.map((place) => <option key={place.id} value={place.id}>{place.name}</option>)}</select></label>
-          : <label className="business-field"><span>Opening-stock CSV</span><input required accept=".csv,text/csv" type="file" onChange={(event) => {
+          : <label className="business-field intake-wide"><span>Opening-stock CSV</span><input required accept=".csv,text/csv" type="file" onChange={(event) => {
             setFile(event.target.files?.[0] ?? null); resetPreview();
           }} /></label>}
-        <label className="business-field"><span>{releasing ? 'Quality inspection evidence' : 'Source and verification note'}</span>
+        <label className="business-field intake-wide"><span>{releasing ? 'Quality inspection evidence' : 'Source and verification note'}</span>
           <textarea value={reason} required maxLength={2000} rows={2} onChange={(event) => {
             setReason(event.target.value); resetPreview();
           }} />
