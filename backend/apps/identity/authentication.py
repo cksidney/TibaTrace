@@ -31,6 +31,12 @@ class MfaTokenRefreshSerializer(TokenRefreshSerializer):
 
 class DawaTraceTokenSerializer(TokenObtainPairSerializer):
     otp_code = serializers.CharField(required=False, write_only=True, max_length=80)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Match HQ and password changes, which preserve the password as entered.
+        self.fields["password"].trim_whitespace = False
+
     @classmethod
     def get_token(cls, user):
         token = super().get_token(user)

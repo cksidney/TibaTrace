@@ -64,6 +64,14 @@ Do not use demo/sandbox records for live trading. A tenant administrator cannot 
 
 ## 5. Point of sale and pharmacy workflows
 
+Use the [POS Operations User Manual](../../POS_OPERATIONS_USER_MANUAL.md) for the current till procedures, exact button names and responses to sign-in, payment, print and register issues.
+
+### Sign in to the POS
+
+1. Enter the exact username shown in HQ, including capitalization and punctuation, and use the current account password.
+2. After an administrator reset, use the temporary password in HQ and complete **Secure your account**. Sign in to the till with the new password.
+3. If the POS reports **No active account found with the given credentials**, test the same credentials in HQ before requesting another reset. An **Activation** or **Workstation locked** screen has its own recovery procedure.
+
 ### Open a till
 
 1. Confirm the correct branch and device are active and assigned to you.
