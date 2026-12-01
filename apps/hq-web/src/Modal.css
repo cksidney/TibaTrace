@@ -147,4 +147,12 @@
   }
   .business-dialog > header > button,
   .business-dialog footer > button { min-height: 44px; }
+
+  .business-dialog:not(.add-item-dialog) form > footer {
+    display: flex;
+    justify-content: flex-end;
+  }
+
+  .opening-stock-dialog form > footer > button { flex: 1 1 calc(50% - 9px); }
+  .opening-stock-dialog form > footer > .primary-button { flex-basis: 100%; }
 }
