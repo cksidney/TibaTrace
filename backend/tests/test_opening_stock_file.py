@@ -19,6 +19,7 @@ from apps.medicines.models import CommercialSKU, Medicine, TenantCatalogueProduc
 from apps.medicines.national_matching import candidate_cache_key
 from apps.medicines.onboarding import SKU_ASSIGNMENT_ACTION
 from apps.medicines.onboarding_models import LegacyCatalogueImport, LegacyCatalogueItem
+from apps.medicines.opening_count_confirmation import APPROVED_COUNT_DATES
 from apps.medicines.opening_file import opening_file_csv
 from apps.medicines.tasks import match_tenant_national_catalogue
 from apps.pricing.models import PriceBookVersion
@@ -30,17 +31,18 @@ URL = "/api/medicines/initial-setup/opening-file/"
 
 
 @pytest.mark.parametrize("entry", ["item", "file"])
-def test_yesterdays_opening_count_is_preserved_and_invalidated_by_movement(client, world, entry):
+@pytest.mark.parametrize("days_old", [1, 4])
+def test_saved_opening_count_is_preserved_and_invalidated_by_movement(client, world, entry, days_old):
     tenant, operator, branch = (world[key] for key in ("tenant", "operator", "branch"))
     quarantine = InventoryLocation.all_objects.create(
         tenant=tenant, branch=branch, location_code="OVERNIGHT-Q", name="Opening quarantine",
         location_type="QUARANTINE", quarantine_capability=True,
     )
-    yesterday = timezone.localdate() - timedelta(days=1)
-    source = LegacyCatalogueImport.all_objects.create(tenant=tenant, code="OVERNIGHT", source_date=yesterday, imported_by=operator)
+    counted_on = timezone.localdate() - timedelta(days=days_old)
+    source = LegacyCatalogueImport.all_objects.create(tenant=tenant, code="OVERNIGHT", source_date=counted_on, imported_by=operator)
     reviewed = {"item_kind": "SUPPLY", "sales_unit": "piece", "pack_description": "Sold individually",
                 "confirmed_price": "12", "confirmed_cost": "5", "tax_category": "EXEMPT",
-                "counted_on": yesterday.isoformat(), "counted_quantity": "2", "batches": [],
+                "counted_on": counted_on.isoformat(), "counted_quantity": "2", "batches": [],
                 "opening_tax_inclusive": True, "opening_storage": "AMBIENT"}
     first, second = [
         LegacyCatalogueItem.all_objects.create(
@@ -57,14 +59,19 @@ def test_yesterdays_opening_count_is_preserved_and_invalidated_by_movement(clien
     stage = {**settings, "expected_updated_at": first.updated_at.isoformat(), "storage_requirement": "AMBIENT",
              "product_match_confirmed": True, "unit_match_confirmed": True, "tax_inclusive": True}
     assert client.post(f"{root}{first.pk}/stage/", stage, content_type="application/json").status_code == 400
-    confirmation_request = {"branch_id": str(branch.pk), "counted_on": yesterday.isoformat(), "reason": settings["reason"]}
+    confirmation_request = {"branch_id": str(branch.pk), "counted_on": counted_on.isoformat(), "reason": settings["reason"]}
+    if days_old > 1:
+        refused = client.post(root + "confirm-count/", confirmation_request, content_type="application/json")
+        assert refused.status_code == 400 and "specifically approved" in refused.json()["detail"]
+        tenant.metadata = {**tenant.metadata, APPROVED_COUNT_DATES: [counted_on.isoformat()]}
+        tenant.save(update_fields=["metadata"])
     confirmed = client.post(root + "confirm-count/", confirmation_request, content_type="application/json")
     assert confirmed.status_code == 200, confirmed.json()
     assert confirmed.json()["confirmed"] == 2
     repeat = client.post(root + "confirm-count/", confirmation_request, content_type="application/json")
     assert repeat.json()["event_id"] == confirmed.json()["event_id"]
     rows = client.get(root).json()["results"]
-    assert all(row["count_confirmation"]["counted_on"] == yesterday.isoformat() for row in rows)
+    assert all(row["count_confirmation"]["counted_on"] == counted_on.isoformat() for row in rows)
 
     second.review = {**second.review, "counted_quantity": "3"}
     second.save(update_fields=["review", "updated_at"])
@@ -84,9 +91,9 @@ def test_yesterdays_opening_count_is_preserved_and_invalidated_by_movement(clien
         posted = client.post(URL, {**payload, "preview_token": preview.json()["preview_token"]}, content_type="application/json")
     assert posted.status_code == 200, posted.json()
     first.refresh_from_db()
-    assert first.review["counted_on"] == yesterday.isoformat()
+    assert first.review["counted_on"] == counted_on.isoformat()
     assert first.completion["phase"] == "QUARANTINED"
-    assert first.completion["counted_on"] == yesterday.isoformat()
+    assert first.completion["counted_on"] == counted_on.isoformat()
     assert first.completion["opening_count_confirmation"] == confirmed.json()["event_id"]
     assert InventoryBalance.all_objects.get(tenant=tenant, location=quarantine, sku__sku_code="OVN").available == 0
 
@@ -104,6 +111,32 @@ def test_yesterdays_opening_count_is_preserved_and_invalidated_by_movement(clien
     assert blocked.status_code == 400 and "Reconfirm physical count" in blocked.json()["detail"]
     refused = client.post(root + "confirm-count/", confirmation_request, content_type="application/json")
     assert refused.status_code == 400 and "stock movements" in refused.json()["detail"]
+
+
+def test_several_approved_count_dates_can_be_confirmed_for_one_branch(client, world):
+    tenant, operator, branch = (world[key] for key in ("tenant", "operator", "branch"))
+    dates = [timezone.localdate() - timedelta(days=age) for age in (3, 6)]
+    tenant.metadata = {**tenant.metadata, APPROVED_COUNT_DATES: [day.isoformat() for day in dates]}
+    tenant.save(update_fields=["metadata"])
+    source = LegacyCatalogueImport.all_objects.create(
+        tenant=tenant, code="MIXED-DATES", source_date=min(dates), imported_by=operator,
+    )
+    client.force_login(operator)
+    root = "/api/medicines/initial-setup/"
+    expected = {}
+    for index, counted_on in enumerate(dates, start=1):
+        item = LegacyCatalogueItem.all_objects.create(
+            tenant=tenant, import_batch=source, source_key=str(index), source_row=index,
+            proposed_sku_code=f"COUNT-{index}", source_name=f"Count {index}", source_cost=0, source_price=0,
+            source_quantity=0, review={"counted_on": counted_on.isoformat(), "counted_quantity": "1"},
+        )
+        request = {"branch_id": str(branch.pk), "counted_on": counted_on.isoformat(),
+                   "reason": "Verified the count and checked that stock did not move"}
+        result = client.post(root + "confirm-count/", request, content_type="application/json")
+        assert result.status_code == 200 and result.json()["confirmed"] == 1, result.json()
+        expected[str(item.pk)] = counted_on.isoformat()
+    rows = client.get(root).json()["results"]
+    assert {row["id"]: row["count_confirmation"]["counted_on"] for row in rows} == expected
 
 
 def test_add_single_item_allocates_tenant_code_and_keeps_approval_separate(client, world):
