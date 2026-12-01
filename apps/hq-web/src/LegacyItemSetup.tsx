@@ -119,7 +119,7 @@ export function LegacyItemSetup({ csrfToken, tenantId = '', catalogueRevision = 
       <button className="secondary-button" type="button" disabled={!data.can_edit || downloading || loading} onClick={() => void downloadStocktake()}>{downloading ? 'Preparing sheet…' : 'Download stock-take sheet'}</button>
       <button className="secondary-button" type="button" disabled={!data.can_edit || loading} onClick={() => setCountUploadOpen(true)}>Upload completed count sheet</button>
       {data.can_edit && <button className="secondary-button" type="button" disabled={loading}
-        onClick={() => setConfirmCountOpen(true)}>Confirm yesterday’s count</button>}
+        onClick={() => setConfirmCountOpen(true)}>Confirm saved opening count</button>}
     </div> : null}
     {data && data.summary.total > 0 ? <div className="legacy-stats" aria-label="Initial setup progress">
       <div><strong>{data.summary.total}</strong><span>Imported items</span></div><div><strong>{data.summary.positive_stock}</strong><span>Positive source balances</span></div>
@@ -270,8 +270,9 @@ function ConfirmCountDialog({ csrfToken, tenantId, onClose, onSaved }: {
       setError(cause instanceof Error ? cause.message : 'The opening counts could not be confirmed.');
     } finally { setBusy(false); }
   };
-  return <IntakeModal title="Confirm yesterday’s opening count" busy={busy} onClose={onClose}>
+  return <IntakeModal title="Confirm saved opening count" busy={busy} onClose={onClose}>
     <form onSubmit={(event) => void submit(event)}><fieldset className="intake-fields" disabled={loading || busy}>
+      <p className="legacy-explainer">Use the original count date. HQ checks that the date is eligible and that no physical stock movements are recorded since then.</p>
       <div className="legacy-fields">
         <label>Branch<select required value={branch} onChange={(event) => setBranch(event.target.value)}>
           <option value="">{loading ? 'Loading branches…' : 'Select branch'}</option>

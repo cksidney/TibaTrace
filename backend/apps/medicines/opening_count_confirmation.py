@@ -1,7 +1,7 @@
-"""Accept a previous-day opening observation with auditable branch evidence."""
+"""Confirm saved opening observations with auditable branch evidence."""
 import hashlib
 import json
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -20,6 +20,7 @@ from apps.pos_shift.business_days import require_branch_access
 from apps.tenancy.models import Tenant
 
 ACTION = "OPENING_PRIOR_DAY_COUNTS_ATTESTED"
+APPROVED_COUNT_DATES = "opening_count_confirmation_dates"
 
 
 def opening_count_dates(tenant):
@@ -30,6 +31,20 @@ def opening_count_dates(tenant):
     today = timezone.localtime(timezone=zone).date()
     previous = today - timedelta(days=1)
     return previous.isoformat(), datetime.combine(previous, time.min, zone), datetime.combine(today, time.min, zone)
+
+
+def _approved_count_dates(tenant, yesterday, today):
+    dates = {yesterday}
+    configured = (tenant.metadata or {}).get(APPROVED_COUNT_DATES)
+    if isinstance(configured, list):
+        for value in configured:
+            try:
+                counted_on = date.fromisoformat(value)
+            except (TypeError, ValueError):
+                continue
+            if counted_on < today:
+                dates.add(counted_on.isoformat())
+    return dates
 
 
 def _quantity(value):
@@ -80,31 +95,34 @@ def opening_count_evidence(tenant, branch_id=None, *, lock_stock=False):
     """Read current, unaltered attestations for HQ setup and custody posting."""
     if tenant is None:
         return {}
-    counted_on, earliest, start_today = opening_count_dates(tenant)
+    yesterday, _, start_today = opening_count_dates(tenant)
     entries = AuditEvent.all_objects.filter(
         tenant=tenant, action=ACTION, model_name="Location", outcome="SUCCESS", created_at__gte=start_today,
-        metadata__counted_on=counted_on,
+        metadata__counted_on__in=_approved_count_dates(tenant, yesterday, start_today.date()),
     )
     if branch_id:
         entries = entries.filter(object_id=str(branch_id))
     latest = {}
     for entry in entries.order_by("-created_at", "-pk"):
-        latest.setdefault(entry.object_id, entry)
+        latest.setdefault((entry.object_id, entry.metadata["counted_on"]), entry)
     if not latest:
         return {}
+    branch_ids = {branch_key for branch_key, _ in latest}
     if lock_stock:
-        _lock_branch_stock(tenant.pk, latest)
+        _lock_branch_stock(tenant.pk, branch_ids)
+    branches = {str(pk): name for pk, name in Location.all_objects.filter(
+        tenant=tenant, pk__in=branch_ids, status="ACTIVE",
+    ).values_list("pk", "name")}
     result = {}
-    for branch in Location.all_objects.filter(tenant=tenant, pk__in=latest, status="ACTIVE"):
-        key = str(branch.pk)
-        if _stock_has_moved(tenant.pk, key, earliest):
+    for (key, counted_on), event in latest.items():
+        earliest = datetime.combine(date.fromisoformat(counted_on), time.min, start_today.tzinfo)
+        if key not in branches or _stock_has_moved(tenant.pk, key, earliest):
             continue
-        event = latest[key]
         for item_id, digest in event.metadata["items"].items():
-            result[item_id] = {
-                "branch_id": key, "branch": branch.name, "counted_on": counted_on, "digest": digest,
+            result.setdefault(item_id, {
+                "branch_id": key, "branch": branches[key], "counted_on": counted_on, "digest": digest,
                 "confirmed_at": event.created_at.isoformat(), "event_id": str(event.pk),
-            }
+            })
     return result
 
 
@@ -122,9 +140,11 @@ def confirm_previous_opening_counts(*, tenant_id, actor, branch_id, expected_cou
     reason = reason.strip()
     if not reason:
         raise ValidationError("Record who verified the previous count and confirmed that stock has not moved.")
-    counted_on, earliest, start_today = opening_count_dates(tenant)
-    if expected_count_date != counted_on:
-        raise ValidationError("The recorded count must be from the previous calendar day in this tenant.")
+    yesterday, _, start_today = opening_count_dates(tenant)
+    counted_on = expected_count_date
+    if counted_on not in _approved_count_dates(tenant, yesterday, start_today.date()):
+        raise ValidationError("Enter yesterday’s count date or an earlier count date specifically approved for this tenant.")
+    earliest = datetime.combine(date.fromisoformat(counted_on), time.min, start_today.tzinfo)
     _lock_branch_stock(tenant.pk, [branch.pk])
     if _stock_has_moved(tenant.pk, branch.pk, earliest):
         raise ValidationError("HQ found stock movements after the start of the count date. Reconcile those movements before staging.")
@@ -148,13 +168,13 @@ def confirm_previous_opening_counts(*, tenant_id, actor, branch_id, expected_cou
             continue
         fingerprints[str(item.pk)] = _fingerprint(item)
     if not fingerprints:
-        raise ValidationError("There are no eligible saved counts dated yesterday for this branch.")
+        raise ValidationError("There are no eligible saved counts for this branch on the selected date.")
 
     prior = AuditEvent.all_objects.filter(
         tenant=tenant, action=ACTION, model_name="Location", object_id=str(branch.pk), outcome="SUCCESS",
-        created_at__gte=start_today,
+        created_at__gte=start_today, metadata__counted_on=counted_on,
     ).order_by("-created_at", "-pk").first()
-    if prior and prior.metadata["items"] == fingerprints and prior.metadata["reason"] == reason:
+    if prior and prior.actor_id == actor.pk and prior.metadata["items"] == fingerprints and prior.metadata["reason"] == reason:
         event = prior
     else:
         event = log_audit(
