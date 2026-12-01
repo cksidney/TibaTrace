@@ -26,13 +26,19 @@ afterEach(() => { act(() => root.unmount()); container.remove(); vi.useRealTimer
 it('shows a background catalogue suggestion and waits for the reviewer to save it', async () => {
   const item = { ...page.results[0]!, national_candidates: [{ code: 'ET-500', brand_name: 'Example',
     generic_name: 'Paracetamol', dosage_form: 'Tablet', strength: '500 mg', manufacturer_name: 'Example maker' }],
-    review: { counted_quantity: '50.0000', batches: [{ batch_number: 'B1', expiry_date: '2027-01-01', quantity: '2.5000' }] } };
+    review: { sales_unit: 'tablet', confirmed_cost: '0.80', confirmed_price: '2.50', counted_quantity: '50.0000',
+      batches: [{ batch_number: 'B1', expiry_date: '2027-01-01', quantity: '2.5000' }] } };
   const fetchMock = vi.fn()
     .mockResolvedValueOnce(new Response(JSON.stringify({ ...page, results: [item] }), { status: 200 }))
     .mockResolvedValueOnce(new Response(JSON.stringify({ ...item, review: { master_catalogue_code: 'ET-500' } }), { status: 200 }));
   vi.stubGlobal('fetch', fetchMock);
   await act(async () => { root.render(<LegacyItemSetup csrfToken="csrf-test" tenantId="tenant-a" />); });
   await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  const table = container.querySelector('table')!;
+  expect(table.textContent).toContain('tablet');
+  expect(table.textContent).toContain('Opening quantity50');
+  expect(table.textContent).toContain('0.80 / 2.50');
+  expect(table.textContent).not.toContain('0.47 / 2.00');
   act(() => [...container.querySelectorAll('button')].find((button) => button.textContent === 'Complete details')?.click());
   const dialog = document.body.querySelector('[role=dialog]')!;
   expect(dialog.textContent).toContain('Suggested references');
@@ -224,7 +230,8 @@ it('does not turn blank uploaded values into confirmed zeroes', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ ...page, results: [item] }), { status: 200 })));
   await act(async () => { root.render(<LegacyItemSetup csrfToken="csrf-test" tenantId="tenant-a" />); });
   await act(async () => { await vi.advanceTimersByTimeAsync(250); });
-  expect(container.textContent).toContain('Not supplied / Not supplied');
+  expect(container.querySelector('table')?.textContent).toContain('— / —');
+  expect(container.querySelector('table')?.textContent).toContain('Uncounted');
   act(() => [...container.querySelectorAll('button')].find((b) => b.textContent === 'Complete details')?.click());
   expect(document.body.textContent).toContain('opening-items.csv · row 7');
   expect(document.body.textContent).not.toContain('Products.pdf');

@@ -866,9 +866,10 @@ export interface LegacySetupPage {
   readonly results: readonly LegacySetupItem[];
 }
 
-export async function loadLegacySetup(q: string, stock: string, page: number, signal?: AbortSignal, tenantId = '', pageSize?: number): Promise<LegacySetupPage> {
+export async function loadLegacySetup(q: string, stock: string, page: number, signal?: AbortSignal, tenantId = '', pageSize?: number, sort = ''): Promise<LegacySetupPage> {
   const params = new URLSearchParams({ q, stock, page: String(page) });
   if (pageSize !== undefined) params.set('page_size', String(pageSize));
+  if (sort) params.set('sort', sort);
   const response = await fetch(`/api/medicines/initial-setup/?${params}`, {
     credentials: 'include', headers: { Accept: 'application/json', ...tenantHeaders(tenantId) }, ...(signal ? { signal } : {}),
   });
