@@ -2684,60 +2684,30 @@ tbody tr:hover {
 }
 
 .business-workbench-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 24px;
-  margin-bottom: 20px;
+  margin-bottom: 12px;
 }
 
-.business-workbench-head h2 {
+.business-workbench-head :is(h2, h3) {
   margin: 0;
   color: var(--ink);
   font-size: 1.12rem;
   letter-spacing: -0.035em;
 }
 
-.business-workbench-head > div:first-child > p:last-child {
+.business-workbench-head > p {
   max-width: 680px;
-  margin: 7px 0 0;
+  margin: 4px 0 0;
   color: var(--muted);
   font-size: 0.875rem;
   line-height: 1.55;
 }
 
-.business-workbench-summary {
-  display: flex;
-  flex: 0 0 auto;
-  gap: 8px;
-}
-
-.business-workbench-summary span {
-  display: grid;
-  min-width: 88px;
-  gap: 2px;
-  padding: 9px 11px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  color: var(--muted);
-  background: var(--canvas);
-  font-size: 0.78rem;
-  text-align: right;
-}
-
-.business-workbench-summary strong {
-  color: var(--ink);
-  font-size: 1.0625rem;
-}
-
 .module-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 7px;
-  overflow-x: auto;
-  margin: 0 -22px;
-  padding: 0 22px 13px;
+  padding: 0 0 12px;
   border-bottom: 1px solid var(--line-soft);
-  scrollbar-width: thin;
 }
 
 .module-tab {
@@ -2745,7 +2715,7 @@ tbody tr:hover {
   min-height: 38px;
   align-items: center;
   gap: 9px;
-  flex: 0 0 auto;
+  max-width: 100%;
   padding: 0 11px;
   border: 1px solid var(--line);
   border-radius: 999px;
@@ -2782,52 +2752,51 @@ tbody tr:hover {
 .business-toolbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 16px 0;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-bottom: 12px;
 }
 
-.business-toolbar label {
-  display: flex;
-  min-width: min(360px, 100%);
-  min-height: 39px;
-  align-items: center;
-  gap: 8px;
-  padding: 0 11px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background: var(--canvas);
-}
+.module-tabs + .business-toolbar { margin-top: 12px; }
 
-.business-toolbar label:focus-within {
-  border-color: var(--teal-600);
-  box-shadow: 0 0 0 3px var(--teal-100);
-}
-
-.business-toolbar svg {
-  width: 15px;
-  height: 15px;
-  color: var(--muted);
-}
-
-.business-toolbar input {
-  width: 100%;
-  border: 0;
-  outline: 0;
-  color: var(--ink);
-  background: transparent;
-  font-size: 0.84rem;
-}
-
-.business-toolbar input::placeholder {
-  color: var(--muted-2);
-}
+.business-toolbar .pricing-entry-search { width: min(360px, 100%); }
 
 .business-toolbar > small {
+  margin-inline-start: auto;
   color: var(--muted);
   font-size: 0.8125rem;
-  text-align: right;
 }
+
+.business-queue-empty {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: var(--canvas);
+  font-size: .875rem;
+}
+
+.business-queue-empty > svg { flex: 0 0 18px; color: var(--muted); }
+.business-queue-empty p { margin: 3px 0 0; color: var(--muted); }
+
+.business-pagination,
+.business-pagination > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.business-pagination {
+  justify-content: space-between;
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: .8125rem;
+}
+
+.business-pagination button[aria-disabled='true'] { opacity: .55; cursor: default; }
 
 .business-records {
   display: grid;
@@ -6436,30 +6405,8 @@ button.priority-item-button {
     grid-template-columns: 1fr;
   }
 
-  .business-workbench-head {
-    display: grid;
-  }
-
-  .business-workbench-summary {
-    width: 100%;
-  }
-
-  .business-workbench-summary span {
-    min-width: 0;
-    flex: 1;
-    text-align: left;
-  }
-
-  .business-toolbar {
-    display: grid;
-  }
-
-  .business-toolbar label {
-    min-width: 0;
-  }
-
   .business-toolbar > small {
-    text-align: left;
+    margin-inline-start: 0;
   }
 
   .business-dialog-backdrop {
@@ -6683,13 +6630,6 @@ button.priority-item-button {
 
   .panel {
     padding: 18px;
-  }
-
-  .module-tabs {
-    margin-right: -18px;
-    margin-left: -18px;
-    padding-right: 18px;
-    padding-left: 18px;
   }
 
   .record-metrics {

@@ -1,0 +1,54 @@
+# Ask HQ to authorize this published release. Keep the original method and
+# range headers for delivery after the protected upstream HEAD succeeds.
+handle /TibaTrace-POS-windows-1.1.2.zip {
+	respond 404
+}
+
+@windows_pos_installer {
+	method GET HEAD
+	path /api/hq/pos-releases/5994275c-711d-44e5-ac25-8fba977199eb/artifact/
+}
+handle @windows_pos_installer {
+	reverse_proxy 172.17.0.1:28110 {
+		method HEAD
+		header_up -Range
+		header_up -If-Range
+		header_up -If-Match
+		header_up -If-None-Match
+		header_up -If-Modified-Since
+		header_up -If-Unmodified-Since
+		header_up Host {host}
+		header_up X-Forwarded-Proto https
+		header_up X-Real-IP {remote_host}
+		header_up X-Request-Id {http.request.id}
+
+		@published_windows_installer {
+			status 200
+			header Content-Length 108219162
+			header Content-Disposition `attachment; filename="TibaTrace-POS-windows-1.1.2.zip"`
+		}
+		handle_response @published_windows_installer {
+			route {
+				root * /etc/caddy/extern/tibatrace-installers
+				rewrite * /TibaTrace-POS-windows-1.1.2.zip
+				header {
+					Content-Disposition `attachment; filename="TibaTrace-POS-windows-1.1.2.zip"`
+					Cache-Control "private, no-cache"
+					X-TibaTrace-Installer-Delivery "edge"
+				}
+				file_server
+			}
+		}
+		@sign_in_required status 401 403
+		handle_response @sign_in_required {
+			respond "Sign in to HQ to download this installer." 403
+		}
+		@release_missing status 404
+		handle_response @release_missing {
+			respond "This installer is no longer published." 404
+		}
+		handle_response {
+			respond "The installer is temporarily unavailable." 503
+		}
+	}
+}

@@ -2,7 +2,7 @@
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { IntakeForm } from './IntakeModal.js';
+import { IntakeForm, IntakeModal } from './IntakeModal.js';
 import { IngestionWorkspaceProvider, useIngestionWorkspace } from './IngestionWorkspace.js';
 import type { HQOverview } from './api.js';
 
@@ -13,6 +13,29 @@ beforeEach(() => {
 });
 afterEach(() => { act(() => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
 const click = async (text: string) => act(async () => { [...container.querySelectorAll('button')].find((button) => button.textContent === text)!.click(); });
+
+it('keeps browse dialogs off the search field until the operator tabs to it', async () => {
+  function Fixture() {
+    const [open, setOpen] = useState(false);
+    return <>
+      <button type="button" onClick={() => setOpen(true)}>Browse</button>
+      {open && <IntakeModal title="Catalogue workflows" initialFocus="heading" onClose={() => setOpen(false)}>
+        <input type="search" aria-label="Search clinical products" />
+        <input type="hidden" value="catalogue" />
+      </IntakeModal>}
+    </>;
+  }
+  await act(async () => root.render(<Fixture />));
+  const trigger = container.querySelector('button')!;
+  trigger.focus();
+  await click('Browse');
+  const modal = container.querySelector('[role="dialog"]')!;
+  expect(document.activeElement).toBe(modal);
+  act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true })));
+  expect(document.activeElement).toBe(modal.querySelector('input[type="search"]'));
+  act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+  expect(document.activeElement).toBe(trigger);
+});
 
 it('traps focus, restores the trigger and dismisses only when not saving', async () => {
   let finish!: (result: boolean) => void;

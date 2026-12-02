@@ -67,14 +67,37 @@
   gap: 10px;
 }
 
-.catalogue-compact-dialog .legacy-setup,
-.catalogue-compact-dialog .government-catalogue,
-.catalogue-compact-dialog .business-workbench {
+.catalogue-compact-dialog > .legacy-setup,
+.catalogue-compact-dialog > .government-catalogue.panel {
   margin: 0;
   padding: 0;
   border: 0;
   background: transparent;
+  backdrop-filter: none;
   box-shadow: none;
+}
+
+.business-dialog.intake-modal.catalogue-workflows-dialog {
+  width: min(820px, 100%);
+  max-height: min(780px, calc(100dvh - 32px));
+  padding: 0;
+  overflow: hidden;
+}
+
+.catalogue-workflows-dialog.intake-modal > header {
+  margin: 0;
+  padding: 10px clamp(12px, 3vw, 20px);
+}
+
+.catalogue-workflows-dialog > :is(.business-workbench, .pricing-load-error, .pricing-message) {
+  margin: 0;
+  padding: 13px clamp(12px, 3vw, 20px) 16px;
+}
+
+.catalogue-workflows-dialog > .business-workbench {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 
 .catalogue-compact-dialog .government-catalogue-head,
@@ -96,8 +119,7 @@
   padding: 6px 9px;
 }
 
-.catalogue-compact-dialog .catalogue-table,
-.catalogue-compact-dialog .business-records {
+.catalogue-compact-dialog .catalogue-table {
   max-height: min(475px, 54dvh);
   overflow: auto;
   overscroll-behavior: contain;

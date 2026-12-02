@@ -42,7 +42,7 @@ export function IntakeModal({ title, children, busy = false, onClose, className,
     openDialogs.push(dialog);
     document.body.style.overflow = 'hidden';
     const controls = () => Array.from(dialog.querySelectorAll<HTMLElement>(
-      'input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), a[href], [tabindex="0"]',
+      'input:not([disabled], [type="hidden"]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), a[href], [tabindex="0"]',
     )).filter((element) => !element.matches(':disabled') && !element.closest('[hidden]') && element.closest('[role="dialog"]') === dialog);
     const firstField = initialFocus === 'field' && controls().find((element) => element.matches('input:not([type="hidden"]), select, textarea'));
     (firstField || panel.current)?.focus({ preventScroll: true });

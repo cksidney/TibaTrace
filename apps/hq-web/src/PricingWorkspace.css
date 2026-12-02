@@ -245,8 +245,8 @@
 }
 
 .pricing-entry-search:focus-within {
-  border-color: var(--teal-600);
-  outline: 1px solid var(--teal-600);
+  outline: 2px solid var(--teal-600);
+  outline-offset: -1px;
 }
 
 .pricing-entry-search input {
@@ -259,6 +259,10 @@
   color: var(--ink);
   font: inherit;
   font-size: .82rem;
+}
+
+.pricing-entry-search input:focus {
+  outline: none;
 }
 
 .pricing-entry-search svg,
@@ -400,6 +404,11 @@
 }
 
 @media (max-width: 560px) {
+  .business-dialog .pricing-entry-search input {
+    min-height: 44px;
+    font-size: 1rem;
+  }
+
   .pricing-workspace { gap: 12px; }
   .pricing-workspace > .pricing-workspace-head,
   .pricing-version-detail,

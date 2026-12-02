@@ -5921,30 +5921,30 @@ function CatalogueView({ csrfToken, data, failed, onWorkspaceChanged, overview }
       {createdNotice ? <p className="pricing-feedback" role="status">{createdNotice}</p> : null}
 
       {active === 'setup' && tenantId ? createPortal(
-        <IntakeModal className="pricing-dialog catalogue-compact-dialog catalogue-opening-dialog" title="Items & opening stock" onClose={close}>
+        <IntakeModal className="pricing-dialog catalogue-compact-dialog catalogue-opening-dialog" title="Items & opening stock" initialFocus="heading" onClose={close}>
           <LegacyItemSetup key={tenantId} csrfToken={csrfToken} tenantId={tenantId} catalogueRevision={catalogueRevision}
             compact onCreateMedicineSku={(item) => createSku(item)} />
         </IntakeModal>, document.body,
       ) : null}
       {active === 'national' ? createPortal(
-        <IntakeModal className="pricing-dialog catalogue-compact-dialog" title="Kenya eTCD national catalogue" onClose={close}>
+        <IntakeModal className="pricing-dialog catalogue-compact-dialog" title="Kenya eTCD national catalogue" initialFocus="heading" onClose={close}>
           <GovernmentCatalogue csrfToken={csrfToken} overview={scopedOverview} />
         </IntakeModal>, document.body,
       ) : null}
       {active === 'workflows' ? createPortal(
-        <IntakeModal className="pricing-dialog catalogue-compact-dialog" title="Catalogue workflows" onClose={close}>
+        <IntakeModal className="catalogue-workflows-dialog" title="Catalogue workflows" initialFocus="heading" onClose={close}>
           {failed ? <PricingLoadError text="Could not load catalogue workflows." onRetry={() => void onWorkspaceChanged()} />
-            : data ? <BusinessWorkbench csrfToken={csrfToken} data={data} domain="catalogue" onChanged={onWorkspaceChanged} />
+            : data ? <BusinessWorkbench csrfToken={csrfToken} data={data} domain="catalogue" embedded onChanged={onWorkspaceChanged} />
               : <p role="status" className="pricing-message">Loading catalogue workflows…</p>}
         </IntakeModal>, document.body,
       ) : null}
       {active === 'layers' && tenantId ? createPortal(
-        <IntakeModal className="pricing-dialog catalogue-compact-dialog" title="Product reference records" onClose={close}>
+        <IntakeModal className="pricing-dialog catalogue-compact-dialog" title="Product reference records" initialFocus="heading" onClose={close}>
           <CatalogueLayers key={tenantId} layer={layer} onLayer={setLayer} tenantId={tenantId} />
         </IntakeModal>, document.body,
       ) : null}
       {active === 'skus' && tenantId ? createPortal(
-        <IntakeModal className="pricing-dialog catalogue-compact-dialog" title="Commercial medicine catalogue" onClose={close}>
+        <IntakeModal className="pricing-dialog catalogue-compact-dialog" title="Commercial medicine catalogue" initialFocus="heading" onClose={close}>
           <div className="compact-dialog-actions">
             <nav className="segmented" aria-label="SKU status">
               <button className={skuScope ? 'segmented-option' : 'segmented-option is-active'} aria-pressed={!skuScope} type="button" onClick={() => setSkuScope('')}>All SKUs</button>
@@ -8444,6 +8444,7 @@ interface BusinessWorkbenchProps {
   readonly csrfToken: string;
   readonly data: HQWorkspaceData;
   readonly domain: string;
+  readonly embedded?: boolean;
   readonly onChanged: () => Promise<void>;
   readonly intakeActions?: Readonly<Record<string, { readonly label: string; readonly onOpen: () => void }>>;
 }
@@ -8457,6 +8458,7 @@ function BusinessWorkbench({
   csrfToken,
   data,
   domain,
+  embedded = false,
   onChanged,
   intakeActions,
 }: BusinessWorkbenchProps) {
@@ -8468,116 +8470,106 @@ function BusinessWorkbench({
   const [query, setQuery] = useState('');
   const [pendingAction, setPendingAction] = useState<PendingBusinessAction | null>(null);
   const [queuePage, setQueuePage] = useState(1);
-  const [serverModule, setServerModule] = useState<HQBusinessModule | null>(null);
-  const [queueError, setQueueError] = useState('');
-  const [queueLoading, setQueueLoading] = useState(false);
-
-  useEffect(() => {
-    if (!modules.some((module) => module.key === activeModuleKey)) {
-      setActiveModuleKey(modules[0]?.key ?? '');
-    }
-  }, [activeModuleKey, modules]);
+  const [retry, setRetry] = useState(0);
+  const [queueResult, setQueueResult] = useState<{ scope: string; page: number; module: HQBusinessModule | null }>();
 
   const initialModule = modules.find((module) => module.key === activeModuleKey) ?? modules[0];
+  const moduleKey = initialModule?.key;
+  const term = query.trim();
+  const scope = JSON.stringify([moduleKey, term, data.generated_at, retry]);
   useEffect(() => {
+    if (!moduleKey) return;
     const controller = new AbortController();
-    setServerModule(null);
-    setQueueError('');
-    if (!activeModuleKey) return () => controller.abort();
-    setQueueLoading(true);
-    const timer = window.setTimeout(() => {
+    const fetchPage = () => {
       loadHQWorkspace(controller.signal, {
-        module: activeModuleKey, q: query, page: queuePage,
+        module: moduleKey, q: term, page: queuePage,
         pageSize: domain === 'catalogue' ? WORKSPACE_PAGE_SIZE : undefined,
       })
-        .then((workspace) => { if (!controller.signal.aborted) setServerModule(workspace.business_modules.find((module) => module.key === activeModuleKey) ?? null); })
-        .catch((reason: unknown) => { if (!controller.signal.aborted) setQueueError(reason instanceof Error ? reason.message : 'Could not load this queue.'); })
-        .finally(() => { if (!controller.signal.aborted) setQueueLoading(false); });
-    }, 200);
-    return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [activeModuleKey, query, queuePage, data.generated_at, domain]);
-  const activeModule = serverModule ?? initialModule;
-  // Do not represent previous-page or previous-tenant rows as a new search result.
-  const records = queueLoading || queueError ? [] : activeModule?.records ?? [];
-  const actionableCount = activeModule?.records.filter((record) => record.actions.length > 0).length ?? 0;
+        .then((workspace) => {
+          if (!controller.signal.aborted) setQueueResult({ scope, page: queuePage, module: workspace.business_modules.find((module) => module.key === moduleKey) ?? null });
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setQueueResult({ scope, page: queuePage, module: null });
+        });
+    };
+    const timer = term ? window.setTimeout(fetchPage, 200) : undefined;
+    if (timer === undefined) fetchPage();
+    return () => { if (timer !== undefined) window.clearTimeout(timer); controller.abort(); };
+  }, [moduleKey, term, scope, queuePage, domain]);
+  const latestResult = queueResult?.scope === scope ? queueResult : undefined;
+  const currentResult = latestResult?.page === queuePage ? latestResult.module : undefined;
+  const records = currentResult?.records ?? [];
+  const queueLoading = currentResult === undefined;
+  const count = currentResult?.count ?? records.length;
+  const currentPage = currentResult?.page ?? queuePage;
+  const pages = latestResult?.module?.pages ?? currentPage;
+  const searchLabel = `Search ${initialModule?.title.toLowerCase() ?? 'records'}`;
+  const setSearch = (value: string) => { setQuery(value); setQueuePage(1); };
+  const Heading = embedded ? 'h3' : 'h2';
 
   return (
-    <article className="panel business-workbench">
+    <article className={embedded ? 'business-workbench' : 'panel business-workbench'}>
       <header className="business-workbench-head">
-        <div>
-          <p className="eyebrow">Native business desk</p>
-          <h2>{activeModule?.title ?? 'Governed workflow'}</h2>
-          <p>{activeModule?.description ?? 'No workflow modules are configured for this domain.'}</p>
-        </div>
-        {activeModule ? (
-          <div className="business-workbench-summary">
-            <span><strong>{formatNumber(activeModule.count ?? activeModule.records.length)}</strong> matching records</span>
-            <span><strong>{formatNumber(actionableCount)}</strong> actionable on this page</span>
-          </div>
-        ) : null}
+        <Heading>{initialModule?.title ?? 'Workflow'}</Heading>
+        {initialModule && !embedded ? <p>{initialModule.description}</p> : null}
       </header>
 
-      {modules.length ? (
+      {initialModule ? (
         <>
-          <div className="module-tabs" role="tablist" aria-label="Business workflow modules">
+          {modules.length > 1 ? <div className="module-tabs" role="group" aria-label="Business workflow modules">
             {modules.map((module) => (
               <button
-                aria-selected={module.key === activeModule?.key}
-                className={module.key === activeModule?.key ? 'module-tab module-tab-active' : 'module-tab'}
+                aria-pressed={module.key === moduleKey}
+                className={module.key === moduleKey ? 'module-tab module-tab-active' : 'module-tab'}
                 key={module.key}
                 onClick={() => {
                   setActiveModuleKey(module.key);
-                  setQuery('');
-                  setQueuePage(1);
+                  setSearch('');
                 }}
-                role="tab"
                 type="button"
               >
                 <span>{module.title}</span>
                 <b>{formatNumber(module.count ?? module.records.length)}</b>
               </button>
             ))}
-          </div>
+          </div> : null}
 
           <div className="business-toolbar">
-            <label>
-              <Icon name="search" />
-              <span className="sr-only">Search {activeModule?.title}</span>
-              <input
-                onChange={(event) => { setQuery(event.target.value); setQueuePage(1); }}
-                placeholder={`Search ${activeModule?.title.toLowerCase() ?? 'records'}`}
-                type="search"
-                value={query}
-              />
-            </label>
-            {activeModule && intakeActions?.[activeModule.key] ? <button className="primary-button" type="button" onClick={intakeActions[activeModule.key]!.onOpen}>{intakeActions[activeModule.key]!.label}</button> : null}
-            <small>Server search · Actions remain subject to current permissions and state.</small>
+            <ListSearch label={searchLabel} value={query} onChange={setSearch} />
+            {intakeActions?.[initialModule.key] ? <button className="primary-button" type="button" onClick={intakeActions[initialModule.key]!.onOpen}>{intakeActions[initialModule.key]!.label}</button> : null}
+            {currentResult && count > 0 ? <small role="status">{formatNumber(count)} {count === 1 ? 'record' : 'records'}</small> : null}
           </div>
-          {queueError ? <p className="inline-alert" role="alert">{queueError}</p> : null}
-          {queueLoading ? <p role="status">Loading governed queue…</p> : null}
-
-          {records.length ? (
+          {currentResult === null ? (
+            <div className="pricing-load-error" role="alert">
+              <span>Could not load {initialModule.title.toLowerCase()}.</span>
+              <button className="secondary-button" type="button" onClick={() => setRetry((attempt) => attempt + 1)}>Try again</button>
+            </div>
+          ) : queueLoading ? <p className="pricing-message" role="status">Loading {initialModule.title.toLowerCase()}…</p> : records.length ? (
             <div className="business-records">
               {records.map((item) => (
                 <BusinessRecord
                   item={item}
-                  key={`${activeModule?.key ?? domain}-${item.id}`}
+                  key={`${moduleKey}-${item.id}`}
                   onAction={(action) => setPendingAction({ action, item })}
                 />
               ))}
             </div>
-          ) : !queueLoading && !queueError ? (
-            <EmptyState
-              detail={query ? 'Clear the search to restore the complete governed queue.' : 'Records will appear as this workflow receives business activity.'}
-              icon={query ? 'search' : 'check'}
-              title={query ? 'No matching records' : `No ${activeModule?.title.toLowerCase() ?? 'workflow'} records`}
-            />
-          ) : null}
-          <nav className="business-toolbar" aria-label="Workflow queue pages">
-            <button className="secondary-button" disabled={queueLoading || queuePage <= 1} onClick={() => setQueuePage((current) => Math.max(1, current - 1))} type="button">Previous</button>
-            <small>Page {activeModule?.page ?? queuePage} of {activeModule?.pages ?? 1} · {records.length} shown</small>
-            <button className="secondary-button" disabled={queueLoading || queuePage >= (activeModule?.pages ?? 1)} onClick={() => setQueuePage((current) => current + 1)} type="button">Next</button>
-          </nav>
+          ) : (
+            <div className="business-queue-empty">
+              <Icon name={term ? 'search' : 'docs'} />
+              <div role="status">
+                <strong>{term ? 'No matching records' : `No ${initialModule.title.toLowerCase()} yet`}</strong>
+                {term ? <p>Try another search or clear your search.</p> : null}
+              </div>
+            </div>
+          )}
+          {pages > 1 ? <nav className="business-pagination" aria-label="Workflow queue pages">
+            <span>Page {currentPage} of {pages}</span>
+            <div>
+              <button className="secondary-button" aria-disabled={queueLoading || currentPage <= 1} onClick={() => { if (!queueLoading && currentPage > 1) setQueuePage(currentPage - 1); }} type="button">Previous</button>
+              <button className="secondary-button" aria-disabled={queueLoading || currentPage >= pages} onClick={() => { if (!queueLoading && currentPage < pages) setQueuePage(currentPage + 1); }} type="button">Next</button>
+            </div>
+          </nav> : null}
         </>
       ) : (
         <EmptyState icon="shield" title="Oversight only" detail="This domain has no state-changing HQ workflow. Its authoritative records remain visible in the panels below." />
@@ -8751,7 +8743,6 @@ function ActionField({
       <span>{field.label}{field.required ? <b>Required</b> : null}</span>
       {field.type === 'textarea' ? (
         <textarea
-          autoFocus
           id={fieldId}
           onChange={(event) => onChange(event.target.value)}
           required={field.required}
@@ -8760,7 +8751,6 @@ function ActionField({
         />
       ) : field.type === 'select' ? (
         <select
-          autoFocus
           id={fieldId}
           onChange={(event) => onChange(event.target.value)}
           required={field.required}
@@ -8770,7 +8760,6 @@ function ActionField({
         </select>
       ) : (
         <input
-          autoFocus
           id={fieldId}
           onChange={(event) => onChange(field.type === 'number' ? Number(event.target.value) : event.target.value)}
           required={field.required}
