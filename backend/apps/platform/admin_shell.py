@@ -1,6 +1,7 @@
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
-from django.db.models import Count, Q
+from django.db.models import Count, Q, Value
+from django.db.models.functions import Concat
 from django.shortcuts import render
 from django.utils import timezone
 
@@ -22,7 +23,11 @@ from apps.medicines.models import (
 from apps.notifications.models import NotificationOutbox
 from apps.organizations.models import Location
 from apps.patients.models import Patient
-from apps.platform.navigation_access import hq_navigation_access, scoped_dashboard_links
+from apps.platform.navigation_access import (
+    CUSTOMER_DIRECTORY_CAPABILITIES,
+    hq_navigation_access,
+    scoped_dashboard_links,
+)
 from apps.pos_shift.models import RegisterSession
 from apps.practitioners.models import Practitioner
 from apps.prescription.models import ClinicalSubstitution, DispensingLabel, Prescription
@@ -324,14 +329,17 @@ def build_hq_workspace_context(tenant_id, actor=None, business_query=None):
 
     # API callers must supply their actor. Internal assembly callers remain
     # trusted; each sensitive dataset is otherwise independently authorised.
+    effective_capabilities = actor.effective_capabilities(tenant_id=tenant_id) if actor is not None else {"*"}
+
+    def can(capability):
+        return "*" in effective_capabilities or capability in effective_capabilities
+
     def visible(queryset, *capabilities):
-        if actor is None or any(actor.has_capability(cap, tenant_id=tenant_id) for cap in capabilities):
-            return queryset
-        return queryset.none()
+        return queryset if any(can(capability) for capability in capabilities) else queryset.none()
 
     patients = visible(patients, "patients.read")
     practitioners = visible(practitioners, "practitioners.read")
-    customers = visible(customers, "customers.read", "sales.read")
+    customers = visible(customers, *CUSTOMER_DIRECTORY_CAPABILITIES)
     quotations = visible(quotations, "sales.read")
     orders = visible(orders, "sales.read")
     dispatches = visible(dispatches, "sales.read")
@@ -370,6 +378,15 @@ def build_hq_workspace_context(tenant_id, actor=None, business_query=None):
         "generated_at": timezone.now().isoformat(),
         "business_modules": _build_business_modules(tenant_id, actor=actor, query=business_query),
         "people": {
+            "permissions": {
+                "register_patient": can("patients.create"),
+                "view_identifiers": can("patients.identity.view"),
+                "manage_identifiers": can("patients.identity.manage"),
+                "register_practitioner": can("practitioners.write"),
+                "review_practitioner": can("prescribers.verify"),
+                "register_customer": can("customers.write"),
+                "approve_customer": can("customers.approve"),
+            },
             "counts": {
                 "patients": patients.count(),
                 "active_patients": patients.filter(is_active=True).count(),
@@ -770,7 +787,7 @@ def _build_business_modules(tenant_id, actor=None, query=None):
     metadata = {}
     capabilities = {
         "patients": ("patients.read",), "practitioners": ("practitioners.read",),
-        "customers": ("customers.read", "sales.read"), "clinical-products": ("catalogue.read", "catalogue.manage"),
+        "customers": CUSTOMER_DIRECTORY_CAPABILITIES, "clinical-products": ("catalogue.read", "catalogue.manage"),
         "requisitions": ("procurement.read", "procurement.manage"), "purchase-orders": ("procurement.read", "procurement.manage"),
         "goods-receipts": ("procurement.read", "procurement.manage"), "received-batches": ("procurement.read", "procurement.manage"),
         "quotations": ("sales.read", "sales.manage"), "sales-orders": ("sales.read", "sales.manage"),
@@ -784,6 +801,9 @@ def _build_business_modules(tenant_id, actor=None, query=None):
         ):
             source = source.none()
         if key == selected and needle:
+            if key in {"patients", "practitioners"}:
+                source = source.alias(full_name_search=Concat("first_name", Value(" "), "last_name"))
+                fields = (*fields, "full_name_search")
             predicate = Q()
             for field in fields:
                 predicate |= Q(**{f"{field}__icontains": needle})
@@ -903,12 +923,8 @@ def _build_business_modules(tenant_id, actor=None, query=None):
                                         "Licence status",
                                         default=practitioner.licence_status,
                                     ),
-                                    _action_field(
-                                        "controlled_medicine_authority",
-                                        "Controlled medicine authority",
-                                        "checkbox",
-                                        default=practitioner.controlled_medicine_authority,
-                                    ),
+                                    _action_field("verification_note", "Review note", "textarea", required=True),
+                                    _action_field("evidence_reference", "Evidence reference"),
                                 ],
                                 confirm=(
                                     "This decision changes prescribing authority "
@@ -920,7 +936,10 @@ def _build_business_modules(tenant_id, actor=None, query=None):
                         else []
                     ),
                 )
-                for practitioner in queue(practitioners, "practitioners", "-updated_at", "first_name", "last_name", "registration_number", "verification_state")
+                for practitioner in queue(
+                    practitioners, "practitioners", "-updated_at", "first_name", "last_name",
+                    "professional_name", "registration_number", "verification_state",
+                )
             ],
         },
         {
@@ -938,10 +957,16 @@ def _build_business_modules(tenant_id, actor=None, query=None):
                     metrics=[
                         {"label": "Risk", "value": customer.risk_classification},
                         {"label": "Credit", "value": customer.credit_status},
+                        {"label": "Trading name", "value": customer.trading_name},
+                        {"label": "Controlled medicines", "value": "Yes" if customer.controlled_medicine_eligible else "No"},
+                        {"label": "Cold chain", "value": "Yes" if customer.cold_chain_capable else "No"},
                     ],
                     actions=_customer_actions(customer),
                 )
-                for customer in queue(customers, "customers", "-updated_at", "legal_name", "customer_number", "status")
+                for customer in queue(
+                    customers, "customers", "-updated_at", "legal_name", "trading_name",
+                    "customer_number", "status",
+                )
             ],
         },
         {

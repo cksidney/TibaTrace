@@ -5,8 +5,9 @@ Platform identity is explicit; a tenant role containing '*' is not an owner.
 """
 
 OWNER_VIEWS = ("executive", "network", "integration", "platform_owner")
+CUSTOMER_DIRECTORY_CAPABILITIES = ("customers.read", "customers.write", "customers.approve", "sales.read")
 TENANT_VIEWS = {
-    "people": ("patients.read", "practitioners.read", "customers.read", "sales.read", "sales.manage"),
+    "people": ("patients.read", "practitioners.read", *CUSTOMER_DIRECTORY_CAPABILITIES, "sales.manage"),
     "catalogue": ("catalogue.read", "catalogue.manage", "catalogue.activate"),
     "inventory": ("inventory.read", "inventory.manage"),
     "operations": ("procurement.read", "procurement.write", "procurement.approve", "quality.release"),

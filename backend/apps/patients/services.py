@@ -105,18 +105,23 @@ class PatientGovernanceService:
             tenant_id=patient.tenant_id, identifier_type=identifier_type,
             value=value, system=system or identifier_type,
         )
-        identifier = PatientIdentifier.all_objects.create(
-            tenant_id=patient.tenant_id,
-            patient=patient,
-            system=system or identifier_type,
-            identifier_type=identifier_type,
-            **protected_fields,
-            verification_status=verification_status,
-            issuing_authority=issuing_authority,
-            issue_date=issue_date,
-            expiry_date=expiry_date,
-            verified_by=actor if verification_status == "VERIFIED" else None,
-        )
+        try:
+            identifier = PatientIdentifier.all_objects.create(
+                tenant_id=patient.tenant_id,
+                patient=patient,
+                system=system or identifier_type,
+                identifier_type=identifier_type,
+                **protected_fields,
+                verification_status=verification_status,
+                issuing_authority=issuing_authority,
+                issue_date=issue_date,
+                expiry_date=expiry_date,
+                verified_by=actor if verification_status == "VERIFIED" else None,
+            )
+        except ValidationError as exc:
+            if getattr(exc, "code", None) != "duplicate_patient_identifier":
+                raise
+            raise ValidationError({"value": "This identifier is already recorded in this pharmacy workspace."}) from exc
         log_audit(
             tenant_id=patient.tenant_id,
             action="PATIENT_IDENTIFIER_ADDED",

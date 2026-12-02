@@ -227,9 +227,8 @@ class PractitionerRegistrationService:
     ) -> Practitioner:
         """Register a practitioner as UNVERIFIED.
 
-        Idempotent on (tenant, registration_number) where a number is given,
-        matching the partial unique constraint. Practitioners without a
-        registration number are not deduplicated -- two people can share a name.
+        A registration number can be retried for the same name. Without a
+        registration number, two people with the same name remain separate records.
         """
         first_name = str(first_name or "").strip()
         last_name = str(last_name or "").strip()
@@ -255,20 +254,11 @@ class PractitionerRegistrationService:
         if organization is not None and organization.tenant_id != tenant.id:
             raise ValidationError("A practitioner's organisation must belong to their tenant.")
 
-        if registration_number:
-            existing = Practitioner.all_objects.filter(
-                tenant=tenant, registration_number=registration_number
-            ).first()
-            if existing is not None:
-                return existing
-
-        practitioner = Practitioner.all_objects.create(
-            tenant=tenant,
+        details = dict(
             first_name=first_name,
             last_name=last_name,
             professional_name=str(professional_name or "").strip(),
             profession=profession,
-            registration_number=registration_number,
             licensing_body=licensing_body,
             licence_issue_date=licence_issue_date,
             licence_expiry_date=licence_expiry_date,
@@ -283,6 +273,22 @@ class PractitionerRegistrationService:
             status="ACTIVE",
             metadata={"verification_basis": verification_note},
         )
+        if registration_number:
+            practitioner, created = Practitioner.all_objects.get_or_create(
+                tenant=tenant, registration_number=registration_number, defaults=details,
+            )
+            if not created:
+                if (
+                    practitioner.first_name.strip().casefold() != first_name.casefold()
+                    or practitioner.last_name.strip().casefold() != last_name.casefold()
+                ):
+                    raise ValidationError({
+                        "registration_number": "This licence number is already registered to another practitioner.",
+                    })
+                return practitioner
+        else:
+            practitioner = Practitioner.all_objects.create(tenant=tenant, **details)
+
         if registration_number and licensing_body:
             PractitionerLicence.all_objects.create(
                 tenant=tenant,

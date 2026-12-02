@@ -1,6 +1,7 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useLayoutEffect, useId, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { Icon } from './icons.js';
+import type { IconName } from './icons.js';
 
 const openDialogs: HTMLElement[] = [];
 let previousOverflow = '';
@@ -15,20 +16,25 @@ function updateDialogStack() {
 }
 
 /** Shared keyboard and focus behavior for forms launched from a workspace. */
-export function IntakeModal({ title, children, busy = false, className, onClose }: {
+export function IntakeModal({ title, children, busy = false, onClose, className, description, icon, initialFocus = 'field', returnFocusId }: {
   readonly title: string;
   readonly children: ReactNode;
   readonly busy?: boolean;
-  readonly className?: string;
   readonly onClose: () => void;
+  readonly className?: string;
+  readonly description?: string;
+  readonly icon?: IconName;
+  readonly initialFocus?: 'field' | 'heading';
+  readonly returnFocusId?: string;
 }) {
   const titleId = useId();
+  const descriptionId = useId();
   const panel = useRef<HTMLElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
   const saving = useRef(busy);
   saving.current = busy;
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = panel.current;
     if (!dialog) return;
     const previous = document.activeElement as HTMLElement | null;
@@ -38,7 +44,8 @@ export function IntakeModal({ title, children, busy = false, className, onClose 
     const controls = () => Array.from(dialog.querySelectorAll<HTMLElement>(
       'input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), a[href], [tabindex="0"]',
     )).filter((element) => !element.matches(':disabled') && !element.closest('[hidden]') && element.closest('[role="dialog"]') === dialog);
-    (controls().find((element) => element.matches('input, select, textarea')) ?? dialog).focus();
+    const firstField = initialFocus === 'field' && controls().find((element) => element.matches('input:not([type="hidden"]), select, textarea'));
+    (firstField || panel.current)?.focus({ preventScroll: true });
     updateDialogStack();
     const keydown = (event: KeyboardEvent) => {
       if (openDialogs.at(-1) !== dialog) return;
@@ -52,7 +59,7 @@ export function IntakeModal({ title, children, busy = false, className, onClose 
         const first = items[0];
         const last = items[items.length - 1];
         if (!first || !last) { event.preventDefault(); panel.current?.focus(); }
-        else if (event.shiftKey && (document.activeElement === first || !panel.current?.contains(document.activeElement))) {
+        else if (event.shiftKey && (document.activeElement === first || document.activeElement === panel.current || !panel.current?.contains(document.activeElement))) {
           event.preventDefault(); last.focus();
         } else if (!event.shiftKey && (document.activeElement === last || !panel.current?.contains(document.activeElement))) {
           event.preventDefault(); first.focus();
@@ -68,16 +75,23 @@ export function IntakeModal({ title, children, busy = false, className, onClose 
       const active = openDialogs.at(-1);
       if (!active) document.body.style.overflow = previousOverflow;
       if (wasActive) {
-        if (previous?.isConnected && (!active || active.contains(previous))) previous.focus();
-        else active?.focus();
+        if (previous?.isConnected && previous !== document.body && (!active || active.contains(previous))) {
+          previous.focus({ preventScroll: true });
+        } else {
+          (active ?? (returnFocusId ? document.getElementById(returnFocusId) : null))?.focus({ preventScroll: true });
+        }
       }
     };
-  }, []);
+  }, [initialFocus, returnFocusId]);
   return <div className="business-dialog-backdrop" role="presentation" onMouseDown={(event) => {
     if (event.target === event.currentTarget && !busy) onClose();
   }}>
-    <section ref={panel} role="dialog" aria-modal="true" aria-labelledby={titleId} aria-busy={busy} className={`business-dialog intake-modal${className ? ` ${className}` : ''}`} tabIndex={-1}>
-      <header><h2 id={titleId}>{title}</h2><button aria-label={`Close ${title}`} type="button" disabled={busy} onClick={onClose}><Icon name="close" /></button></header>
+    <section ref={panel} role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={description ? descriptionId : undefined} aria-busy={busy} className={className ? `business-dialog intake-modal ${className}` : 'business-dialog intake-modal'} tabIndex={-1}>
+      <header>
+        {icon ? <span className="intake-modal-icon"><Icon name={icon} /></span> : null}
+        {icon || description ? <div><h2 id={titleId}>{title}</h2>{description ? <p id={descriptionId}>{description}</p> : null}</div> : <h2 id={titleId}>{title}</h2>}
+        <button aria-label={`Close ${title}`} type="button" disabled={busy} onClick={onClose}><Icon name="close" /></button>
+      </header>
       {children}
     </section>
   </div>;

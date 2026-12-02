@@ -2,6 +2,7 @@
 import pytest
 from rest_framework.test import APIClient
 
+from apps.customers.models import Customer
 from apps.identity.models import AttributePolicy, Role, User, UserRole
 from apps.platform.navigation_access import OWNER_VIEWS, TENANT_VIEWS, hq_navigation_access
 from apps.tenancy.models import Tenant
@@ -107,6 +108,28 @@ def test_practitioner_access_does_not_imply_recall_permission(actor):
     assert "people" in allowed
     assert "regulatory" not in allowed
     assert actor[4].get("/api/nif/recalls/impacts/").status_code == 403
+
+
+def test_customer_approver_can_use_the_hq_directory_without_customer_write(actor):
+    tenant, _, _, _, client = actor
+    grant(actor, ["customers.approve"])
+    customer = Customer.all_objects.create(
+        tenant=tenant,
+        customer_number="CUST-REVIEW",
+        legal_name="Review Clinic",
+        customer_type=Customer.CustomerType.CLINIC,
+        status=Customer.Status.UNDER_REVIEW,
+    )
+
+    assert "people" in client.get("/api/hq/overview/").json()["allowed_views"]
+    workspace = client.get("/api/hq/workspace/", {"business_module": "customers", "business_q": "Review Clinic"}).json()
+    customers = next(module for module in workspace["business_modules"] if module["key"] == "customers")
+    assert [record["id"] for record in customers["records"]] == [str(customer.id)]
+    assert workspace["people"]["permissions"]["approve_customer"]
+    assert not workspace["people"]["permissions"]["register_customer"]
+    approval = client.post(f"/api/customers/customers/{customer.id}/approve/", {"reason": "Verified documents"}, format="json")
+    assert approval.status_code == 200
+    assert approval.json()["status"] == "approved"
 
 
 @pytest.mark.parametrize("flag", ["is_platform_admin", "is_superuser"])

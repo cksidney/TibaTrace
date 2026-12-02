@@ -66,7 +66,9 @@ def test_platform_admin_can_load_all_hq_workspace_domains(client):
         tenant=tenant,
         customer_number="HQ-CUS-001",
         legal_name="HQ Demo Pharmacy",
+        trading_name="High Street Chemist",
         customer_type=Customer.CustomerType.PHARMACY,
+        cold_chain_capable=True,
     )
     user = get_user_model().objects.create_superuser(
         username="hq-workspace-admin",
@@ -81,6 +83,7 @@ def test_platform_admin_can_load_all_hq_workspace_domains(client):
     body = response.json()
     assert body["people"]["counts"]["patients"] == 1
     assert body["people"]["patients"][0]["full_name"] == "Amina Kamau"
+    assert body["people"]["permissions"]["view_identifiers"] is True
     assert body["catalogue"]["counts"]["skus"] == 0
     assert body["commerce"]["counts"]["orders"] == 0
     assert body["governance"]["counts"]["domain_events"] == 1
@@ -96,6 +99,18 @@ def test_platform_admin_can_load_all_hq_workspace_domains(client):
     assert customer_item["id"] == str(customer.id)
     assert customer_item["tenant_id"] == str(tenant.id)
     assert customer_item["actions"][0]["key"] == "begin-customer-review"
+    metrics = {item["label"]: item["value"] for item in customer_item["metrics"]}
+    assert metrics["Trading name"] == "High Street Chemist"
+    assert metrics["Cold chain"] == "Yes"
+
+    for key, search, expected in (
+        ("patients", "Amina Kamau", "Amina Kamau"),
+        ("customers", "High Street", "HQ Demo Pharmacy"),
+    ):
+        results = client.get("/api/hq/workspace/", {"business_module": key, "business_q": search}).json()
+        directory = next(module for module in results["business_modules"] if module["key"] == key)
+        assert directory["count"] == 1
+        assert directory["records"][0]["title"] == expected
 
 
 @pytest.mark.django_db
@@ -129,6 +144,7 @@ def test_tenant_operator_hq_workspace_is_tenant_scoped(client):
     # A tenant identity alone does not confer patient-read authority.
     assert body["people"]["counts"]["patients"] == 0
     assert body["people"]["patients"] == []
+    assert body["people"]["permissions"]["view_identifiers"] is False
     from apps.identity.models import Role, UserRole
 
     role = Role.all_objects.create(tenant=tenant_a, code="PATIENT_READER", name="Patient reader", capabilities=["patients.read"])

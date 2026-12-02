@@ -453,6 +453,15 @@ export interface HQWorkspaceData {
   readonly business_modules: readonly HQBusinessModule[];
   readonly generated_at: string;
   readonly people: {
+    readonly permissions?: {
+      readonly register_patient: boolean;
+      readonly view_identifiers: boolean;
+      readonly manage_identifiers: boolean;
+      readonly register_practitioner: boolean;
+      readonly review_practitioner: boolean;
+      readonly register_customer: boolean;
+      readonly approve_customer: boolean;
+    };
     readonly counts: {
       readonly active_customers: number;
       readonly active_patients: number;
@@ -557,10 +566,10 @@ export async function loadHQOverview(signal?: AbortSignal): Promise<HQOverview> 
   return (await response.json()) as HQOverview;
 }
 
-export async function loadHQWorkspace(signal?: AbortSignal, business?: { readonly module: string; readonly q: string; readonly page: number; readonly pageSize?: number | undefined }): Promise<HQWorkspaceData> {
+export async function loadHQWorkspace(signal?: AbortSignal, business?: { readonly module: string; readonly q: string; readonly page: number; readonly pageSize?: number | undefined }, tenantId = activeTenantContext): Promise<HQWorkspaceData> {
   const request: RequestInit = {
     credentials: 'include',
-    headers: { Accept: 'application/json', ...tenantHeaders() },
+    headers: { Accept: 'application/json', ...(tenantId ? { 'X-Tenant-ID': tenantId } : {}) },
   };
   if (signal) request.signal = signal;
 
@@ -1684,22 +1693,26 @@ export const verifyPractitioner = (
   id: string,
   input: PractitionerVerificationInput,
   csrfToken: string,
+  tenantId = '',
 ) => mutateJson<HQPractitioner>(
   `/api/practitioners/${encodeURIComponent(id)}/verify/`,
   'POST',
   input,
   csrfToken,
+  tenantId,
 );
 
 export const setPractitionerControlledAuthority = (
   id: string,
   input: { readonly action: 'GRANT' | 'REVOKE'; readonly reason: string; readonly evidence_reference?: string },
   csrfToken: string,
+  tenantId = '',
 ) => mutateJson<HQPractitioner>(
   `/api/practitioners/${encodeURIComponent(id)}/controlled-authority/`,
   'POST',
   input,
   csrfToken,
+  tenantId,
 );
 
 export interface TenantItem {

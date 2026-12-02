@@ -192,12 +192,18 @@ class PatientIdentifier(TenantConsistencyMixin, TimestampedModel):
         if duplicates.filter(
             Q(value_hash__in=[*versions.values(), *historical]) | Q(value=self.value) & ~Q(value="")
         ).exists():
-            raise ValidationError("This patient identifier is already registered in the tenant.")
+            raise ValidationError(
+                "This patient identifier is already registered in the tenant.",
+                code="duplicate_patient_identifier",
+            )
         for old in duplicates.filter(lookup_key_id=""):
             old_value = protector.verified_plaintext(old)
             matches = old_value == plaintext if self.identifier_type in SYSTEM_SCOPED_TYPES else protector.normalize(old_value) == protector.normalize(plaintext)
             if matches:
-                raise ValidationError("This patient identifier is already registered in the tenant.")
+                raise ValidationError(
+                    "This patient identifier is already registered in the tenant.",
+                    code="duplicate_patient_identifier",
+                )
         crypto_fields = ("value", "protected_value", "value_hash", "lookup_key_id", "last_four")
         if self.value or not self.protected_value or not self.value_hash:
             for field, value in protector.storage_fields(tenant_id=self.tenant_id, identifier_type=self.identifier_type, value=plaintext, system=self.system).items():
