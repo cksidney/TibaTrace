@@ -2,7 +2,7 @@ FROM python:3.11-alpine@sha256:d9368b3a5ac59afea7b5d4f2e2aea0941dbf9fdee9c369c5b
 
 # Alpine's stable repository rolls forward patched package revisions and removes
 # superseded pins. Upgrade the runtime libraries that the protected image scan checks.
-RUN apk add --no-cache --upgrade krb5-libs musl-utils zlib \
+RUN apk add --no-cache --upgrade busybox busybox-binsh krb5-libs musl-utils ssl_client zlib \
     && python -m pip install --no-cache-dir --upgrade pip==26.2.1 setuptools==83.0.0 wheel==0.46.3
 
 FROM base AS builder
