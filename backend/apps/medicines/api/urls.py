@@ -16,6 +16,7 @@ from apps.medicines.api.onboarding import (
     OpeningStockFileRelease,
     OpeningStockFileTemplate,
     StarterItemCatalogueDownload,
+    TenantItemCatalogueDownload,
 )
 from apps.medicines.api.views import (
     ActiveSubstanceViewSet,
@@ -70,6 +71,7 @@ urlpatterns = [
     path("initial-setup/add/", LegacyItemAdd.as_view(), name="legacy-item-add"),
     path("initial-setup/import/", LegacyItemUpload.as_view(), name="legacy-item-upload"),
     path("initial-setup/starter-item-template/", StarterItemCatalogueDownload.as_view(), name="starter-item-catalogue-download"),
+    path("initial-setup/item-list/", TenantItemCatalogueDownload.as_view(), name="tenant-item-catalogue-download"),
     path("initial-setup/stocktake-template/", LegacyOpeningStocktakeTemplate.as_view(), name="legacy-opening-stocktake-template"),
     path("initial-setup/<uuid:pk>/review/", LegacyItemReview.as_view(), name="legacy-item-review"),
     path("initial-setup/<uuid:pk>/display-name/", LegacyItemRename.as_view(), name="legacy-item-rename"),

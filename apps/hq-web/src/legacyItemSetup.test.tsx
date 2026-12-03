@@ -23,6 +23,28 @@ beforeEach(() => {
 });
 afterEach(() => { act(() => root.unmount()); container.remove(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
+it('opens the item catalogue in workbook order and keeps stock and prices in their workflow', async () => {
+  const headings = ['#', 'Item No.', 'Item Description', 'Bar Code', 'Group Name', 'Preferred Vendor',
+    'Supplier Name', 'Sub Category1', 'Sub Category2', 'Sub Category3', 'Brand', 'Formulation', 'Active Ingredient',
+    'Controlled Products', 'Long Term Products', 'Purchase Category', 'Purchasing UoM', 'Pack Size', 'Sales UoM',
+    'National Drug eTCD ID', 'PPB Registration Number'];
+  const cells = ['1', '0001', 'Example tablets', '000000123456', 'Pharma', 'V-03', 'Example Vendor',
+    'Group 1', 'Group 2', 'Group 3', 'Example', 'Tablet', 'Ingredient', 'No', 'Yes', 'Local', 'Box',
+    '20', 'Strip', 'PH-101', 'REG-001'];
+  const item = { ...page.results[0]!, catalogue_cells: cells,
+    review: { counted_quantity: '7', confirmed_cost: '15', confirmed_price: '20' } };
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ...page, catalogue_headings: headings, results: [item] })));
+  await act(async () => root.render(<LegacyItemSetup compact csrfToken="csrf-test" tenantId="tenant-a" />));
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  const table = container.querySelector('table')!;
+  expect(Array.from(table.querySelectorAll('th'), (cell) => cell.textContent)).toEqual(headings);
+  expect(Array.from(table.querySelectorAll('td'), (cell) => cell.textContent)).toEqual(cells);
+  act(() => Array.from(container.querySelectorAll('button')).find((button) => button.textContent === 'Opening stock')!.click());
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  expect(container.querySelector('table')?.getAttribute('aria-label')).toBe('Opening stock items');
+  expect(container.querySelector('table')?.textContent).toContain('15 / 20');
+});
+
 it('shows a background catalogue suggestion and waits for the reviewer to save it', async () => {
   const item = { ...page.results[0]!, national_candidates: [{ code: 'ET-500', brand_name: 'Example',
     generic_name: 'Paracetamol', dosage_form: 'Tablet', strength: '500 mg', manufacturer_name: 'Example maker' }],

@@ -798,6 +798,7 @@ export interface LegacySetupReview {
 }
 
 export interface LegacySetupItem {
+  readonly catalogue_cells?: readonly string[];
   readonly count_confirmation?: {
     readonly counted_on: string;
     readonly confirmed_at: string;
@@ -849,6 +850,7 @@ export interface LegacySetupItem {
 }
 
 export interface LegacySetupPage {
+  readonly catalogue_headings?: readonly string[];
   readonly summary: { readonly total: number; readonly positive_stock: number; readonly negative_stock: number; readonly details_complete: number; readonly excluded: number };
   readonly count: number;
   readonly page: number;
@@ -943,6 +945,14 @@ export async function downloadStarterItemCatalogue(tenantId = ''): Promise<void>
   await downloadItemSetupCsv(
     '/api/medicines/initial-setup/starter-item-template/', tenantId,
     'tibatrace-starter-items-v1.csv', 'The starter item list could not be downloaded.',
+  );
+}
+
+export async function downloadTenantItemCatalogue(tenantId: string, source: 'tenant' | 'blank'): Promise<void> {
+  await downloadItemSetupCsv(
+    `/api/medicines/initial-setup/item-list/?source=${source}`,
+    tenantId, source === 'blank' ? 'tibatrace-universal-items-template.csv' : 'tibatrace-item-list.csv',
+    'The item list could not be downloaded.',
   );
 }
 

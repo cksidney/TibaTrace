@@ -3,7 +3,7 @@ import { ListPagination } from './SearchableList.js';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { WORKSPACE_PAGE_SIZE, addTenantSetupItem, confirmPreviousOpeningCount, downloadOpeningStocktakeTemplate, downloadStarterItemCatalogue, loadGovernmentCatalogue, loadInventoryLocations, loadLegacySetup, saveLegacySetupDisplayName, saveLegacySetupReview, setTenantItemCatalogueLock } from './api.js';
+import { WORKSPACE_PAGE_SIZE, addTenantSetupItem, confirmPreviousOpeningCount, downloadOpeningStocktakeTemplate, downloadStarterItemCatalogue, downloadTenantItemCatalogue, loadGovernmentCatalogue, loadInventoryLocations, loadLegacySetup, saveLegacySetupDisplayName, saveLegacySetupReview, setTenantItemCatalogueLock } from './api.js';
 import type { GovernmentCatalogueMedicine } from './api.js';
 import type { LegacySetupItem, LegacySetupPage, LegacySetupReview } from './api.js';
 import './legacyItemSetup.css';
@@ -24,6 +24,7 @@ export function LegacyItemSetup({ csrfToken, tenantId = '', catalogueRevision = 
   readonly onCreateMedicineSku?: (item: LegacySetupItem) => void;
 }) {
   const [data, setData] = useState<LegacySetupPage | null>(null);
+  const [view, setView] = useState<'items' | 'opening'>(compact ? 'items' : 'opening');
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [stock, setStock] = useState('');
@@ -42,10 +43,13 @@ export function LegacyItemSetup({ csrfToken, tenantId = '', catalogueRevision = 
   const [importId, setImportId] = useState('');
   const [downloading, setDownloading] = useState(false);
   const [downloadingStarter, setDownloadingStarter] = useState(false);
+  const [downloadingItems, setDownloadingItems] = useState(false);
   const [catalogueAction, setCatalogueAction] = useState<'lock' | 'unlock' | null>(null);
   const [catalogueReason, setCatalogueReason] = useState('');
   const [catalogueBusy, setCatalogueBusy] = useState(false);
   const listContent = useRef<HTMLDivElement>(null);
+  const catalogue = view === 'items';
+  const effectiveSort = sort || (catalogue ? 'item_code' : '');
 
   useEffect(() => {
     if (selected) {
@@ -60,14 +64,14 @@ export function LegacyItemSetup({ csrfToken, tenantId = '', catalogueRevision = 
     setLoading(true);
     setError('');
     const timer = window.setTimeout(() => {
-      loadLegacySetup(query, stock, page, controller.signal, tenantId, compact ? WORKSPACE_PAGE_SIZE : undefined, sort).then((value) => {
+      loadLegacySetup(query, stock, page, controller.signal, tenantId, compact ? WORKSPACE_PAGE_SIZE : undefined, effectiveSort).then((value) => {
         if (!controller.signal.aborted) setData(value);
       }).catch((err: unknown) => {
         if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'Could not load initial setup.');
       }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     }, 200);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [query, stock, sort, page, refresh, tenantId, catalogueRevision, compact]);
+  }, [query, stock, effectiveSort, page, refresh, tenantId, catalogueRevision, compact]);
 
   const downloadStocktake = async () => {
     if (downloading) return;
@@ -83,6 +87,13 @@ export function LegacyItemSetup({ csrfToken, tenantId = '', catalogueRevision = 
     try { await downloadStarterItemCatalogue(tenantId); }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not download the starter item list.'); }
     finally { setDownloadingStarter(false); }
+  };
+
+  const downloadItems = async () => {
+    setDownloadingItems(true); setError('');
+    try { await downloadTenantItemCatalogue(tenantId, 'tenant'); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not download the tenant item list.'); }
+    finally { setDownloadingItems(false); }
   };
 
   const changeCatalogueLock = async (event: FormEvent) => {
@@ -131,15 +142,25 @@ export function LegacyItemSetup({ csrfToken, tenantId = '', catalogueRevision = 
     setPage(next);
     if (compact && listContent.current) listContent.current.scrollTop = 0;
   };
+  const changeView = (next: 'items' | 'opening') => {
+    setView(next);
+    setStock('');
+    setSort('');
+    changePage(1);
+  };
 
   return <article className={setupClassName} id="catalogue-initial-setup">
-    <div className="legacy-setup-content" ref={listContent} tabIndex={compact ? 0 : undefined} role={compact ? 'region' : undefined} aria-label={compact ? 'Opening stock catalogue' : undefined}>
+    <div className="legacy-setup-content" ref={listContent} tabIndex={compact ? 0 : undefined} role={compact ? 'region' : undefined} aria-label={compact ? 'Items and opening stock' : undefined}>
     <header className="legacy-heading">{!compact && <div><h2>Items &amp; opening stock</h2></div>}
+      <nav className="segmented legacy-list-view" aria-label="Item list view">
+        <button type="button" className={catalogue ? 'segmented-option is-active' : 'segmented-option'} aria-pressed={catalogue} onClick={() => changeView('items')}>Item catalogue</button>
+        <button type="button" className={catalogue ? 'segmented-option' : 'segmented-option is-active'} aria-pressed={!catalogue} onClick={() => changeView('opening')}>Opening stock</button>
+      </nav>
       <div className="legacy-heading-actions">
         <button className="primary-button" type="button" disabled={!data?.can_edit || loading || catalogueLocked} onClick={() => setAddOpen(true)}>Add item</button>
-        {data?.can_stage_opening_file && <button className="secondary-button" type="button" disabled={loading}
+        {!catalogue && data?.can_stage_opening_file && <button className="secondary-button" type="button" disabled={loading}
           onClick={() => setOpeningFileMode('upload')}>Upload opening stock</button>}
-        {data?.can_release_opening_file && <button className="secondary-button" type="button" disabled={loading}
+        {!catalogue && data?.can_release_opening_file && <button className="secondary-button" type="button" disabled={loading}
           onClick={() => setOpeningFileMode('release')}>Release opening stock</button>}
         <button className="secondary-button" type="button" disabled={!data?.can_edit || downloadingStarter || loading}
           onClick={() => void downloadStarter()}>{downloadingStarter ? 'Preparing list…' : 'Download starter item list'}</button>
@@ -149,15 +170,33 @@ export function LegacyItemSetup({ csrfToken, tenantId = '', catalogueRevision = 
         </button> : null}
         <button className="secondary-button" type="button" disabled={!data?.can_edit || loading || catalogueLocked} onClick={() => setUploadOpen(true)}>Upload item list</button>
       </div></header>
-    {compact ? <details className="compact-opening-tools"><summary>Opening stock progress and count sheets</summary>{overviewTools}</details> : overviewTools}
-    {data && data.summary.total > 0 ? <div className="legacy-tools"><label>Find an item<input type="search" value={query} placeholder="Name, SKU or legacy code" onChange={(e) => { setQuery(e.target.value); setPage(1); }} /></label>
-      <label>Source balance<select value={stock} onChange={(e) => { setStock(e.target.value); setPage(1); }}><option value="">All items</option><option value="positive">Positive balances</option><option value="negative">Negative balances</option></select></label>
-      <label>Sort by<select value={sort} onChange={(e) => { setSort(e.target.value); setPage(1); }}><option value="">Source balance</option><option value="recent">Recently updated</option></select></label>
-      <button type="button" className="secondary-button" disabled={loading} onClick={() => setRefresh((r) => r + 1)}>Refresh</button></div>
+    {!catalogue && (compact ? <details className="compact-opening-tools"><summary>Opening stock progress and count sheets</summary>{overviewTools}</details> : overviewTools)}
+    {data && data.summary.total > 0 ? <div className="legacy-tools"><label>Find an item<input type="search" value={query} placeholder={catalogue ? 'Name, item code, barcode, eTCD or PPB' : 'Name, SKU or legacy code'} onChange={(e) => { setQuery(e.target.value); setPage(1); }} /></label>
+      {!catalogue && <label>Source balance<select value={stock} onChange={(e) => { setStock(e.target.value); setPage(1); }}><option value="">All items</option><option value="positive">Positive balances</option><option value="negative">Negative balances</option></select></label>}
+      <label>Sort by<select value={sort} onChange={(e) => { setSort(e.target.value); setPage(1); }}><option value="">{catalogue ? 'Item No.' : 'Source balance'}</option><option value="recent">Recently updated</option></select></label>
+      {catalogue ? <button type="button" className="secondary-button" disabled={downloadingItems || loading} onClick={() => void downloadItems()}><Icon name="docs" /> {downloadingItems ? 'Preparing list…' : 'Download item list'}</button>
+        : <button type="button" className="secondary-button" disabled={loading} onClick={() => setRefresh((r) => r + 1)}>Refresh</button>}</div>
       : data ? <p className="item-onboarding-empty">No items to review yet.</p> : null}
     {error && <p role="alert" className="legacy-error">{error}</p>}{notice && <p role="status" className="legacy-notice">{notice}</p>}
     {!data?.can_edit && data && <p className="legacy-explainer">Read-only. A tenant administrator with inventory management access can complete these details.</p>}
-    {data && data.summary.total > 0 && (data.results.length ? <table className="legacy-setup-table" role="table" aria-label="Opening stock items" aria-busy={loading}>
+    {catalogue && !!data?.results.length && data.catalogue_headings && <p className="tenant-item-list-hint">
+      Scroll across for all {data.catalogue_headings.length} columns. Imported barcodes and medicine identifiers are reviewed during setup.
+    </p>}
+    {data && data.summary.total > 0 && (data.results.length ? catalogue && data.catalogue_headings ? (
+      <div className="table-scroll tenant-item-list-scroll" tabIndex={0} role="region" aria-label="Item catalogue columns">
+        <table className="tenant-item-list" aria-label="Tenant item catalogue" aria-busy={loading}>
+          <thead><tr>{data.catalogue_headings.map((column) => <th key={column} scope="col">{column}</th>)}</tr></thead>
+          <tbody>{data.results.map((item) => <tr key={item.id}>
+            {data.catalogue_headings?.map((column, index) => {
+              const value = item.catalogue_cells?.[index] || '—';
+              return <td key={column}>{column === 'Item Description' && data.can_edit && !item.completion?.phase
+                ? <button type="button" className="tenant-item-name-link" disabled={loading} onClick={() => { setSelected(item); setNotice(''); }}>{value}</button>
+                : value}</td>;
+            })}
+          </tr>)}</tbody>
+        </table>
+      </div>
+    ) : <table className="legacy-setup-table" role="table" aria-label="Opening stock items" aria-busy={loading}>
       <thead role="rowgroup"><tr role="row">{setupColumns.map((column) => <th key={column} role="columnheader" scope="col">{column}</th>)}</tr></thead>
       <tbody role="rowgroup">
       {data.results.map((item) => <tr key={item.id} role="row"><td role="cell" className="legacy-setup-name"><strong>{item.display_name ?? item.source_name}</strong>
@@ -187,7 +226,7 @@ export function LegacyItemSetup({ csrfToken, tenantId = '', catalogueRevision = 
       </tbody>
     </table> : <p role="status">{loading ? 'Loading items…' : 'No items match this search.'}</p>)}
     </div>
-    {data && data.summary.total > 0 && <nav className="legacy-pagination" aria-label="Opening stock pages">
+    {data && data.summary.total > 0 && <nav className="legacy-pagination" aria-label={catalogue ? 'Item catalogue pages' : 'Opening stock pages'}>
       <span aria-live="polite">{data.count} matching items · Page {data.page} of {data.pages}{loading ? ' · Loading…' : ''}</span>
       <div><button type="button" className="secondary-button" disabled={loading || data.page <= 1} onClick={() => changePage(data.page - 1)}>Previous</button> <button type="button" className="secondary-button" disabled={loading || data.page >= data.pages} onClick={() => changePage(data.page + 1)}>Next</button></div>
     </nav>}
@@ -395,7 +434,8 @@ function ItemDetails({ item, csrfToken, tenantId, onCancel, onRenamed, onSaved }
       && sourceBarcode.trim().toLowerCase() === sourceCode.trim().toLowerCase() ? '' : sourceBarcode;
     const existing = source ? { item_kind: source.item_kind ?? '', sales_unit: item.source_uom,
       pack_description: source.pack_description ?? '', tax_category: source.tax_category ?? '',
-      barcode: confirmedBarcodeCandidate, master_catalogue_code: source.master_catalogue_code ?? '', ...item.review } : item.review;
+      barcode: confirmedBarcodeCandidate, master_catalogue_code: source.master_catalogue_code ?? '',
+      ppb_registration_number: source.ppb_registration_number ?? '', ...item.review } : item.review;
     return { ...existing,
       ...(existing.counted_quantity != null ? { counted_quantity: formatStockQuantity(existing.counted_quantity) } : {}),
       ...(existing.batches ? { batches: existing.batches.map((batch) => ({ ...batch, quantity: formatStockQuantity(batch.quantity) })) } : {}),

@@ -7,7 +7,7 @@ from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db.models import Count, Q
-from django.http import FileResponse, HttpResponse
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.text import slugify
@@ -22,6 +22,7 @@ from rest_framework.views import APIView
 
 from apps.core.tenant_context import get_current_tenant_id
 from apps.medicines.item_catalogue_control import catalogue_lock_state, set_catalogue_lock
+from apps.medicines.item_list import ITEM_LIST_COLUMNS, item_list_cells, item_list_csv, item_list_values
 from apps.medicines.national_matching import candidate_cache_key
 from apps.medicines.onboarding import (
     StaleSetupReview,
@@ -44,6 +45,8 @@ from apps.medicines.opening_count_confirmation import (
 from apps.tenancy.models import Tenant
 
 STARTER_ITEM_CATALOGUE = Path(__file__).resolve().parents[1] / "data" / "tibatrace-starter-items-v1.csv"
+DISCARDED_ITEM_FILTER = ~Q(review__has_key="discarded") | Q(review__discarded=False)
+ITEM_LIST_CAPABILITIES = ("inventory.manage", "pricing.manage", "catalogue.manage")
 logger = logging.getLogger(__name__)
 
 
@@ -99,6 +102,7 @@ def serialise(item, assigned_sku_code=None, count_evidence=None):
             "source_cost":str(item.source_cost), "source_price":str(item.source_price),
             "source_quantity":str(item.source_quantity), "source_product":item.source_product,
             "source_stock":item.source_stock, "source_issues":item.source_issues,
+            "catalogue_cells":item_list_cells(item),
             "review":item.review, "status":setup_status(item, previous_count=previous),
             "missing_details":missing_details(item, previous_count=previous),
             "count_confirmation": {key: previous[key] for key in ("branch_id", "branch", "counted_on", "confirmed_at")} if previous else None,
@@ -121,13 +125,12 @@ class SetupScope(APIView):
 class LegacyItemList(SetupScope):
     def get(self, request):
         tenant_id = self.tenant_id(request)
-        if not any(request.user.has_capability(cap, tenant_id=tenant_id)
-                   for cap in ("inventory.manage", "pricing.manage", "catalogue.manage")):
+        if not any(request.user.has_capability(cap, tenant_id=tenant_id) for cap in ITEM_LIST_CAPABILITIES):
             return Response({"detail": "Catalogue setup authority is required."}, status=403)
         qs = self.scoped(request)
         count_evidence = opening_count_evidence(Tenant.objects.filter(pk=tenant_id).first() if tenant_id else None)
         if request.query_params.get("include_discarded") != "true":
-            qs = qs.filter(~Q(review__has_key="discarded") | Q(review__discarded=False))
+            qs = qs.filter(DISCARDED_ITEM_FILTER)
         summary = qs.aggregate(
             total=Count("pk"),
             positive_stock=Count("pk", filter=Q(source_quantity__gt=0)),
@@ -144,13 +147,21 @@ class LegacyItemList(SetupScope):
             matching_codes = [item_id for item_id, sku in assigned_setup_skus(tenant_id).items()
                               if query.casefold() in sku.casefold()]
             qs = qs.filter(Q(source_name__icontains=query) | Q(review__display_name__icontains=query)
-                           | Q(legacy_code__icontains=query) | Q(proposed_sku_code__icontains=query) | Q(pk__in=matching_codes))
+                           | Q(legacy_code__icontains=query) | Q(proposed_sku_code__icontains=query) | Q(pk__in=matching_codes)
+                           | Q(review__barcode__icontains=query) | Q(source_product__upload_canonical__barcode__icontains=query)
+                           | Q(**{"source_product__raw___source_columns__Workbook barcode as supplied__icontains": query})
+                           | Q(review__master_catalogue_code__icontains=query) | Q(review__ppb_registration_number__icontains=query)
+                           | Q(source_product__upload_canonical__master_catalogue_code__icontains=query)
+                           | Q(source_product__upload_canonical__ppb_registration_number__icontains=query)
+                           | Q(source_product__upload_canonical__brand__icontains=query)
+                           | Q(source_product__upload_canonical__active_ingredient__icontains=query))
         if request.query_params.get("stock") == "positive":
             qs = qs.filter(source_quantity__gt=0)
         elif request.query_params.get("stock") == "negative":
             qs = qs.filter(source_quantity__lt=0)
-        # Keep the source balance order unless an operator is reviewing recent edits.
-        ordering = "-updated_at" if request.query_params.get("sort") == "recent" else "-source_quantity"
+        ordering = {"recent": "-updated_at", "item_code": "legacy_code"}.get(
+            request.query_params.get("sort"), "-source_quantity"
+        )
         qs = qs.order_by(ordering, "source_row", "pk")
         try:
             size = max(1, min(25, int(request.query_params.get("page_size", 25))))
@@ -166,7 +177,8 @@ class LegacyItemList(SetupScope):
             logger.warning("National catalogue suggestions cache is unavailable.")
             candidates = {}
         imports = LegacyCatalogueImport.all_objects.filter(tenant_id=self.tenant_id(request)).annotate(item_count=Count("items", filter=~Q(items__review__discarded=True) | ~Q(items__review__has_key="discarded"))).filter(item_count__gt=0).order_by("-created_at", "id")
-        return Response({"summary":summary, "count":page.paginator.count, "page":page.number,
+        return Response({"catalogue_headings": list(ITEM_LIST_COLUMNS.values()),
+                         "summary":summary, "count":page.paginator.count, "page":page.number,
                          "pages":page.paginator.num_pages, "can_edit":bool(self.tenant_id(request) and
                           request.user.has_capability("inventory.manage", tenant_id=self.tenant_id(request))),
                          "can_lock_catalogue":bool(self.tenant_id(request) and
@@ -268,10 +280,31 @@ class StarterItemCatalogueDownload(CsvSetupDownload):
         if tenant_id is None:
             return Response({"detail": "Select a tenant workspace before downloading the starter item list."}, status=403)
         assert_setup_access(request.user, tenant_id)
-        response = FileResponse(STARTER_ITEM_CATALOGUE.open("rb"), as_attachment=True,
-                                content_type="text/csv; charset=utf-8")
-        response["Cache-Control"] = "private, no-store"
-        return response
+        with STARTER_ITEM_CATALOGUE.open(encoding="utf-8-sig", newline="") as source:
+            rows = ({**row, "source_number": number} for number, row in enumerate(csv.DictReader(source), 1))
+            return item_list_response(item_list_csv(rows), "tibatrace-starter-items-v1.csv")
+
+
+def item_list_response(content, filename):
+    response = HttpResponse(content, content_type="text/csv; charset=utf-8")
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    response["Cache-Control"] = "private, no-store"
+    return response
+
+
+class TenantItemCatalogueDownload(CsvSetupDownload):
+    @extend_schema(responses={(200, "text/csv"): OpenApiTypes.BINARY})
+    def get(self, request):
+        tenant_id = self.tenant_id(request)
+        if not tenant_id or not any(
+                request.user.has_capability(cap, tenant_id=tenant_id) for cap in ITEM_LIST_CAPABILITIES):
+            return Response({"detail": "Catalogue setup authority in a tenant workspace is required."}, status=403)
+        if request.query_params.get("source") == "blank":
+            return item_list_response(item_list_csv(), "tibatrace-universal-items-template.csv")
+        tenant = get_object_or_404(Tenant, pk=tenant_id)
+        items = self.scoped(request).filter(DISCARDED_ITEM_FILTER).order_by("legacy_code", "source_row", "pk")
+        return item_list_response(item_list_csv(map(item_list_values, items.iterator())),
+                                  f"tibatrace-item-list-{slugify(tenant.slug) or 'tenant'}.csv")
 
 
 class LegacyOpeningStocktakeTemplate(CsvSetupDownload):

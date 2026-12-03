@@ -30,6 +30,56 @@ from apps.workflows.models import DomainEvent
 URL = "/api/medicines/initial-setup/opening-file/"
 
 
+def test_item_master_columns_are_consistent_across_list_template_and_download(client, world):
+    tenant, operator = world["tenant"], world["operator"]
+    client.force_login(operator)
+    root = "/api/medicines/initial-setup/"
+    headings = [
+        "#", "Item No.", "Item Description", "Bar Code", "Group Name", "Preferred Vendor",
+        "Supplier Name", "Sub Category1", "Sub Category2", "Sub Category3", "Brand", "Formulation",
+        "Active Ingredient", "Controlled Products", "Long Term Products", "Purchase Category",
+        "Purchasing UoM", "Pack Size", "Sales UoM", "National Drug eTCD ID", "PPB Registration Number",
+    ]
+    Medicine.all_objects.create(
+        is_global=True, code="PH-EXAMPLE", generic_name="Example", source=SOURCE_NAME,
+        source_version="fixture", licence_identifier="REG-001", status=Medicine.STATUS_INACTIVE,
+    )
+    fixture = {
+        "item_code": "00014", "item_name": "Example tablets", "barcode": "000000123456",
+        "source_group": "Pharma", "preferred_vendor_code": "000031", "supplier_name": "Example Supplier",
+        "category_level_1": "Primary", "category_level_2": "Secondary", "category_level_3": "Tertiary",
+        "brand": "Example", "formulation": "Tablet", "active_ingredient": "Ingredient",
+        "controlled_product": "No", "long_term_product": "Yes", "purchase_category": "Local",
+        "purchase_unit": "Box", "pack_size": "20", "sales_unit": "Strip",
+        "master_catalogue_code": "PH-EXAMPLE", "ppb_registration_number": "REG-001",
+        "_source_columns": {"#": "87"},
+    }
+    preview = {"rows": [fixture], "source_filename": "Items.csv", "source_date": timezone.localdate().isoformat()}
+    conflict = client.post(root + "import/", {**preview, "rows": [{**fixture, "ppb_registration_number": "OTHER"}]},
+                           content_type="application/json")
+    assert conflict.status_code == 200
+    assert any(warning["field"] == "ppb_registration_number" for warning in conflict.json()["warnings"])
+    imported = client.post(root + "import/", {**preview, "dry_run": False}, content_type="application/json")
+    assert imported.status_code == 200 and imported.json()["created"] == 1, imported.json()
+    item = LegacyCatalogueItem.all_objects.get(tenant=tenant, legacy_code="00014")
+    assert item.review == {} and not item.completion
+    page = client.get(root, {"q": "REG-001", "sort": "item_code"}).json()
+    assert page["catalogue_headings"] == headings
+    assert page["count"] == 1
+    cells = page["results"][0]["catalogue_cells"]
+    assert cells == ["87", *(value for key, value in fixture.items() if key != "_source_columns")]
+    template = client.get(root + "item-list/", {"source": "blank"})
+    assert list(csv.reader(io.StringIO(template.content.decode("utf-8-sig")))) == [headings]
+    exported = client.get(root + "item-list/")
+    assert list(csv.reader(io.StringIO(exported.content.decode("utf-8-sig")))) == [headings, cells]
+    assert not InventoryLedgerEntry.all_objects.filter(tenant=tenant).exists()
+
+    starter = client.get(root + "starter-item-template/")
+    starter_rows = list(csv.reader(io.StringIO(starter.content.decode("utf-8-sig"))))
+    assert starter_rows[0] == headings and len(starter_rows) == 13163
+    assert all(len(row) == 21 and row[-2:] == ["", ""] for row in starter_rows[1:])
+
+
 @pytest.mark.parametrize("entry", ["item", "file"])
 @pytest.mark.parametrize("days_old", [1, 4])
 def test_saved_opening_count_is_preserved_and_invalidated_by_movement(client, world, entry, days_old, monkeypatch):

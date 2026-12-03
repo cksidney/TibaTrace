@@ -28,6 +28,7 @@ TEXT_FIELDS = {
     "brand": 120, "formulation": 120, "active_ingredient": 255,
     "controlled_product": 20, "long_term_product": 20, "purchase_category": 80,
     "purchase_unit": 80, "pack_size": 80,
+    "ppb_registration_number": 160,
 }
 NUMERIC_FIELDS = ("cost_price", "selling_price", "source_quantity")
 STOCKTAKE_COLUMNS = (
@@ -113,7 +114,8 @@ def validate_rows(rows):
         if len(errors) == row_errors:
             parsed.append({"values": values, "raw": raw, "source_row": source_row, "warnings": []})
     references = {row["values"]["master_catalogue_code"] for row in parsed if row["values"]["master_catalogue_code"]}
-    known = set(Medicine.all_objects.filter(is_global=True, tenant__isnull=True, code__in=references).values_list("code", flat=True))
+    known = dict(Medicine.all_objects.filter(is_global=True, tenant__isnull=True, code__in=references)
+                 .values_list("code", "licence_identifier"))
     for row in parsed:
         code = row["values"]["master_catalogue_code"]
         if code and code not in known:
@@ -125,6 +127,13 @@ def validate_rows(rows):
         values = row["values"]
         code = values["item_code"]
         barcode = values["barcode"]
+        reference = values["master_catalogue_code"]
+        registration = values["ppb_registration_number"]
+        if reference in known and registration and known[reference].casefold() != registration.casefold():
+            warning = _error(row["source_row"], "ppb_registration_number", registration,
+                             "The PPB registration number and National Drug eTCD ID differ. Verify both against the pack.")
+            row["warnings"].append(warning)
+            warnings.append(warning)
         if not values["sales_unit"]:
             warning = _error(row["source_row"], "sales_unit", "", "Sales unit is missing; confirm it before stocktaking or catalogue activation.")
             row["warnings"].append(warning)
@@ -154,7 +163,7 @@ def _fingerprint(rows, source_date):
     extended_fields = {
         "source_group", "preferred_vendor_code", "supplier_name", "category_level_1", "category_level_2",
         "category_level_3", "brand", "formulation", "active_ingredient", "controlled_product",
-        "long_term_product", "purchase_category", "purchase_unit", "pack_size",
+        "long_term_product", "purchase_category", "purchase_unit", "pack_size", "ppb_registration_number",
     }
     for row in rows:
         value = dict(row["values"])
