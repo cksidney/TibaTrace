@@ -7,7 +7,7 @@ from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db.models import Count, Q
-from django.http import HttpResponse
+from django.http import FileResponse, HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.text import slugify
@@ -280,9 +280,14 @@ class StarterItemCatalogueDownload(CsvSetupDownload):
         if tenant_id is None:
             return Response({"detail": "Select a tenant workspace before downloading the starter item list."}, status=403)
         assert_setup_access(request.user, tenant_id)
+        if request.query_params.get("layout") != "item-master":
+            response = FileResponse(STARTER_ITEM_CATALOGUE.open("rb"), as_attachment=True,
+                                    content_type="text/csv; charset=utf-8")
+            response["Cache-Control"] = "private, no-store"
+            return response
         with STARTER_ITEM_CATALOGUE.open(encoding="utf-8-sig", newline="") as source:
             rows = ({**row, "source_number": number} for number, row in enumerate(csv.DictReader(source), 1))
-            return item_list_response(item_list_csv(rows), "tibatrace-starter-items-v1.csv")
+            return item_list_response(item_list_csv(rows), "tibatrace-starter-item-list.csv")
 
 
 def item_list_response(content, filename):

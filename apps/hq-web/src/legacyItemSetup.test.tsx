@@ -163,7 +163,7 @@ it('provides onboarding for a tenant with no imported items', async () => {
   const starter = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Download starter item list');
   expect(starter?.disabled).toBe(false);
   await act(async () => starter?.click());
-  expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/medicines/initial-setup/starter-item-template/');
+  expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/medicines/initial-setup/starter-item-template/?layout=item-master');
   expect(fetchMock.mock.calls[1]?.[1]?.headers).toMatchObject({ 'X-Tenant-ID': 'tenant-a' });
   expect((click.mock.contexts[0] as HTMLAnchorElement).download).toBe('tibatrace-starter-items-v1.csv');
   click.mockRestore();

@@ -943,8 +943,8 @@ export async function downloadOpeningStocktakeTemplate(tenantId = '', importId =
 
 export async function downloadStarterItemCatalogue(tenantId = ''): Promise<void> {
   await downloadItemSetupCsv(
-    '/api/medicines/initial-setup/starter-item-template/', tenantId,
-    'tibatrace-starter-items-v1.csv', 'The starter item list could not be downloaded.',
+    '/api/medicines/initial-setup/starter-item-template/?layout=item-master', tenantId,
+    'tibatrace-starter-item-list.csv', 'The starter item list could not be downloaded.',
   );
 }
 

@@ -74,7 +74,7 @@ def test_item_master_columns_are_consistent_across_list_template_and_download(cl
     assert list(csv.reader(io.StringIO(exported.content.decode("utf-8-sig")))) == [headings, cells]
     assert not InventoryLedgerEntry.all_objects.filter(tenant=tenant).exists()
 
-    starter = client.get(root + "starter-item-template/")
+    starter = client.get(root + "starter-item-template/", {"layout": "item-master"})
     starter_rows = list(csv.reader(io.StringIO(starter.content.decode("utf-8-sig"))))
     assert starter_rows[0] == headings and len(starter_rows) == 13163
     assert all(len(row) == 21 and row[-2:] == ["", ""] for row in starter_rows[1:])
