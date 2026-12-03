@@ -134,6 +134,9 @@
 .tenant-item-list-scroll:focus-visible { outline: 2px solid var(--teal-600); outline-offset: 2px; }
 
 .tenant-item-list {
+  --item-source-column: 4rem;
+  --item-code-column: 8rem;
+  --item-description-column: clamp(15rem, 24vw, 19rem);
   width: max-content;
   min-width: 100%;
   border-collapse: separate;
@@ -148,6 +151,7 @@
   line-height: 1.4;
   text-align: left;
   vertical-align: top;
+  white-space: normal;
   overflow-wrap: anywhere;
 }
 
@@ -157,13 +161,25 @@
   z-index: 2;
   background: color-mix(in srgb, var(--item-list-surface) 90%, var(--ink));
   color: var(--ink);
-  white-space: nowrap;
 }
 
-.tenant-item-list :is(th, td):nth-child(3) { min-width: 15rem; }
+/* Match the sticky offsets to the rendered track widths, including padding. */
+.tenant-item-list :is(th, td):nth-child(1) { --fixed-width: var(--item-source-column); font-variant-numeric: tabular-nums; }
+.tenant-item-list :is(th, td):nth-child(2) { --fixed-width: var(--item-code-column); }
+.tenant-item-list :is(th, td):nth-child(3) { --fixed-width: var(--item-description-column); }
+.tenant-item-list :is(th, td):nth-child(-n+3) {
+  box-sizing: border-box;
+  width: var(--fixed-width);
+  min-width: var(--fixed-width);
+  max-width: var(--fixed-width);
+}
 .tenant-item-list tbody tr:last-child td { border-bottom: 0; }
 
 .tenant-item-name-link {
+  display: block;
+  max-inline-size: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
   border: 0;
   padding: 0;
   background: transparent;
@@ -180,9 +196,12 @@
   .tenant-item-list :is(th, td):nth-child(-n+3) { position: sticky; }
   .tenant-item-list td:nth-child(-n+3) { z-index: 1; }
   .tenant-item-list th:nth-child(-n+3) { z-index: 3; }
-  .tenant-item-list :is(th, td):nth-child(1) { left: 0; min-width: 3rem; max-width: 3rem; }
-  .tenant-item-list :is(th, td):nth-child(2) { left: 3rem; min-width: 8rem; max-width: 8rem; }
-  .tenant-item-list :is(th, td):nth-child(3) { left: 11rem; border-inline-end: 1px solid var(--line); }
+  .tenant-item-list :is(th, td):nth-child(1) { inset-inline-start: 0; }
+  .tenant-item-list :is(th, td):nth-child(2) { inset-inline-start: var(--item-source-column); }
+  .tenant-item-list :is(th, td):nth-child(3) {
+    inset-inline-start: calc(var(--item-source-column) + var(--item-code-column));
+    border-inline-end: 1px solid var(--line);
+  }
 }
 
 .catalogue-opening-dialog .legacy-setup-table th {
