@@ -125,7 +125,7 @@ export function LocalSearchTable<Row>({
   );
 }
 
-function ListTable<Row>({ columns, label, renderRow, rowKey, rows }: {
+export function ListTable<Row>({ columns, label, renderRow, rowKey, rows }: {
   readonly columns: readonly string[];
   readonly label: string;
   readonly rows: readonly Row[];

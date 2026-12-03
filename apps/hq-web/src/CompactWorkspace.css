@@ -100,6 +100,16 @@
   overscroll-behavior: contain;
 }
 
+.catalogue-activation-list .pricing-entry-table { min-width: 0; }
+
+.catalogue-activation-list .pricing-entry-table td:first-child {
+  width: 100%;
+  min-width: 0;
+  white-space: normal;
+}
+
+.catalogue-activation-list .business-action { margin-block: 2px; }
+
 .catalogue-compact-dialog .government-catalogue-head,
 .catalogue-compact-dialog .government-catalogue-filters,
 .catalogue-compact-dialog .catalogue-scopebar,
@@ -184,4 +194,7 @@
   .compact-tool-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .compact-tool-grid .secondary-button { padding: 8px; gap: 5px; }
   .catalogue-compact-dialog .government-catalogue-filters { padding-top: 10px; }
+  .catalogue-activation-list .pricing-entry-table :is(th, td) { padding-inline: 6px; }
+  .catalogue-activation-list .business-action { padding-inline: 7px; text-align: left; white-space: normal; }
+  .catalogue-activation-list .business-action svg { display: none; }
 }

@@ -24,7 +24,7 @@ import { LegacyItemSetup } from './LegacyItemSetup.js';
 import { CommerceOperations } from './CommerceOperations.js';
 import { CommercialPricing } from './CommercialPricing.js';
 import './PricingWorkspace.css';
-import { SearchableList, ListPagination, ListSearch, LocalSearchTable, PricingSkuPicker } from './SearchableList.js';
+import { SearchableList, ListPagination, ListSearch, ListTable, LocalSearchTable, PricingSkuPicker } from './SearchableList.js';
 import { PrescriptionOrigination } from './PrescriptionOrigination.js';
 import { IntakeModal } from './IntakeModal.js';
 import { IngestionWorkspaceProvider, useIngestionWorkspace } from './IngestionWorkspace.js';
@@ -8545,15 +8545,17 @@ function BusinessWorkbench({
               <button className="secondary-button" type="button" onClick={() => setRetry((attempt) => attempt + 1)}>Try again</button>
             </div>
           ) : queueLoading ? <p className="pricing-message" role="status">Loading {initialModule.title.toLowerCase()}…</p> : records.length ? (
-            <div className="business-records">
-              {records.map((item) => (
-                <BusinessRecord
-                  item={item}
-                  key={`${moduleKey}-${item.id}`}
-                  onAction={(action) => setPendingAction({ action, item })}
-                />
-              ))}
-            </div>
+            moduleKey === 'clinical-products'
+              ? <CatalogueActivationList rows={records} onAction={setPendingAction} />
+              : <div className="business-records">
+                {records.map((item) => (
+                  <BusinessRecord
+                    item={item}
+                    key={`${moduleKey}-${item.id}`}
+                    onAction={(action) => setPendingAction({ action, item })}
+                  />
+                ))}
+              </div>
           ) : (
             <div className="business-queue-empty">
               <Icon name={term ? 'search' : 'docs'} />
@@ -8585,6 +8587,52 @@ function BusinessWorkbench({
       ) : null}
     </article>
   );
+}
+
+function CatalogueActivationList({ rows, onAction }: {
+  readonly rows: readonly HQWorkItem[];
+  readonly onAction: (pending: PendingBusinessAction) => void;
+}) {
+  return (
+    <div className="catalogue-activation-list">
+      <ListTable columns={['Product', 'Status', 'Action']} label="Clinical products" rows={rows}
+        rowKey={(item) => `${item.tenant_id}:${item.id}`}
+        renderRow={(item) => (
+          <>
+            <td>
+              <strong>{item.title}</strong>
+              <small>{[item.reference, item.tenant_name, item.detail].filter(Boolean).join(' · ')}</small>
+              {item.metrics.map((metric) => (
+                <small key={metric.label}>{metric.label} · {friendlyMetricValue(metric.value)}</small>
+              ))}
+            </td>
+            <td><StatusBadge value={item.status} /></td>
+            <td>
+              {item.actions.length
+                ? <BusinessRecordActions item={item} onAction={(action) => onAction({ action, item })} />
+                : <span className="muted-cell" aria-label="No action available">—</span>}
+            </td>
+          </>
+        )} />
+    </div>
+  );
+}
+
+function BusinessRecordActions({ item, onAction }: {
+  readonly item: HQWorkItem;
+  readonly onAction: (action: HQBusinessAction) => void;
+}) {
+  return item.actions.map((action) => (
+    <button
+      className={`business-action business-action-${action.tone}`}
+      key={action.key}
+      onClick={() => onAction(action)}
+      type="button"
+    >
+      {action.label}
+      <Icon name="arrow" />
+    </button>
+  ));
 }
 
 function BusinessRecord({
@@ -8621,17 +8669,7 @@ function BusinessRecord({
       </div>
       <footer className="record-actions">
         {item.actions.length ? (
-          item.actions.map((action) => (
-            <button
-              className={`business-action business-action-${action.tone}`}
-              key={action.key}
-              onClick={() => onAction(action)}
-              type="button"
-            >
-              {action.label}
-              <Icon name="arrow" />
-            </button>
-          ))
+          <BusinessRecordActions item={item} onAction={onAction} />
         ) : (
           <span><Icon name="check" /> No action required in this state</span>
         )}
