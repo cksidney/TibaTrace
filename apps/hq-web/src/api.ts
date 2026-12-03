@@ -1959,11 +1959,13 @@ export const loadBusinessDays = (tenantId = '', signal?: AbortSignal) =>
 export const approveCashMovement = (
   movementId: string,
   csrfToken: string,
+  tenantId: string,
 ) => mutateJson<CashMovementItem>(
   `/api/pos/shift/cash-movements/${encodeURIComponent(movementId)}/approve/`,
   'POST',
   {},
   csrfToken,
+  tenantId,
 );
 
 /* ── pricing ───────────────────────────────────────────────────────────────── */
@@ -3186,22 +3188,26 @@ export const startCashExceptionReview = (
   reportId: string,
   note: string,
   csrfToken: string,
+  tenantId: string,
 ) => mutateJson<CashExceptionReview>(
   `/api/pos/shift/reports/${encodeURIComponent(reportId)}/start-cash-review/`,
   'POST',
   { note },
   csrfToken,
+  tenantId,
 );
 
 export const resolveCashExceptionReview = (
   reportId: string,
   note: string,
   csrfToken: string,
+  tenantId: string,
 ) => mutateJson<CashExceptionReview>(
   `/api/pos/shift/reports/${encodeURIComponent(reportId)}/resolve-cash-review/`,
   'POST',
   { note },
   csrfToken,
+  tenantId,
 );
 
 /* ── display helpers ───────────────────────────────────────────────────────── */

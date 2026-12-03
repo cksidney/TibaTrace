@@ -27,13 +27,14 @@ import './PricingWorkspace.css';
 import { SearchableList, ListPagination, ListSearch, ListTable, LocalSearchTable, PricingSkuPicker } from './SearchableList.js';
 import { PrescriptionOrigination } from './PrescriptionOrigination.js';
 import { IntakeModal } from './IntakeModal.js';
+import { CashControlWorkspace } from './CashControlWorkspace.js';
+import { formatDateTime, StatusBadge, titleCase } from './WorkspaceDisplay.js';
 import { IngestionWorkspaceProvider, useIngestionWorkspace } from './IngestionWorkspace.js';
 import { PeopleWorkspace } from './PeopleWorkspace.js';
 import { PlatformOwnerConsole } from './PlatformOwnerConsole.js';
 import { RegulatoryWorkspace } from './RegulatoryWorkspace.js';
 import { ReportsWorkspace } from './ReportsWorkspace.js';
 import {
-  approveCashMovement,
   approveStockTransfer,
   CLAIM_STATES,
   createDraftClaimFromSupply,
@@ -68,12 +69,7 @@ import {
   loadCoverages,
   loadPosDeviceHealth,
   loadPosRegisters,
-  createPosRegister,
-  loadCashMovements,
-  loadCashDeclarations,
-  loadBusinessDays,
   loadOpenRegisterSessions,
-  loadUnclosedRegisterSessions,
   loadClaims,
   loadClaimIntakeSupplies,
   ingestClinicalRecord,
@@ -87,11 +83,9 @@ import {
   loadPriceOverrides,
   loadPriceLocks,
   resolvePrice,
-  resolveCashExceptionReview,
   saveTenantPriceDraft,
   importTenantPriceDraft,
   setHQTenantContext,
-  startCashExceptionReview,
   loadRolesDetail,
   loadUserRoles,
   loadServiceAccounts,
@@ -174,9 +168,6 @@ import type {
   EndpointHeartbeat,
   PosDeviceHealthItem,
   PosRegisterItem,
-  CashMovementItem,
-  CashDeclarationItem,
-  BusinessDayItem,
   HQInventoryLocationItem,
   HQInventoryBranch,
   HQInventoryBalanceItem,
@@ -799,7 +790,7 @@ export function Dashboard({
         </header>
 
         <main id="main-content">
-          {!['pricing', 'catalogue', 'inventory'].includes(activeView) ? <section className="page-intro">
+          {!['pricing', 'catalogue', 'inventory', 'cash'].includes(activeView) ? <section className="page-intro">
             <div>
               <p className="eyebrow">{meta.eyebrow}</p>
               <h1>{activeView === 'overview' ? `${greeting()}, ${displayName(overview.user_name)}.` : meta.title}</h1>
@@ -3654,15 +3645,6 @@ function PosDownloads({ csrfToken }: { readonly csrfToken: string }) {
     return () => controller.abort();
   }, []);
 
-  useEffect(() => {
-    if (!selectedRelease) return undefined;
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && pending !== selectedRelease.id) setSelectedRelease(null);
-    };
-    window.addEventListener('keydown', closeOnEscape);
-    return () => window.removeEventListener('keydown', closeOnEscape);
-  }, [pending, selectedRelease]);
-
   const latestReleaseIds = useMemo(() => {
     const latest = new Map<PosRelease['platform'], PosRelease>();
     for (const release of catalogue?.releases ?? []) {
@@ -3712,20 +3694,15 @@ function PosDownloads({ csrfToken }: { readonly csrfToken: string }) {
   if (!catalogue) return <p className="muted-cell">Loading installers…</p>;
 
   return (
-    <article className="panel pos-downloads-panel" id="cash-installers">
+    <article className="pos-downloads-panel cash-installers">
       <header className="pos-downloads-header">
-        <div>
-          <p className="eyebrow">Point of sale</p>
-          <h2>Point of Sale Till Installers</h2>
-          <p>Verified desktop and mobile packages for managed pharmacy terminals.</p>
-        </div>
         <div className="pos-downloads-delivery">
           <span className={`status-badge ${catalogue.downloads_available ? 'status-active' : 'status-warning'}`}><i /> {catalogue.downloads_available ? 'Downloads ready' : 'Downloads unavailable'}</span>
           <small>{catalogue.storage_backend === 'local' ? 'Protected HQ delivery' : 'Short-lived signed links'} · {Math.max(1, Math.round(catalogue.url_ttl_seconds / 60))} min access window</small>
         </div>
       </header>
 
-      {error ? (
+      {error && !selectedRelease ? (
         <p className="auth-error" role="alert" aria-live="assertive">
           <Icon name="alert" /> {error}
         </p>
@@ -3813,7 +3790,7 @@ function PosDownloads({ csrfToken }: { readonly csrfToken: string }) {
                     <button
                       className="primary-button"
                       disabled={!catalogue.downloads_available || pending === release.id}
-                      onClick={() => setSelectedRelease(release)}
+                      onClick={() => { setError(null); setSelectedRelease(release); }}
                       type="button"
                     >
                       {pending === release.id ? 'Preparing…' : 'Review & download'}
@@ -3832,13 +3809,9 @@ function PosDownloads({ csrfToken }: { readonly csrfToken: string }) {
         />
       )}
 
-      {selectedRelease ? (
-        <div className="business-dialog-backdrop" role="presentation">
-          <section aria-labelledby="pos-download-title" aria-modal="true" className="business-dialog" role="dialog">
-            <header>
-              <div><p className="eyebrow">Verified point of sale release</p><h2 id="pos-download-title">Review package</h2></div>
-              <button aria-label="Close dialog" disabled={pending === selectedRelease.id} onClick={() => setSelectedRelease(null)} type="button"><Icon name="close" /></button>
-            </header>
+      {selectedRelease ? createPortal(
+        <IntakeModal title="Review POS installer" icon="shield" initialFocus="heading" busy={pending === selectedRelease.id}
+          onClose={() => { setSelectedRelease(null); setError(null); }}>
             <div className="business-dialog-record"><div><code>{selectedRelease.platform} · {formatBytes(selectedRelease.size_bytes)}</code><strong>Version {selectedRelease.version}</strong><small>{selectedRelease.download_filename}</small></div></div>
             <p className="business-dialog-confirm"><Icon name="shield" /> Verify this SHA-256 checksum after download before installing on a device that processes transactions.</p>
             <div className="pos-download-review-facts">
@@ -3847,12 +3820,14 @@ function PosDownloads({ csrfToken }: { readonly csrfToken: string }) {
             </div>
             <label className="business-field"><span>SHA-256</span><code className="pos-download-dialog-digest">{selectedRelease.sha256}</code></label>
             {selectedRelease.release_notes ? <p className="pos-download-dialog-notes">{selectedRelease.release_notes}</p> : null}
-            <footer>
-              <button className="secondary-button" disabled={pending === selectedRelease.id} onClick={() => setSelectedRelease(null)} type="button">Cancel</button>
-              <button className="primary-button" disabled={pending === selectedRelease.id} onClick={() => void download(selectedRelease)} type="button">{pending === selectedRelease.id ? 'Preparing…' : 'Start secure download'}</button>
-            </footer>
-          </section>
-        </div>
+          {error ? <p className="business-dialog-error" role="alert"><Icon name="alert" /> {error}</p> : null}
+          <footer>
+            <button className="secondary-button" disabled={pending === selectedRelease.id}
+              onClick={() => { setSelectedRelease(null); setError(null); }} type="button">Cancel</button>
+            <button className="primary-button" disabled={pending === selectedRelease.id}
+              onClick={() => void download(selectedRelease)} type="button">{pending === selectedRelease.id ? 'Preparing…' : 'Start secure download'}</button>
+          </footer>
+        </IntakeModal>, document.body,
       ) : null}
     </article>
   );
@@ -3890,9 +3865,7 @@ function CashControlView({
       {overview.is_platform_overview ? (
         <section className="procurement-scope panel">
           <div>
-            <p className="eyebrow">Tenant cash authority</p>
-            <h2>Register &amp; shift workspace</h2>
-            <span>Till sessions, cash movements, declarations and variances stay isolated to one pharmacy tenant.</span>
+            <h2>Choose the pharmacy to review</h2>
           </div>
           <label>
             <span>Operating tenant</span>
@@ -3904,820 +3877,9 @@ function CashControlView({
           </label>
         </section>
       ) : null}
-      <TenantCashControlView key={tenantId} csrfToken={csrfToken} tenantId={tenantId} />
-    </>
-  );
-}
-
-function TenantCashControlView({
-  csrfToken,
-  tenantId,
-}: {
-  readonly csrfToken: string;
-  readonly tenantId: string;
-}) {
-  const [open, setOpen] = useState<readonly RegisterSessionSummary[] | null>(null);
-  const [unclosed, setUnclosed] = useState<readonly RegisterSessionSummary[] | null>(null);
-  const [variances, setVariances] = useState<readonly ShiftReportSummary[] | null>(null);
-  const [forced, setForced] = useState<readonly ShiftReportSummary[] | null>(null);
-  const [tills, setTills] = useState<readonly PosRegisterItem[] | null>(null);
-  const [movements, setMovements] = useState<readonly CashMovementItem[] | null>(null);
-  const [declarations, setDeclarations] = useState<readonly CashDeclarationItem[] | null>(null);
-  const [businessDays, setBusinessDays] = useState<readonly BusinessDayItem[] | null>(null);
-  const [branches, setBranches] = useState<readonly HQInventoryBranch[]>([]);
-  const [showAddRegister, setShowAddRegister] = useState(false);
-  const [newRegBranchId, setNewRegBranchId] = useState('');
-  const [newRegCode, setNewRegCode] = useState('');
-  const [newRegName, setNewRegName] = useState('');
-  const [newRegFloat, setNewRegFloat] = useState('0.00');
-  const [newRegBusy, setNewRegBusy] = useState(false);
-  const newRegInFlight = useRef(false);
-  const [newRegError, setNewRegError] = useState('');
-  const [failed, setFailed] = useState(false);
-  const [cashReload, setCashReload] = useState(0);
-  const [movementReview, setMovementReview] = useState<CashMovementItem | null>(null);
-  const [movementBusy, setMovementBusy] = useState(false);
-  const [movementError, setMovementError] = useState('');
-  const [cashNotice, setCashNotice] = useState('');
-  const [cashReviewAction, setCashReviewAction] = useState<{
-    readonly action: 'resolve' | 'start';
-    readonly report: ShiftReportSummary;
-  } | null>(null);
-  const [cashReviewNote, setCashReviewNote] = useState('');
-  const [cashReviewBusy, setCashReviewBusy] = useState(false);
-  const [cashReviewError, setCashReviewError] = useState('');
-
-  useEffect(() => {
-    const controller = new AbortController();
-    Promise.all([
-      loadOpenRegisterSessions(tenantId, controller.signal),
-      loadUnclosedRegisterSessions(tenantId, controller.signal),
-      loadCashVariances(tenantId, controller.signal),
-      loadForcedClosures(tenantId, controller.signal),
-      loadPosRegisters(tenantId, controller.signal),
-      loadCashMovements(tenantId, controller.signal),
-      loadCashDeclarations(tenantId, controller.signal),
-      loadBusinessDays(tenantId, controller.signal),
-      loadInventoryBranches(tenantId, controller.signal).catch(() => [] as readonly HQInventoryBranch[]),
-    ])
-      .then(([a, u, b, c, t, m, d, bd, br]) => {
-        setOpen(a);
-        setUnclosed(u);
-        setVariances(b);
-        setForced(c);
-        setTills(t);
-        setMovements(m);
-        setDeclarations(d);
-        setBusinessDays(bd);
-        setBranches(br);
-        const firstBranch = br[0];
-        if (firstBranch && !newRegBranchId) setNewRegBranchId(firstBranch.id);
-        setFailed(false);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setFailed(true);
-      });
-    return () => controller.abort();
-  }, [cashReload, tenantId]);
-
-  const handleCreateRegister = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!newRegCode.trim() || !newRegName.trim() || !newRegBranchId) {
-      setNewRegError('Branch, register code, and register name are required.');
-      return;
-    }
-    if (newRegInFlight.current) return;
-    newRegInFlight.current = true;
-    setNewRegBusy(true);
-    setNewRegError('');
-    try {
-      const created = await createPosRegister(tenantId, csrfToken, {
-        code: newRegCode.trim().toUpperCase(),
-        name: newRegName.trim(),
-        branch_id: newRegBranchId,
-        expected_float: newRegFloat.trim() || '0.00',
-      });
-      setShowAddRegister(false);
-      setNewRegCode('');
-      setNewRegName('');
-      setNewRegFloat('0.00');
-      setCashNotice(`Physical register ${created.code} (${created.name}) created successfully.`);
-      setCashReload((prev) => prev + 1);
-    } catch (err) {
-      setNewRegError(err instanceof Error ? err.message : 'Failed to register physical till.');
-    } finally {
-      newRegInFlight.current = false;
-      setNewRegBusy(false);
-    }
-  };
-
-  if (failed) return <Unavailable />;
-  if (!open || !unclosed || !variances || !forced || !tills || !movements || !declarations || !businessDays) {
-    return <p className="muted-cell">Loading cash control data…</p>;
-  }
-
-  const pendingMovements = movements.filter((movement) => movement.approved_at === null);
-
-  return (
-    <>
-      <article className="panel cash-control-guide">
-        <PanelHeader eyebrow="Accountable cash workflow" title="Count, trade, approve, close and reconcile" />
-        <div className="cash-control-steps" aria-label="Cash control workflow">
-          <div><span>1</span><strong>Blind opening count</strong><small>The operator counts denominations before the till opens.</small></div>
-          <div><span>2</span><strong>Controlled movements</strong><small>Safe drops, banking and cash adjustments require a reason.</small></div>
-          <div><span>3</span><strong>Independent approval</strong><small>A second authorised operator approves non-sale movements.</small></div>
-          <div><span>4</span><strong>Blind closing count</strong><small>The till creates one immutable Z report and reveals variance after count.</small></div>
-          <div><span>5</span><strong>HQ exception review</strong><small>HQ monitors variances, forced closures and sessions without a Z report.</small></div>
-        </div>
-        {cashNotice ? <p className="inline-alert" role="status"><Icon name="check" /> {cashNotice}</p> : null}
-      </article>
-
-      <section className="metric-grid network-metrics" aria-label="Cash control totals">
-        <SummaryCard
-          detail="Physical registers configured"
-          icon="building"
-          label="Physical Tills"
-          value={tills ? tills.length : open.length}
-          onActivate={() => document.getElementById('cash-tills')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-        />
-        <SummaryCard
-          detail="Open register sessions"
-          icon="activity"
-          label="Tills still trading"
-          tone={open.length ? 'amber' : 'navy'}
-          value={open.length}
-          onActivate={() => document.getElementById('cash-open-sessions')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-        />
-        <SummaryCard
-          detail="Z reports carrying a variance"
-          icon="alert"
-          label="Drawers that did not balance"
-          tone={variances.length ? 'rose' : 'navy'}
-          value={variances.length}
-          onActivate={() => document.getElementById('cash-variances')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-        />
-        <SummaryCard
-          detail="Closed by somebody other than the operator"
-          icon="shield"
-          label="Forced closures"
-          tone={forced.length ? 'amber' : 'navy'}
-          value={forced.length}
-          onActivate={() => document.getElementById('cash-forced')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-        />
-        <SummaryCard
-          detail="Require a second authorised operator"
-          icon="shield"
-          label="Movements awaiting approval"
-          tone={pendingMovements.length ? 'rose' : 'teal'}
-          value={pendingMovements.length}
-          onActivate={() => document.getElementById('cash-movements')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-        />
-      </section>
-
-      <PosDownloads csrfToken={csrfToken} />
-
-      {unclosed.length > 0 ? (
-        <article className="panel cash-exception-panel">
-          <PanelHeader eyebrow="Blocking Exception" title="Sessions without an authoritative Z report" />
-          <p className="inline-alert" role="alert">
-            <Icon name="alert" />
-            These sessions reached closing state without a final Z report. Investigate before
-            banking or reopening the register.
-          </p>
-          <div className="table-scroll">
-            <table>
-              <thead><tr><th>Register</th><th>Business date</th><th>Opened by</th><th>Opened</th><th>State</th></tr></thead>
-              <tbody>
-                {unclosed.map((session) => (
-                  <tr key={session.id}>
-                    <td><code>{session.register_code}</code></td>
-                    <td>{session.business_date}</td>
-                    <td>{session.opened_by_username}</td>
-                    <td><span className="muted-cell">{formatDateTime(session.opened_at)}</span></td>
-                    <td><StatusBadge value={session.state} /></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </article>
-      ) : null}
-
-      <article className="panel" id="cash-open-sessions" style={{ marginBottom: '24px' }}>
-        <PanelHeader eyebrow="Live Accountability" title="Open Register Sessions" />
-        {open.length === 0 ? (
-          <EmptyState detail="No register session is currently trading." icon="check" title="All tills closed" />
-        ) : (
-          <div className="table-scroll">
-            <table>
-              <thead><tr><th>Register</th><th>Business date</th><th>Opened by</th><th>Opened</th><th>Served</th><th>Final Z</th><th>State</th></tr></thead>
-              <tbody>
-                {open.map((session) => (
-                  <tr key={session.id}>
-                    <td><code>{session.register_code}</code></td>
-                    <td>{session.business_date}</td>
-                    <td>{session.opened_by_username}</td>
-                    <td><span className="muted-cell">{formatDateTime(session.opened_at)}</span></td>
-                    <td><strong>{session.served_customer_count ?? 0}</strong></td>
-                    <td>{session.has_final_report ? <StatusBadge value="RECORDED" /> : <span className="muted-cell">Pending closure</span>}</td>
-                    <td><StatusBadge value={session.state} /></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </article>
-
-      {/* Till Registers Directory */}
-      <article className="panel" id="cash-tills" style={{ marginBottom: '24px' }}>
-        <PanelHeader
-          eyebrow="Till Infrastructure"
-          title="Physical POS Register Directory"
-          actionLabel="+ Register Physical Till"
-          onAction={() => {
-            setShowAddRegister(true);
-            setNewRegError('');
-            const first = branches[0];
-            if (first && !newRegBranchId) {
-              setNewRegBranchId(first.id);
-            }
-          }}
-        />
-        {!tills ? (
-          <p className="muted-cell">Loading physical tills…</p>
-        ) : tills.length === 0 ? (
-          <EmptyState detail="No physical tills configured." icon="building" title="No registers" />
-        ) : (
-          <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>Code & Name</th>
-                  <th>Device ID</th>
-                  <th>Expected Float</th>
-                  <th>Last Synchronised</th>
-                  <th>State</th>
-                </tr>
-              </thead>
-              <tbody>
-                {tills.map((till) => (
-                  <tr key={till.id}>
-                    <td>
-                      <code>{till.code}</code>
-                      <br />
-                      <strong>{till.name}</strong>
-                    </td>
-                    <td><code>{till.device_id || 'Unbound'}</code></td>
-                    <td>{formatMoney(till.expected_float, till.currency)}</td>
-                    <td>
-                      <span className="muted-cell">
-                        {till.last_synchronised_at ? formatDate(till.last_synchronised_at) : 'Never'}
-                      </span>
-                    </td>
-                    <td>
-                      <span className={`status-badge status-${till.state === 'OPEN' || till.state === 'AVAILABLE' ? 'active' : 'suspended'}`}>
-                        <i /> {titleCase(till.state)}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </article>
-
-      {showAddRegister && <IntakeModal title="Register Physical Till" busy={newRegBusy} onClose={() => setShowAddRegister(false)}>
-            <form onSubmit={(event) => void handleCreateRegister(event)}>
-              {newRegError ? (
-                <p className="business-dialog-error" role="alert">
-                  <Icon name="alert" /> {newRegError}
-                </p>
-              ) : null}
-              <fieldset disabled={newRegBusy} style={{ display: 'grid', gap: '16px' }}>
-                <label className="business-field">
-                  <span>Branch / Dispensary Location</span>
-                  <select
-                    value={newRegBranchId}
-                    onChange={(e) => setNewRegBranchId(e.target.value)}
-                    required
-                  >
-                    <option value="">Select branch location</option>
-                    {branches.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.name} ({b.code})
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="business-field">
-                  <span>Register Code</span>
-                  <input
-                    maxLength={40}
-                    placeholder="e.g. REG-02"
-                    required
-                    value={newRegCode}
-                    onChange={(e) => setNewRegCode(e.target.value.toUpperCase())}
-                  />
-                  <small className="panel-note">
-                    Unique till identifier used during POS device activation and daily cashier shifts.
-                  </small>
-                </label>
-                <label className="business-field">
-                  <span>Register Display Name</span>
-                  <input
-                    maxLength={120}
-                    placeholder="e.g. Dispensary Counter 2"
-                    required
-                    value={newRegName}
-                    onChange={(e) => setNewRegName(e.target.value)}
-                  />
-                </label>
-                <label className="business-field">
-                  <span>Expected Opening Float (KES)</span>
-                  <input
-                    min="0"
-                    placeholder="0.00"
-                    step="0.01"
-                    type="number"
-                    value={newRegFloat}
-                    onChange={(e) => setNewRegFloat(e.target.value)}
-                  />
-                </label>
-              </fieldset>
-              <footer style={{ marginTop: '24px', display: 'flex', justifyContent: 'flex-end', gap: '12px' }}>
-                <button
-                  className="secondary-button"
-                  disabled={newRegBusy}
-                  onClick={() => setShowAddRegister(false)}
-                  type="button"
-                >
-                  Cancel
-                </button>
-                <button
-                  className="primary-button"
-                  disabled={newRegBusy || !newRegCode.trim() || !newRegName.trim() || !newRegBranchId}
-                  type="submit"
-                >
-                  {newRegBusy ? 'Registering…' : 'Register Physical Till'}
-                </button>
-              </footer>
-            </form>
-      </IntakeModal>}
-
-      <section className="content-grid content-grid-primary">
-        <article className="panel" id="cash-variances">
-          <PanelHeader eyebrow="Till accountability" title="Cash variances" />
-          {variances.length === 0 ? (
-            <p className="muted-cell">Every closed drawer balanced.</p>
-          ) : (
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Report</th>
-                    <th>Register</th>
-                    <th>Business date</th>
-                    <th>Expected</th>
-                    <th>Counted</th>
-                    <th>Difference</th>
-                    <th>Reconciliation</th>
-                    <th>Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {variances.map((report) => {
-                    const variance = report.snapshot?.variance;
-                    return (
-                      <tr key={report.id}>
-                        <td><code>{report.report_number}</code></td>
-                        <td>{report.register_code}</td>
-                        <td><span className="muted-cell">{report.business_date}</span></td>
-                        <td>{formatMoney(variance?.expected)}</td>
-                        <td>{formatMoney(variance?.declared)}</td>
-                        <td>
-                          <strong style={{ color: 'var(--rose-600, #b3261e)' }}>
-                            {formatMoney(variance?.difference)}
-                          </strong>
-                        </td>
-                        <td>
-                          {report.cash_exception_review ? (
-                            <>
-                              <StatusBadge value={report.cash_exception_review.status} />
-                              <small className="row-detail">
-                                Opened by {report.cash_exception_review.opened_by_username}
-                              </small>
-                            </>
-                          ) : <StatusBadge value="UNREVIEWED" />}
-                        </td>
-                        <td>
-                          {report.cash_exception_review?.status === 'RESOLVED' ? (
-                            <span className="muted-cell">Resolved</span>
-                          ) : (
-                            <button
-                              className="secondary-button"
-                              onClick={() => {
-                                setCashReviewError('');
-                                setCashReviewNote('');
-                                setCashReviewAction({
-                                  action: report.cash_exception_review ? 'resolve' : 'start',
-                                  report,
-                                });
-                              }}
-                              type="button"
-                            >
-                              {report.cash_exception_review ? 'Resolve investigation' : 'Start investigation'}
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </article>
-
-        <article className="panel" id="cash-forced">
-          <PanelHeader eyebrow="Exception review" title="Forced closures" />
-          {forced.length === 0 ? (
-            <p className="muted-cell">No forced closures to review.</p>
-          ) : (
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Report</th>
-                    <th>Register</th>
-                    <th>Closed by</th>
-                    <th>Reason</th>
-                    <th>Reconciliation</th>
-                    <th>Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {forced.map((report) => (
-                    <tr key={report.id}>
-                      <td><code>{report.report_number}</code></td>
-                      <td>{report.register_code}</td>
-                      <td>{report.generated_by_username}</td>
-                      <td><span className="muted-cell">{report.closure_reason || '—'}</span></td>
-                      <td>
-                        <StatusBadge value={report.cash_exception_review?.status ?? 'UNREVIEWED'} />
-                      </td>
-                      <td>
-                        {report.cash_exception_review?.status === 'RESOLVED' ? (
-                          <span className="muted-cell">Resolved</span>
-                        ) : (
-                          <button
-                            className="secondary-button"
-                            onClick={() => {
-                              setCashReviewError('');
-                              setCashReviewNote('');
-                              setCashReviewAction({
-                                action: report.cash_exception_review ? 'resolve' : 'start',
-                                report,
-                              });
-                            }}
-                            type="button"
-                          >
-                            {report.cash_exception_review ? 'Resolve investigation' : 'Start investigation'}
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </article>
-      </section>
-
-      {/* Cash Movements & Outflow Custody */}
-      <section className="content-grid content-grid-primary" style={{ marginTop: '24px' }}>
-        <article className="panel" id="cash-movements">
-          <PanelHeader eyebrow="Custody Movements" title="Drawer Cash Inflows & Outflows" />
-          {!movements ? (
-            <p className="muted-cell">Loading cash movements…</p>
-          ) : movements.length === 0 ? (
-            <EmptyState detail="No non-sale cash movements recorded." icon="check" title="No movements" />
-          ) : (
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Register</th>
-                    <th>Movement Kind</th>
-                    <th>Amount</th>
-                    <th>Reason / Code</th>
-                    <th>Reference</th>
-                    <th>Custody</th>
-                    <th>Created</th>
-                    <th>Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {movements.map((m) => (
-                    <tr key={m.id}>
-                      <td><code>{m.register_code}</code></td>
-                      <td><strong>{titleCase(m.kind)}</strong></td>
-                      <td>
-                        <strong className={m.kind.includes('OUT') || m.kind.includes('DROP') || m.kind.includes('BANKING') ? 'text-rose' : ''}>
-                          {formatMoney(m.amount, m.currency)}
-                        </strong>
-                      </td>
-                      <td><small>{m.reason_code || m.description || '—'}</small></td>
-                      <td><code>{m.reference || '—'}</code></td>
-                      <td>
-                        <small>Recorded by {m.created_by_username}</small>
-                        <br />
-                        {m.approved_at ? (
-                          <span className="status-badge status-active"><i /> Approved by {m.approved_by_username}</span>
-                        ) : (
-                          <span className="status-badge status-warning"><i /> Awaiting approval</span>
-                        )}
-                      </td>
-                      <td><span className="muted-cell">{formatDate(m.created_at)}</span></td>
-                      <td>
-                        {m.approved_at ? (
-                          <span className="muted-cell">Complete</span>
-                        ) : (
-                          <button
-                            className="secondary-button"
-                            onClick={() => {
-                              setMovementError('');
-                              setMovementReview(m);
-                            }}
-                            type="button"
-                          >
-                            Review approval
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </article>
-
-        <article className="panel">
-          <PanelHeader eyebrow="Blind Count Audit" title="Opening & Closing Declarations" />
-          {!declarations ? (
-            <p className="muted-cell">Loading cash declarations…</p>
-          ) : declarations.length === 0 ? (
-            <EmptyState detail="No cash declarations recorded." icon="shield" title="No declarations" />
-          ) : (
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Register</th>
-                    <th>Kind</th>
-                    <th>Declared Amount</th>
-                    <th>Attempt</th>
-                    <th>Declared By</th>
-                    <th>Confirmed At</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {declarations.map((d) => (
-                    <tr key={d.id}>
-                      <td><code>{d.register_code}</code></td>
-                      <td><span className="status-badge status-active"><i /> {d.kind}</span></td>
-                      <td><strong>{formatMoney(d.declared_amount, d.currency)}</strong></td>
-                      <td>Attempt #{d.attempt}</td>
-                      <td>{d.declared_by_username}</td>
-                      <td><span className="muted-cell">{d.confirmed_at ? formatDate(d.confirmed_at) : 'Unconfirmed'}</span></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </article>
-      </section>
-
-      {/* Business Day Accounting Calendar */}
-      {businessDays && businessDays.length > 0 ? (
-        <article className="panel" style={{ marginTop: '24px' }}>
-          <PanelHeader eyebrow="Accounting Periods" title="Business Days Calendar" />
-          <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>Business Date</th>
-                  <th>Opened At</th>
-                  <th>Closed At</th>
-                  <th>State</th>
-                  <th>Reopen Reason</th>
-                </tr>
-              </thead>
-              <tbody>
-                {businessDays.map((bd) => (
-                  <tr key={bd.id}>
-                    <td><strong>{bd.business_date}</strong></td>
-                    <td><small>{formatDate(bd.opened_at)}</small></td>
-                    <td><small className="muted-cell">{bd.closed_at ? formatDate(bd.closed_at) : '—'}</small></td>
-                    <td><span className={`status-badge status-${bd.state === 'OPEN' ? 'active' : 'suspended'}`}><i /> {titleCase(bd.state)}</span></td>
-                    <td><small className="muted-cell">{bd.reopen_reason || '—'}</small></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </article>
-      ) : null}
-      {cashReviewAction ? (
-        <div className="business-dialog-backdrop" role="presentation">
-          <section aria-labelledby="cash-exception-review-title" aria-modal="true" className="business-dialog" role="dialog">
-            <header>
-              <div>
-                <p className="eyebrow">Cash exception reconciliation</p>
-                <h2 id="cash-exception-review-title">
-                  {cashReviewAction.action === 'start' ? 'Start cash investigation' : 'Resolve cash investigation'}
-                </h2>
-              </div>
-              <button
-                aria-label="Close dialog"
-                disabled={cashReviewBusy}
-                onClick={() => setCashReviewAction(null)}
-                type="button"
-              >
-                <Icon name="close" />
-              </button>
-            </header>
-            <div className="business-dialog-record">
-              <div>
-                <code>{cashReviewAction.report.report_number}</code>
-                <strong>{cashReviewAction.report.register_code} · {cashReviewAction.report.business_date}</strong>
-                <small>
-                  {cashReviewAction.report.closure_type === 'FORCED'
-                    ? `Forced closure: ${cashReviewAction.report.closure_reason}`
-                    : `Variance: ${formatMoney(cashReviewAction.report.snapshot.variance?.difference)}`}
-                </small>
-              </div>
-            </div>
-            {cashReviewAction.report.cash_exception_review ? (
-              <dl className="cash-review-details">
-                <div><dt>Opened by</dt><dd>{cashReviewAction.report.cash_exception_review.opened_by_username}</dd></div>
-                <div><dt>Opening note</dt><dd>{cashReviewAction.report.cash_exception_review.opening_note}</dd></div>
-                <div><dt>Opened at</dt><dd>{formatDateTime(cashReviewAction.report.cash_exception_review.opened_at)}</dd></div>
-              </dl>
-            ) : null}
-            <label className="business-field">
-              <span>
-                {cashReviewAction.action === 'start' ? 'Investigation opening note' : 'Resolution and evidence note'}
-              </span>
-              <textarea
-                onChange={(event) => setCashReviewNote(event.target.value)}
-                placeholder={
-                  cashReviewAction.action === 'start'
-                    ? 'Describe what must be checked, who holds the drawer evidence, and the next control step.'
-                    : 'Record the verified cause, supporting reference, corrective action, and final disposition.'
-                }
-                required
-                rows={5}
-                value={cashReviewNote}
-              />
-            </label>
-            <p className="business-dialog-confirm">
-              <Icon name="shield" />
-              {cashReviewAction.action === 'start'
-                ? 'The Z-report generator cannot review their own exception.'
-                : 'The investigator who opened this review cannot also resolve it. A second authorised person must sign off.'}
-            </p>
-            {cashReviewError ? <p className="business-dialog-error" role="alert"><Icon name="alert" /> {cashReviewError}</p> : null}
-            <footer>
-              <button
-                className="secondary-button"
-                disabled={cashReviewBusy}
-                onClick={() => setCashReviewAction(null)}
-                type="button"
-              >
-                Cancel
-              </button>
-              <button
-                className="primary-button"
-                disabled={cashReviewBusy || !cashReviewNote.trim()}
-                onClick={async () => {
-                  setCashReviewBusy(true);
-                  setCashReviewError('');
-                  try {
-                    const review = cashReviewAction.action === 'start'
-                      ? await startCashExceptionReview(
-                        cashReviewAction.report.id,
-                        cashReviewNote,
-                        csrfToken,
-                      )
-                      : await resolveCashExceptionReview(
-                        cashReviewAction.report.id,
-                        cashReviewNote,
-                        csrfToken,
-                      );
-                    setCashNotice(
-                      `${review.report_number} cash investigation is now ${titleCase(review.status)}.`,
-                    );
-                    setCashReviewAction(null);
-                    setCashReload((value) => value + 1);
-                  } catch (reason) {
-                    setCashReviewError(
-                      reason instanceof Error ? reason.message : 'The cash review action failed.',
-                    );
-                  } finally {
-                    setCashReviewBusy(false);
-                  }
-                }}
-                type="button"
-              >
-                {cashReviewBusy
-                  ? 'Recording…'
-                  : cashReviewAction.action === 'start'
-                    ? 'Start investigation'
-                    : 'Resolve investigation'}
-              </button>
-            </footer>
-          </section>
-        </div>
-      ) : null}
-      {movementReview ? (
-        <div className="business-dialog-backdrop" role="presentation">
-          <section aria-labelledby="cash-movement-approval-title" aria-modal="true" className="business-dialog" role="dialog">
-            <header>
-              <div>
-                <p className="eyebrow">Second-person cash custody</p>
-                <h2 id="cash-movement-approval-title">Approve cash movement</h2>
-              </div>
-              <button
-                aria-label="Close dialog"
-                disabled={movementBusy}
-                onClick={() => setMovementReview(null)}
-                type="button"
-              >
-                <Icon name="close" />
-              </button>
-            </header>
-            <div className="business-dialog-record">
-              <div>
-                <code>{movementReview.register_code} · {titleCase(movementReview.kind)}</code>
-                <strong>{formatMoney(movementReview.amount, movementReview.currency)}</strong>
-                <small>Recorded by {movementReview.created_by_username}</small>
-              </div>
-            </div>
-            <dl className="cash-review-details">
-              <div><dt>Reason code</dt><dd>{movementReview.reason_code}</dd></div>
-              <div><dt>Reference</dt><dd>{movementReview.reference || 'Not supplied'}</dd></div>
-              <div><dt>Description</dt><dd>{movementReview.description || 'Not supplied'}</dd></div>
-              <div><dt>Expected cash effect</dt><dd>{formatMoney(movementReview.signed_amount, movementReview.currency)}</dd></div>
-            </dl>
-            <p className="business-dialog-confirm">
-              <Icon name="shield" />
-              Approval confirms that a different authorised operator checked the physical
-              custody event. The creator cannot approve their own movement.
-            </p>
-            {movementError ? <p className="business-dialog-error" role="alert"><Icon name="alert" /> {movementError}</p> : null}
-            <footer>
-              <button
-                className="secondary-button"
-                disabled={movementBusy}
-                onClick={() => setMovementReview(null)}
-                type="button"
-              >
-                Cancel
-              </button>
-              <button
-                className="primary-button"
-                disabled={movementBusy}
-                onClick={async () => {
-                  setMovementBusy(true);
-                  setMovementError('');
-                  try {
-                    const approved = await approveCashMovement(movementReview.id, csrfToken);
-                    setCashNotice(
-                      `${titleCase(approved.kind)} on ${approved.register_code} approved by ${approved.approved_by_username}.`,
-                    );
-                    setMovementReview(null);
-                    setCashReload((value) => value + 1);
-                  } catch (reason) {
-                    setMovementError(
-                      reason instanceof Error ? reason.message : 'The cash movement could not be approved.',
-                    );
-                  } finally {
-                    setMovementBusy(false);
-                  }
-                }}
-                type="button"
-              >
-                {movementBusy ? 'Approving…' : 'Approve movement'}
-              </button>
-            </footer>
-          </section>
-        </div>
-      ) : null}
+      <CashControlWorkspace key={tenantId} csrfToken={csrfToken} tenantId={tenantId}
+        tenantName={selectableTenants.find((tenant) => tenant.id === tenantId)?.name || overview.tenant_name}
+        installers={<PosDownloads csrfToken={csrfToken} />} />
     </>
   );
 }
@@ -8816,10 +7978,6 @@ function friendlyMetricValue(value: string) {
   return titleCase(value);
 }
 
-function StatusBadge({ value }: { readonly value: string }) {
-  return <span className={`status-badge status-${statusTone(value)}`}><i /> {titleCase(value)}</span>;
-}
-
 function NotificationPopover({ overview }: { readonly overview: HQOverview }) {
   return (
     <div className="popover notification-popover">
@@ -9470,19 +8628,6 @@ function formatDate(value: string | null) {
   return new Intl.DateTimeFormat('en-KE', { day: '2-digit', month: 'short', year: 'numeric' }).format(date);
 }
 
-function formatDateTime(value: string | null) {
-  if (!value) return '—';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat('en-KE', {
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  }).format(date);
-}
-
 function secondsSince(value: string, now: number) {
   const timestamp = Date.parse(value);
   if (!Number.isFinite(timestamp)) return 0;
@@ -9493,15 +8638,4 @@ function formatBytes(value: number) {
   if (value < 1024) return `${formatNumber(value)} B`;
   if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
   return `${(value / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function statusTone(value: string) {
-  const status = value.toUpperCase();
-  if (['ACTIVE', 'APPROVED', 'CLEAN', 'COMPLETED', 'DELIVERED', 'PASSED', 'PROCESSED', 'SUCCESS', 'VALID', 'VERIFIED'].includes(status)) return 'active';
-  if (['BLOCKED', 'CRITICAL', 'FAILED', 'HIGH', 'INVALID', 'RECALLED', 'REJECTED', 'SUSPENDED'].includes(status)) return 'suspended';
-  return 'warning';
-}
-
-function titleCase(value: string | number) {
-  return String(value).replace(/[_-]+/g, ' ').toLowerCase().replace(/(^|\s)\S/g, (letter) => letter.toUpperCase());
 }

@@ -104,8 +104,9 @@ export function useLocalList<Row>(rows: readonly Row[], searchText: (row: Row) =
 }
 
 export function LocalSearchTable<Row>({
-  columns, empty, label, rows, rowKey, searchText, renderRow,
+  actions, columns, empty, label, rows, rowKey, searchText, renderRow,
 }: {
+  readonly actions?: ReactNode;
   readonly columns: readonly string[];
   readonly empty: string;
   readonly label: string;
@@ -115,9 +116,10 @@ export function LocalSearchTable<Row>({
   readonly renderRow: (row: Row) => ReactNode;
 }) {
   const list = useLocalList(rows, searchText);
+  const search = <ListSearch label={`Search ${label.toLowerCase()}`} value={list.search} onChange={list.setSearch} />;
   return (
     <div className="pricing-list">
-      <ListSearch label={`Search ${label.toLowerCase()}`} value={list.search} onChange={list.setSearch} />
+      {actions ? <div className="pricing-list-tools">{search}{actions}</div> : search}
       {list.rows.length ? <ListTable columns={columns} label={label} rows={list.rows} rowKey={rowKey} renderRow={renderRow} /> :
         <p className="pricing-message" role="status">{list.search.trim() ? 'No results match your search.' : empty}</p>}
       <ListPagination count={list.count} onPage={list.setPage} page={list.page} />

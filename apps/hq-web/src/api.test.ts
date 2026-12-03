@@ -415,9 +415,9 @@ describe('cash control routes', () => {
       }),
     );
     vi.stubGlobal('fetch', fetchMock);
-    setHQTenantContext('tenant-123');
+    setHQTenantContext('different-hq-tenant');
 
-    await approveCashMovement('movement-1', 'csrf-123');
+    await approveCashMovement('movement-1', 'csrf-123', 'tenant-123');
 
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/pos/shift/cash-movements/movement-1/approve/',
@@ -439,9 +439,9 @@ describe('cash control routes', () => {
       }),
     );
     vi.stubGlobal('fetch', fetchMock);
-    setHQTenantContext('tenant-123');
+    setHQTenantContext('different-hq-tenant');
 
-    await startCashExceptionReview('report-1', 'Investigate till variance.', 'csrf-123');
+    await startCashExceptionReview('report-1', 'Investigate till variance.', 'csrf-123', 'tenant-123');
 
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/pos/shift/reports/report-1/start-cash-review/',

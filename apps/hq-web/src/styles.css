@@ -3463,57 +3463,6 @@ tbody tr:hover {
   background: #d89614;
 }
 
-.cash-control-guide {
-  margin-bottom: 24px;
-}
-
-.cash-control-steps {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 10px;
-  margin-top: 20px;
-}
-
-.cash-control-steps > div {
-  display: grid;
-  min-height: 130px;
-  align-content: start;
-  gap: 7px;
-  padding: 15px;
-  border: 1px solid var(--line);
-  border-radius: 11px;
-  background: var(--panel);
-  box-shadow: var(--shadow);
-}
-
-[data-theme="light"] .cash-control-steps > div {
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
-}
-
-.cash-control-steps span {
-  display: grid;
-  width: 28px;
-  height: 28px;
-  place-items: center;
-  border-radius: 50%;
-  color: var(--teal-600);
-  background: var(--teal-100);
-  font-size: 0.78rem;
-  font-weight: 900;
-}
-
-.cash-control-steps strong {
-  color: var(--ink);
-  font-size: 0.9rem;
-}
-
-.cash-control-steps small {
-  color: var(--muted);
-  line-height: 1.45;
-}
-
 .business-checkbox {
   display: flex;
   align-items: center;
@@ -3526,44 +3475,6 @@ tbody tr:hover {
 .business-checkbox input {
   width: 18px;
   height: 18px;
-}
-
-.cash-exception-panel {
-  margin-bottom: 24px;
-  border-color: rgba(244, 63, 94, 0.4);
-}
-
-.cash-review-details {
-  display: grid;
-  gap: 0;
-  margin: 0;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  overflow: hidden;
-}
-
-.cash-review-details > div {
-  display: grid;
-  grid-template-columns: minmax(130px, 0.4fr) 1fr;
-  gap: 16px;
-  padding: 11px 14px;
-  border-bottom: 1px solid var(--line);
-}
-
-.cash-review-details > div:last-child {
-  border-bottom: 0;
-}
-
-.cash-review-details dt {
-  color: var(--muted);
-  font-size: 0.78rem;
-  font-weight: 800;
-}
-
-.cash-review-details dd {
-  margin: 0;
-  color: var(--ink);
-  font-size: 0.84rem;
 }
 
 .row-detail {
@@ -7291,26 +7202,12 @@ td .digest {
   }
 }
 
-@media (max-width: 1200px) {
-  .cash-control-steps {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
 @media (max-width: 760px) {
-  .cash-control-steps {
-    grid-template-columns: 1fr;
-  }
-
   .workspace-switcher {
     width: 100%;
     min-width: 0;
   }
 
-  .cash-review-details > div {
-    grid-template-columns: 1fr;
-    gap: 4px;
-  }
 }
 .business-dialog-backdrop {
   place-items: center;
