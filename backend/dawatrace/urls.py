@@ -5,6 +5,7 @@ from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from apps.platform.admin_shell import admin_shell
 from apps.platform.client_version_views import PosClientVersionCheckView
 from apps.platform.clinical_workspace import ClinicalGovernancePageView
+from apps.platform.executive_dashboard import ExecutiveDashboardView, ExecutiveNotificationAcknowledgeView
 from apps.platform.overview_work import HQOverviewQueueView
 from apps.platform.release_views import (
     PosReleaseArtifactView,
@@ -34,6 +35,10 @@ urlpatterns = [
     path("api/health/", health, name="health"),
     path("api/platform/", PlatformInfoView.as_view(), name="platform-info"),
     path("api/v1/", include("apps.platform.activation_urls")),
+    path("api/hq/executive/", ExecutiveDashboardView.as_view(), name="hq-executive"),
+    path("api/hq/executive/<slug:metric>/", ExecutiveDashboardView.as_view(), name="hq-executive-metric"),
+    path("api/hq/executive/notifications/<uuid:notification_id>/acknowledge/", ExecutiveNotificationAcknowledgeView.as_view(),
+         name="hq-executive-notification-acknowledge"),
     path("api/hq/overview/", HQOverviewView.as_view(), name="hq-overview"),
     path("api/hq/overview/queues/<slug:queue>/", HQOverviewQueueView.as_view(), name="hq-overview-queue"),
     path("api/hq/workspace/", HQWorkspaceView.as_view(), name="hq-workspace"),

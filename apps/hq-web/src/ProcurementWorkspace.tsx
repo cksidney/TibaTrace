@@ -100,6 +100,7 @@ const procurementTabs: readonly { readonly key: ProcurementTab; readonly icon: I
 function linkedProcurementTab(): ProcurementTab {
   if (window.location.hash === '#operations/orders') return 'orders';
   if (window.location.hash === '#operations/quality') return 'quality';
+  if (window.location.hash === '#operations/receiving') return 'receiving';
   return 'suppliers';
 }
 

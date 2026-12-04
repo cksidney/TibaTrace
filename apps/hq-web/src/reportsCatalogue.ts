@@ -153,8 +153,8 @@ export const REPORT_CATALOGUE: readonly ReportDefinition[] = [
   {
     id: 'sales-period',
     category: 'sales',
-    name: 'Dispensing collections by period',
-    description: 'Gross settled dispensing collections; refunds, unpaid orders and retail carts excluded. Not accrual revenue.',
+    name: 'Settled collections by period',
+    description: 'Gross settled clinical and retail collections by period, channel and currency. Refunds have a separate report.',
     audience: 'Commercial',
     cadence: 'Daily',
     status: 'preview',
@@ -163,8 +163,8 @@ export const REPORT_CATALOGUE: readonly ReportDefinition[] = [
   {
     id: 'sales-by-branch',
     category: 'sales',
-    name: 'Dispensing collections by branch',
-    description: 'Gross settled dispensing collections by branch, currency and tender. Not accrual revenue.',
+    name: 'Settled collections by branch',
+    description: 'Gross settled clinical and retail collections by branch, currency and tender.',
     audience: 'Commercial',
     cadence: 'Daily',
     status: 'preview',
@@ -173,8 +173,8 @@ export const REPORT_CATALOGUE: readonly ReportDefinition[] = [
   {
     id: 'sales-refunds',
     category: 'sales',
-    name: 'Completed dispensing refunds',
-    description: 'Completed payment reversals by completion date, branch, currency and tender.',
+    name: 'Completed clinical and retail refunds',
+    description: 'Completed payment reversals and retail refunds by completion date, branch, currency and tender.',
     audience: 'Finance',
     cadence: 'Daily',
     status: 'preview',

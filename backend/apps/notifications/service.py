@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 
+from django.db import transaction
 from django.utils import timezone
 
 from apps.audit.service import log_audit
@@ -148,3 +149,29 @@ def evaluate_regulatory_expiries(tenant_id: object | None = None) -> list[Regula
         processed.append(track)
 
     return processed
+
+
+@transaction.atomic
+def acknowledge_notification(scoped_notifications, notification_id, actor):
+    """Record the first acknowledgement consistently across notification workspaces."""
+    from apps.audit.service import log_audit, log_platform_audit
+
+    notification = scoped_notifications.select_for_update().filter(pk=notification_id).first()
+    if notification is None or notification.is_acknowledged:
+        return notification
+    timestamp = timezone.now()
+    notification.is_acknowledged = True
+    notification.acknowledged_at = timestamp
+    notification.acknowledged_by = actor
+    fields = ["is_acknowledged", "acknowledged_at", "acknowledged_by", "updated_at"]
+    if not notification.is_read:
+        notification.is_read, notification.read_at, notification.read_by = True, timestamp, actor
+        fields += ["is_read", "read_at", "read_by"]
+    notification.save(update_fields=fields)
+    event = {"actor_id": actor.pk, "action": "INTEGRATION_NOTIFICATION_ACKNOWLEDGED",
+             "model_name": "IntegrationNotification", "object_id": notification.pk}
+    if notification.tenant_id:
+        log_audit(tenant_id=notification.tenant_id, **event)
+    else:
+        log_platform_audit(**event)
+    return notification

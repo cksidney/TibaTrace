@@ -571,6 +571,80 @@ export async function loadHQOverview(signal?: AbortSignal, tenantId = activeTena
   return (await response.json()) as HQOverview;
 }
 
+export interface ExecutiveMetric {
+  readonly key: string;
+  readonly title: string;
+  readonly group: string;
+  readonly basis: string;
+  readonly source: string;
+  readonly href: string;
+  readonly action: string;
+  readonly day_only: boolean;
+  readonly priority: boolean;
+  readonly count: number;
+  readonly active?: number;
+  readonly unvalued?: number;
+  readonly amounts?: readonly { readonly currency: string; readonly amount: string }[];
+}
+
+export interface ExecutiveSnapshot {
+  readonly tenant_id: string;
+  readonly tenant_name: string;
+  readonly demo: boolean;
+  readonly date: string;
+  readonly today: string;
+  readonly period_start: string;
+  readonly period_end: string;
+  readonly time_zone: string;
+  readonly generated_at: string;
+  readonly metrics: readonly ExecutiveMetric[];
+}
+
+export interface ExecutiveRecord {
+  readonly id: string;
+  readonly tenant_id: string;
+  readonly tenant_name: string;
+  readonly reference: string;
+  readonly status: string;
+  readonly context: string;
+  readonly location: string;
+  readonly date: string | null;
+  readonly detail?: string;
+  readonly currency?: string | null;
+  readonly amount?: string | number | null;
+  readonly batch?: string;
+  readonly message?: string;
+  readonly gross?: string | number;
+  readonly refunds?: string | number;
+}
+
+function executiveGet<Data>(path: string, tenantId: string, query: URLSearchParams, signal: AbortSignal): Promise<Data> {
+  return fetch(`/api/hq/executive/${path}?${query}`, {
+    credentials: 'include', headers: { Accept: 'application/json', ...(tenantId ? { 'X-Tenant-ID': tenantId } : {}) }, signal,
+  }).then((response) => {
+    if (!response.ok) throw new HQApiError(response.status, 'The Executive Dashboard data could not be loaded.');
+    return response.json() as Promise<Data>;
+  });
+}
+
+export function loadExecutiveSnapshot(tenantId: string, date: string, signal: AbortSignal) {
+  return executiveGet<ExecutiveSnapshot>('', tenantId, new URLSearchParams({ date }), signal);
+}
+
+export async function loadExecutivePage(tenantId: string, query: WorkspacePageQuery, signal: AbortSignal): Promise<WorkspacePage<ExecutiveRecord>> {
+  const [key, date = ''] = (query.scope ?? '').split(':');
+  const page = await executiveGet<{ count: number; results: readonly ExecutiveRecord[] }>(
+    `${encodeURIComponent(key ?? '')}/`, tenantId, new URLSearchParams({ date, page: String(query.page), search: query.search }), signal,
+  );
+  return { count: page.count, rows: page.results };
+}
+
+export function acknowledgeExecutiveNotification(id: string, tenantId: string, csrfToken: string) {
+  return mutateJson<{ id: string; acknowledged_at: string }>(
+    `/api/hq/executive/notifications/${encodeURIComponent(id)}/acknowledge/`, 'POST', {}, csrfToken, tenantId,
+  );
+}
+
 export interface OverviewWorkItem {
   readonly id: string;
   readonly tenant_id: string;

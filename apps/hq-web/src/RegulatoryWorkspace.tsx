@@ -27,6 +27,11 @@ interface RegulatoryWorkspaceProps {
 }
 
 type RegulatoryTab = 'alerts' | 'tenant' | 'guide';
+function linkedQueue(): RegulatoryTab | null {
+  const [view, target] = window.location.hash.split('/');
+  return view === '#regulatory' && (target === 'alerts' || target === 'tenant') ? target : null;
+}
+
 type RecallActionType = 'PATIENT_CONTACT' | 'PRODUCT_RETURN' | 'DESTRUCTION' | 'REGULATORY_REPORT' | 'STOCK_RELEASE';
 
 type DialogMode =
@@ -54,7 +59,7 @@ export function RegulatoryWorkspace({ csrfToken, overview }: RegulatoryWorkspace
   );
   const [choice, setChoice] = useState('');
   const tenantId = (isOwner && selectableTenants.some((tenant) => tenant.id === choice) ? choice : '') || overview.tenant_id || (isOwner ? selectableTenants[0]?.id ?? '' : '');
-  const [activeTab, setActiveTab] = useState<RegulatoryTab | null>(() => window.location.hash === '#regulatory/tenant' ? 'tenant' : null);
+  const [activeTab, setActiveTab] = useState<RegulatoryTab | null>(linkedQueue);
   const [alertRecord, setAlertRecord] = useState<RegulatoryAlert | null>(null);
   const [caseId, setCaseId] = useState('');
   const [refresh, setRefresh] = useState(0);
@@ -80,7 +85,7 @@ export function RegulatoryWorkspace({ csrfToken, overview }: RegulatoryWorkspace
   useEffect(() => { setCaseId(''); }, [tenantId]);
   useEffect(() => {
     const openTenantQueue = () => {
-      if (window.location.hash === '#regulatory/tenant') { setCaseId(''); setActiveTab('tenant'); }
+      if (linkedQueue()) { setCaseId(''); setAlertRecord(null); setActiveTab(linkedQueue()); }
     };
     window.addEventListener('hashchange', openTenantQueue);
     return () => window.removeEventListener('hashchange', openTenantQueue);
@@ -182,7 +187,7 @@ export function RegulatoryWorkspace({ csrfToken, overview }: RegulatoryWorkspace
   const scopeName = selectableTenants.find((tenant) => tenant.id === tenantId)?.name || overview.tenant_name;
   const feedback = notice ? <p className="gov-feedback" role="status"><Icon name="check" /> {notice}</p> : null;
   const closeQueue = () => {
-    if (window.location.hash === '#regulatory/tenant') window.history.replaceState(null, '', '#regulatory');
+    if (linkedQueue()) window.history.replaceState(null, '', '#regulatory');
     setActiveTab(null); setCaseId(''); setAlertRecord(null);
   };
   const tab = activeTab === 'alerts' && isOwner ? 'alerts' : activeTab === 'alerts' ? null : activeTab;

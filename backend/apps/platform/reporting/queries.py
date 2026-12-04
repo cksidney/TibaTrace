@@ -8,11 +8,12 @@ from django.db.models.functions import TruncDay, TruncHour, TruncMonth, TruncWee
 
 from apps.audit.models import AuditEvent
 from apps.inventory.models import InventoryBalance, InventoryLedgerEntry
-from apps.pos_transactions.models import RetailCashReceipt, RetailCashRefund
+from apps.pos_transactions.models import RetailCashRefund
 from apps.prescription.payment_models import PaymentReversal, PaymentSettlement
 
 from .module_source_queries import MODULE_REPORTS, MODULE_SNAPSHOTS, query_module_report
 from .operator_source_queries import OPERATOR_REPORTS, OPERATOR_SNAPSHOTS, query_operator_report
+from .payment_facts import legacy_retail_receipts
 from .source_queries import SOURCE_REPORTS, SOURCE_SNAPSHOTS, query_source_report
 
 MAX_ROWS = 5000
@@ -120,12 +121,10 @@ def query_report(report_id, tenant_id, actor, window):
         qs = qs.annotate(period=trunc[granularity](date_field, tzinfo=timezone.utc))
         groups = qs.values("period", branch, currency, tender).annotate(amount_total=Sum("amount"), events=Count("pk"))
         rows = [[row["period"].isoformat(), row[branch], row[currency], row[tender], str(row["amount_total"]), str(row["events"]), "CLINICAL"] for row in _bounded(groups)]
-        retail_model = RetailCashRefund if refunds else RetailCashReceipt
+        retail_facts = RetailCashRefund.all_objects.all() if refunds else legacy_retail_receipts()
         retail_date = "completed_at" if refunds else "settled_at"
         retail_branch = "register__location__code" if refunds else "transaction__branch__code"
-        retail = _period(retail_model.all_objects.filter(tenant_id=tenant_id), retail_date, window)
-        if not refunds:
-            retail = retail.filter(transaction__payment_intents__isnull=True)
+        retail = _period(retail_facts.filter(tenant_id=tenant_id), retail_date, window)
         ledger_retail = (PaymentReversal.all_objects.filter(tenant_id=tenant_id, status="COMPLETED", settlement__payment_tender__payment_intent__retail_transaction__isnull=False)
                          if refunds else PaymentSettlement.all_objects.filter(tenant_id=tenant_id, payment_tender__payment_intent__retail_transaction__isnull=False))
         ledger_retail = _period(ledger_retail, date_field, window).annotate(period=trunc[granularity](date_field, tzinfo=timezone.utc))

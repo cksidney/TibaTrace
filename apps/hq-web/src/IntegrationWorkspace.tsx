@@ -163,6 +163,11 @@ const TABS: readonly { readonly id: IntegrationTab; readonly label: string }[] =
   { id: 'rules', label: 'Governance rules' },
 ];
 
+function integrationTabFromHash(): IntegrationTab {
+  const [view, tab] = window.location.hash.split('/');
+  return view === '#integration' ? TABS.find((item) => item.id === tab)?.id ?? 'providers' : 'providers';
+}
+
 function rows<T>(value: unknown): T[] {
   if (Array.isArray(value)) return value as T[];
   if (value && typeof value === 'object' && Array.isArray((value as { results?: unknown }).results)) {
@@ -213,7 +218,12 @@ export function IntegrationWorkspace({ csrfToken }: IntegrationWorkspaceProps) {
   const [deadLetters, setDeadLetters] = useState<DeadLetter[]>([]);
   const [health, setHealth] = useState<ReadonlyMap<string, HealthSnapshot>>(new Map());
   const [providerResources, setProviderResources] = useState<ReadonlyMap<string, ProviderResources>>(new Map());
-  const [activeTab, setActiveTab] = useState<IntegrationTab>('providers');
+  const [activeTab, setActiveTab] = useState<IntegrationTab>(integrationTabFromHash);
+  useEffect(() => {
+    const openLinkedTab = () => setActiveTab(integrationTabFromHash());
+    window.addEventListener('hashchange', openLinkedTab);
+    return () => window.removeEventListener('hashchange', openLinkedTab);
+  }, []);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');

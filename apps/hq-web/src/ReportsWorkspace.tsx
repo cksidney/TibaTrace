@@ -118,6 +118,16 @@ function useSummaryMap(overview: HQOverview) {
   );
 }
 
+function linkedReport() {
+  const [path, search] = window.location.hash.split('?');
+  const [view, id] = (path ?? '').split('/');
+  const report = view === '#reports' ? REPORT_CATALOGUE.find((item) => item.id === id) : undefined;
+  const parameters = new URLSearchParams(search);
+  const from = parameters.get('from') ?? '';
+  const to = parameters.get('to') ?? '';
+  return { id: report?.id, range: report && from && to && !reportRangeError(from, to) ? { from, to } : null };
+}
+
 export function ReportsWorkspace({
   csrfToken,
   overview,
@@ -131,7 +141,7 @@ export function ReportsWorkspace({
   const [category, setCategory] = useState<CategoryFilter>('ALL');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
-  const [selectedId, setSelectedId] = useState<string | null>(REPORT_CATALOGUE[0]?.id ?? null);
+  const [selectedId, setSelectedId] = useState<string | null>(() => linkedReport().id ?? REPORT_CATALOGUE[0]?.id ?? null);
   const [format, setFormat] = useState<ReportExportFormat>('pdf');
   const [busyId, setBusyId] = useState('');
   const [error, setError] = useState('');
@@ -149,10 +159,26 @@ export function ReportsWorkspace({
     return () => controller.abort();
   }, [overview.tenant_id]);
 
-  const [datePreset, setDatePreset] = useState<DatePresetId>('THIS_MONTH');
+  const [exactRange, setExactRange] = useState(() => linkedReport().range);
+  const [datePreset, setDatePreset] = useState<DatePresetId>(() => exactRange ? 'CUSTOM' : 'THIS_MONTH');
   const initialRange = useMemo(() => calculatePresetRange('THIS_MONTH'), []);
-  const [startDateTimeIso, setStartDateTimeIso] = useState(initialRange.start);
-  const [endDateTimeIso, setEndDateTimeIso] = useState(initialRange.end);
+  const [startDateTimeIso, setStartDateTimeIso] = useState(() => exactRange ? formatLocalIso(new Date(exactRange.from)) : initialRange.start);
+  const [endDateTimeIso, setEndDateTimeIso] = useState(() => exactRange ? formatLocalIso(new Date(exactRange.to)) : initialRange.end);
+  useEffect(() => {
+    const openLinkedReport = () => {
+      const { id, range } = linkedReport();
+      if (!id) return;
+      setSelectedId(id);
+      if (range) {
+        setExactRange(range);
+        setDatePreset('CUSTOM');
+        setStartDateTimeIso(formatLocalIso(new Date(range.from)));
+        setEndDateTimeIso(formatLocalIso(new Date(range.to)));
+      }
+    };
+    window.addEventListener('hashchange', openLinkedReport);
+    return () => window.removeEventListener('hashchange', openLinkedReport);
+  }, []);
   const [granularity, setGranularity] = useState<ReportGranularity>('DAILY');
   const rangeError = useMemo(
     () => reportRangeError(startDateTimeIso, endDateTimeIso),
@@ -162,6 +188,7 @@ export function ReportsWorkspace({
   const applyPreset = (preset: DatePresetId) => {
     setDatePreset(preset);
     if (preset !== 'CUSTOM') {
+      setExactRange(null);
       const range = calculatePresetRange(preset);
       setStartDateTimeIso(range.start);
       setEndDateTimeIso(range.end);
@@ -217,8 +244,8 @@ export function ReportsWorkspace({
     setValidation(null);
     try {
       const filterOpts: ReportFilterOptions = support.period_filter ? {
-        fromIso: new Date(startDateTimeIso).toISOString(),
-        toIso: new Date(endDateTimeIso).toISOString(),
+        fromIso: exactRange?.from ?? new Date(startDateTimeIso).toISOString(),
+        toIso: exactRange?.to ?? new Date(endDateTimeIso).toISOString(),
         granularity,
       } : {};
       const next = await downloadEnterpriseReport(
@@ -304,6 +331,7 @@ export function ReportsWorkspace({
                 onChange={(e) => {
                   setStartDateTimeIso(e.target.value);
                   setDatePreset('CUSTOM');
+                  setExactRange(null);
                 }}
               />
             </label>
@@ -317,6 +345,7 @@ export function ReportsWorkspace({
                 onChange={(e) => {
                   setEndDateTimeIso(e.target.value);
                   setDatePreset('CUSTOM');
+                  setExactRange(null);
                 }}
               />
             </label>
@@ -486,7 +515,7 @@ export function ReportsWorkspace({
           </footer>
         </article>
 
-        <aside className="panel reports-detail-panel">
+        <aside className="panel reports-detail-panel" id="report-details">
           <header className="panel-header access-panel-header">
             <div>
               <p className="eyebrow">Pack particulars</p>

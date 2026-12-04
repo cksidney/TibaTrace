@@ -197,7 +197,7 @@ interface NavigationItem {
 
 const navigation: readonly NavigationItem[] = [
   { key: 'overview', label: 'Overview', caption: 'Command centre', icon: 'overview' },
-  { key: 'executive', label: 'Executive Dashboard', caption: '18 Command Centre widgets', icon: 'overview' },
+  { key: 'executive', label: 'Executive Dashboard', caption: 'Leadership and operational risk', icon: 'overview' },
   { key: 'network', label: 'Pharmacy network', caption: 'Tenants and locations', icon: 'network' },
   { key: 'people', label: 'Patients & People', caption: 'Care and commercial records', icon: 'patients' },
   { key: 'catalogue', label: 'Medicine catalogue', caption: 'SKUs and product governance', icon: 'clinical' },
@@ -263,9 +263,9 @@ const viewMeta: Record<WorkspaceView, { readonly eyebrow: string; readonly title
     description: 'A consolidated view of safety, stock, clinical and network signals across the active workspace.',
   },
   executive: {
-    eyebrow: 'Executive Command Centre',
-    title: 'Executive Operations & Risk Dashboard',
-    description: 'Explore example operational, clinical, inventory, financial and regulatory indicators. Values shown here are illustrative.',
+    eyebrow: 'Executive & command',
+    title: 'Executive Dashboard',
+    description: 'Leadership metrics and operational risk.',
   },
   regulatory: {
     eyebrow: 'Regulatory Compliance Engine',
@@ -586,7 +586,7 @@ export function Dashboard({
     }
   }, [selectedTenantId]);
 
-  const needsWorkspace = activeView !== 'overview';
+  const needsWorkspace = activeView !== 'overview' && activeView !== 'executive';
   useEffect(() => {
     if (!needsWorkspace) return;
     const controller = new AbortController();
@@ -678,7 +678,7 @@ export function Dashboard({
     { href: '/pos/', title: 'Install or open POS', description: 'Windows and Android till installers', icon: 'store' as const },
     { href: '/api/docs/', title: 'API documentation', description: 'Integration contracts', icon: 'docs' as const },
   ];
-  const openOverviewWorkflow = async (destination: string, tenantId?: string) => {
+  const openScopedWorkflow = async (destination: string, tenantId?: string) => {
     if (!canOpenHqDestination(overview, destination)) return;
     if (tenantId && tenantId !== selectedTenantId) {
       if (!isPlatformAdmin) return;
@@ -762,7 +762,7 @@ export function Dashboard({
                 <Icon name="alert" />
                 {attentionCount ? <span className="notification-badge">{attentionCount}</span> : null}
               </button>
-              {notificationsOpen ? <OverviewAttentionDialog overview={overview} onClose={() => setNotificationsOpen(false)} onOpen={openOverviewWorkflow} /> : null}
+              {notificationsOpen ? <OverviewAttentionDialog overview={overview} onClose={() => setNotificationsOpen(false)} onOpen={openScopedWorkflow} /> : null}
             </div>
             <div className="popover-anchor account-menu-anchor" ref={userMenuAnchorRef}>
               <button
@@ -797,7 +797,7 @@ export function Dashboard({
         </header>
 
         <main id="main-content">
-          {!['overview', 'pricing', 'catalogue', 'inventory', 'cash', 'insurance', 'clinical', 'regulatory'].includes(activeView) ? <section className="page-intro">
+          {!['overview', 'executive', 'pricing', 'catalogue', 'inventory', 'cash', 'insurance', 'clinical', 'regulatory'].includes(activeView) ? <section className="page-intro">
             <div>
               <p className="eyebrow">{meta.eyebrow}</p>
               <h1>{meta.title}</h1>
@@ -823,15 +823,9 @@ export function Dashboard({
           ) : null}
 
           {activeView === 'overview' ? <OverviewWorkspace key={overview.tenant_id} overview={overview} shortcuts={overviewShortcuts}
-            refreshing={refreshing} scopePending={switchingTenant} onRefresh={onRefresh} onOpen={openOverviewWorkflow} /> : null}
-          {activeView === 'executive' ? <ExecutiveDashboard csrfToken={csrfToken} onNavigate={(tab) => {
-            const destinations: Readonly<Record<string, WorkspaceView>> = {
-              Dispensing: 'commerce', Inventory: 'inventory', Insurance: 'insurance',
-              Regulatory: 'regulatory', Sales: 'commerce', Procurement: 'operations',
-              'National Integration': 'integration', Administration: 'access',
-            };
-            setActiveView(destinations[tab] ?? 'overview');
-          }} /> : null}
+            refreshing={refreshing} scopePending={switchingTenant} onRefresh={onRefresh} onOpen={openScopedWorkflow} /> : null}
+          {activeView === 'executive' ? <ExecutiveDashboard key={overview.tenant_id} csrfToken={csrfToken}
+            tenantId={overview.tenant_id} scopePending={switchingTenant} onNavigate={openScopedWorkflow} /> : null}
           {activeView === 'network' ? <NetworkView csrfToken={csrfToken} onChanged={onRefresh} overview={overview} /> : null}
           {activeView === 'people' ? <PeopleWorkspace csrfToken={csrfToken} data={overview.tenant_id === selectedTenantId ? scopedWorkspace : null} failed={workspaceFailed} onWorkspaceChanged={reloadWorkspace} overview={overview} /> : null}
           {activeView === 'catalogue' ? <CatalogueView key={overview.tenant_id} csrfToken={csrfToken} data={scopedWorkspace} failed={workspaceFailed} onWorkspaceChanged={reloadWorkspace} overview={overview} /> : null}
@@ -6064,6 +6058,7 @@ function openHqDestination(destination: string, onNavigate?: (view: WorkspaceVie
 }
 
 function resolveFocusTargetId(view: WorkspaceView, focus: string): string {
+  if (view === 'reports' && focus) return 'report-details';
   const map: Partial<Record<WorkspaceView, Record<string, string>>> = {
     catalogue: {
       skus: 'catalogue-skus',

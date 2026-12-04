@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from django.utils import timezone
 from rest_framework.decorators import action
+from rest_framework.exceptions import NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet, ReadOnlyModelViewSet
@@ -17,7 +18,7 @@ from apps.notifications.serializers import (
     NotificationRolePreferenceSerializer,
     RegulatoryExpiryTrackSerializer,
 )
-from apps.notifications.service import evaluate_regulatory_expiries
+from apps.notifications.service import acknowledge_notification, evaluate_regulatory_expiries
 
 
 class IntegrationNotificationViewSet(ReadOnlyModelViewSet):
@@ -30,7 +31,9 @@ class IntegrationNotificationViewSet(ReadOnlyModelViewSet):
         tenant_id = getattr(self.request, "tenant_id", None)
         if tenant_id:
             return IntegrationNotification.all_objects.filter(tenant_id=tenant_id)
-        return IntegrationNotification.all_objects.all()
+        if self.request.user.is_platform_admin or self.request.user.is_superuser:
+            return IntegrationNotification.all_objects.all()
+        return IntegrationNotification.all_objects.none()
 
     @action(detail=True, methods=["post"], url_path="read")
     def mark_read(self, request, pk=None):
@@ -43,12 +46,11 @@ class IntegrationNotificationViewSet(ReadOnlyModelViewSet):
 
     @action(detail=True, methods=["post"], url_path="acknowledge")
     def acknowledge(self, request, pk=None):
-        notif = self.get_object()
-        notif.is_acknowledged = True
-        notif.acknowledged_at = timezone.now()
-        notif.acknowledged_by = request.user
-        notif.save(update_fields=["is_acknowledged", "acknowledged_at", "acknowledged_by", "updated_at"])
-        return Response(IntegrationNotificationSerializer(notif).data)
+        visible = self.get_object()
+        recorded = acknowledge_notification(self.get_queryset(), visible.pk, request.user)
+        if recorded is None:
+            raise NotFound("Notification unavailable.")
+        return Response(IntegrationNotificationSerializer(recorded).data)
 
 
 class NotificationRolePreferenceViewSet(ModelViewSet):
