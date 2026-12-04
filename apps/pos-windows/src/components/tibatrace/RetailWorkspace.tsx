@@ -234,7 +234,7 @@ export function RetailWorkspace({ apiFetch, deviceId, journal = null, onPaymentB
 
   return (
     <main className="pos-retail" style={layoutFor(viewport)} aria-label="Retail sale workspace">
-      <header className="pos-page-heading pos-retail-heading"><div><span className="pos-eyebrow">Retail checkout</span><h1>A smooth sale, start to finish.</h1><p>Find the right item. Check the basket. Settle with confidence.</p></div><button className="pos-button" type="button" onClick={() => { setReturnsOpen(true); requestAnimationFrame(() => returnsPanel.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })); }}><PosIcon name="sync" size={16} /> Returns & refunds</button></header>
+      <header className="pos-page-heading pos-retail-heading"><div><h1>Retail checkout</h1></div><button className="pos-button" type="button" onClick={() => { setReturnsOpen(true); requestAnimationFrame(() => returnsPanel.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })); }}><PosIcon name="sync" size={16} /> Returns & refunds</button></header>
       <section className="pos-retail-search" style={panel} aria-label="Product search and barcode input">
         <SectionTitle title="Find and add" detail="Scan first, then search the sellable catalogue." />
         <label style={labelStyle}>
@@ -249,7 +249,7 @@ export function RetailWorkspace({ apiFetch, deviceId, journal = null, onPaymentB
             <option value="">Select store</option>
             {stores.map((store) => (
               <option key={store.id} value={store.id}>
-                {store.name} · {store.location_type}
+                {store.name}
               </option>
             ))}
           </select>
