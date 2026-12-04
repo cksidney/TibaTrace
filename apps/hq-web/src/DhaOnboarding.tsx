@@ -65,7 +65,7 @@ export function DhaOnboarding({ path, request, onClose, onChange }: {
     }
   }
 
-  return <IntakeModal title="DHA onboarding & evidence" className="dha-onboarding-modal" busy={busy} onClose={onClose} initialFocus="dialog">
+  return <IntakeModal title="DHA onboarding & evidence" className="dha-onboarding-modal" busy={busy} onClose={onClose} initialFocus="heading">
     {error && <p role="alert" className="business-dialog-error">{error}</p>}
     {!report && !error && <p role="status">Loading branch readiness…</p>}
     {report && <>
