@@ -72,6 +72,36 @@ it('shows a background catalogue suggestion and waits for the reviewer to save i
   expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body)).review.master_catalogue_code).toBe('ET-500');
 });
 
+it('filters the opening list to medicines needing a SKU and keeps stock forms out of draft preparation', async () => {
+  const item = { ...page.results[0]!, status: 'DETAILS_COMPLETE', assigned_sku_code: 'PAR', missing_details: [],
+    review: { item_kind: 'MEDICINE', sales_unit: 'tablet', counted_quantity: '10', confirmed_price: '2.00' } };
+  const fetchMock = vi.fn(async (path: string) => {
+    if (path.startsWith('/api/medicines/initial-setup/')) {
+      return Response.json({ ...page, can_stage_opening_file: true, results: [item] });
+    }
+    return Response.json([]);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  const openDraft = vi.fn();
+  await act(async () => root.render(<LegacyItemSetup csrfToken="csrf-test" tenantId="tenant-a" onCreateMedicineSku={openDraft} />));
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  const filter = [...container.querySelectorAll('select')].find((select) =>
+    [...select.options].some((option) => option.value === 'needs_medicine_sku'))!;
+  act(() => {
+    filter.value = 'needs_medicine_sku';
+    filter.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  expect(fetchMock.mock.calls[1]![0]).toContain('stock=needs_medicine_sku');
+  act(() => [...container.querySelectorAll('button')].find((button) => button.textContent === 'Prepare SKU')!.click());
+  await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+  const dialog = document.body.querySelector('[role=dialog]')!;
+  expect(dialog.textContent).toContain('Reserved SKU PAR');
+  expect(dialog.textContent).not.toContain('Quarantine custody');
+  act(() => [...dialog.querySelectorAll('button')].find((button) => button.textContent === 'Create medicine SKU draft')!.click());
+  expect(openDraft).toHaveBeenCalledWith(expect.objectContaining({ id: item.id, assigned_sku_code: 'PAR' }));
+});
+
 it('keeps imported stock separate and allows an auditable partial manager save', async () => {
   const saved = {
     ...page.results[0]!,

@@ -21,6 +21,7 @@ import { ExecutiveDashboard } from './ExecutiveDashboard.js';
 import { GS1Workspace } from './GS1Workspace.js';
 import { IntegrationWorkspace } from './IntegrationWorkspace.js';
 import { LegacyItemSetup } from './LegacyItemSetup.js';
+import { prepareOpeningMedicineSku } from './openingMedicineSku.js';
 import { CommerceOperations } from './CommerceOperations.js';
 import { CommercialPricing } from './CommercialPricing.js';
 import './PricingWorkspace.css';
@@ -3810,6 +3811,7 @@ function CatalogueSkuIntakeDialog({
 }) {
   const [tenantId, setTenantId] = useState(initialTenantId);
   const [options, setOptions] = useState<CatalogueIntakeOptions | null>(null);
+  const [preparation, setPreparation] = useState<ReturnType<typeof prepareOpeningMedicineSku> | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -3835,16 +3837,23 @@ function CatalogueSkuIntakeDialog({
     const controller = new AbortController();
     setLoading(true);
     setError('');
-    loadCatalogueIntakeOptions(tenantId, controller.signal)
-      .then((value) => {
+    const referenceCode = openingItem?.review.master_catalogue_code?.trim();
+    const referenceRequest = referenceCode && openingItem?.review.ppb_registration_number?.trim()
+      ? loadGovernmentCatalogue({ query: referenceCode, tenantId, pageSize: 25 }, controller.signal).catch(() => null)
+      : Promise.resolve(null);
+    Promise.all([loadCatalogueIntakeOptions(tenantId, controller.signal), referenceRequest])
+      .then(([value, catalogue]) => {
         if (controller.signal.aborted) return;
+        const prepared = openingItem ? prepareOpeningMedicineSku(openingItem.review, catalogue?.results ?? [], value) : null;
         setOptions(value);
+        setPreparation(prepared);
         setForm((current) => ({
           ...current,
           dose_form_id: value.dose_forms.some((item) => item.id === current.dose_form_id) ? current.dose_form_id : '',
           active_substance_id: value.substances.some((item) => item.id === current.active_substance_id) ? current.active_substance_id : '',
           manufacturer_id: value.manufacturers.some((item) => item.id === current.manufacturer_id) ? current.manufacturer_id : '',
           package_definition_id: value.packages.some((item) => item.id === current.package_definition_id) ? current.package_definition_id : '',
+          ...prepared?.fields,
         }));
       })
       .catch((cause: unknown) => {
@@ -3852,11 +3861,12 @@ function CatalogueSkuIntakeDialog({
       })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [tenantId]);
+  }, [tenantId, openingItem]);
 
   const setField = (name: keyof typeof form, value: string) => setForm((current) => ({ ...current, [name]: value }));
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (busy || loading || preparation?.strengthConflict) return;
     setBusy(true);
     setError('');
     try {
@@ -3875,7 +3885,7 @@ function CatalogueSkuIntakeDialog({
   };
 
   return (
-    <IntakeModal title="Create product & SKU" className="catalogue-intake-dialog" busy={busy} onClose={onClose}>
+    <IntakeModal title={openingItem ? 'Prepare selling-pack SKU' : 'Create product & SKU'} className="catalogue-intake-dialog" busy={busy} onClose={onClose}>
         {tenants.length ? (
           <label className="business-field"><span>Operating tenant</span><select onChange={(event) => setTenantId(event.target.value)} required value={tenantId}>{tenants.map((tenant) => <option key={tenant.id} value={tenant.id}>{tenant.name}</option>)}</select></label>
         ) : null}
@@ -3883,18 +3893,24 @@ function CatalogueSkuIntakeDialog({
         {error && !options ? <p className="business-dialog-error" role="alert"><Icon name="alert" /> {error}</p> : null}
         {options ? (
           <form onSubmit={(event) => void submit(event)}>
-            <p className="business-dialog-confirm"><Icon name="shield" /> This creates a draft clinical product, brand record, and tenant SKU. It will not enter stock or sales until a catalogue reviewer activates it.</p>
+            <p className="business-dialog-confirm"><Icon name="shield" /> {openingItem
+              ? 'Check the medicine and selling pack. Save the SKU as a draft for catalogue activation.'
+              : 'Save a draft clinical product, brand record and tenant SKU for catalogue activation.'}</p>
             {openingItem && <p>{openingName} · {openingItem.review.pack_description} · Selling unit {openingItem.review.sales_unit} · National reference {openingItem.review.master_catalogue_code}</p>}
+            {preparation?.reference && <p className="muted-cell">eTCD and PPB registration match the saved reference.</p>}
+            {preparation?.strengthConflict && <p className="business-dialog-error" role="alert">The saved pack strength differs from the national reference. Review both before preparing this SKU.</p>}
             <div className="catalogue-intake-grid">
-              <label className="business-field"><span>Clinical product code<b>Required</b></span><input maxLength={100} onChange={(event) => setField('clinical_code', event.target.value)} required value={form.clinical_code} /></label>
+              {!openingItem && <label className="business-field"><span>Clinical product code<b>Required</b></span><input maxLength={100} onChange={(event) => setField('clinical_code', event.target.value)} required value={form.clinical_code} /></label>}
               <label className="business-field"><span>Canonical medicine name<b>Required</b></span><input maxLength={255} onChange={(event) => setField('canonical_name', event.target.value)} required value={form.canonical_name} /></label>
               <label className="business-field"><span>Dose form<b>Required</b></span><select onChange={(event) => setField('dose_form_id', event.target.value)} required value={form.dose_form_id}><option value="">Select form from the pack</option>{options.dose_forms.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
               <label className="business-field"><span>Active ingredient<b>Required</b></span><select onChange={(event) => setField('active_substance_id', event.target.value)} required value={form.active_substance_id}><option value="">Select the verified ingredient</option>{options.substances.map((item) => <option key={item.id} value={item.id}>{item.canonical_name}</option>)}</select></label>
               <label className="business-field"><span>Strength<b>Required</b></span><input min="0.0001" onChange={(event) => setField('strength_value', event.target.value)} required step="0.0001" type="number" value={form.strength_value} /></label>
               <label className="business-field"><span>Strength unit<b>Required</b></span><input maxLength={50} onChange={(event) => setField('strength_unit', event.target.value)} required value={form.strength_unit} /></label>
-              <label className="business-field"><span>Manufactured product code<b>Required</b></span><input maxLength={100} onChange={(event) => setField('manufactured_code', event.target.value)} required value={form.manufactured_code} /></label>
+              {!openingItem && <label className="business-field"><span>Manufactured product code<b>Required</b></span><input maxLength={100} onChange={(event) => setField('manufactured_code', event.target.value)} required value={form.manufactured_code} /></label>}
               <label className="business-field"><span>Brand name<b>Required</b></span><input maxLength={255} onChange={(event) => setField('brand_name', event.target.value)} required value={form.brand_name} /></label>
-              <label className="business-field"><span>Manufacturer</span><select onChange={(event) => setField('manufacturer_id', event.target.value)} required={Boolean(openingItem)} value={form.manufacturer_id}><option value="">Select manufacturer</option>{options.manufacturers.map((item) => <option key={item.id} value={item.id}>{item.legal_name}</option>)}</select></label>
+              <label className="business-field"><span>Manufacturer</span><select onChange={(event) => setField('manufacturer_id', event.target.value)} required={Boolean(openingItem)} value={form.manufacturer_id}><option value="">Select manufacturer</option>{options.manufacturers.map((item) => <option key={item.id} value={item.id}>{item.legal_name}</option>)}</select>
+                {preparation?.missingManufacturer && !form.manufacturer_id && <small>The catalogue reference lists {preparation.reference?.manufacturer_name}. Ask the catalogue administrator to verify the manufacturer record if it is missing.</small>}
+              </label>
               <label className="business-field"><span>Market authorisation number</span><input maxLength={150} onChange={(event) => setField('market_authorisation_number', event.target.value)} value={form.market_authorisation_number} /></label>
               <label className="business-field"><span>Tenant SKU code<b>{openingItem?.assigned_sku_code ? 'Reserved' : 'Required'}</b></span><input maxLength={100} onChange={(event) => setField('sku_code', event.target.value)} readOnly={Boolean(openingItem?.assigned_sku_code)} required value={form.sku_code} /></label>
               <label className="business-field"><span>SKU display name<b>Required</b></span><input maxLength={255} onChange={(event) => setField('display_name', event.target.value)} required value={form.display_name} /></label>
@@ -3902,9 +3918,9 @@ function CatalogueSkuIntakeDialog({
               <label className="business-field"><span>VAT category<b>Required</b></span><select onChange={(event) => setField('tax_category', event.target.value)} required value={form.tax_category}><option value="">Select verified VAT category</option><option value="STANDARD">Standard rated</option><option value="ZERO_RATED">Zero rated</option><option value="EXEMPT">Exempt</option></select></label>
               <label className="business-field"><span>Barcode / GTIN</span><input maxLength={100} onChange={(event) => setField('default_barcode', event.target.value)} value={form.default_barcode} /></label>
             </div>
-            {openingItem && <label className="legacy-exclude"><input type="checkbox" required />The verified selling pack has one active ingredient.</label>}
+            {openingItem && <label className="legacy-exclude"><input type="checkbox" required />I checked the brand, manufacturer, strength, form and selling pack. This medicine has one active ingredient.</label>}
             {error ? <p className="business-dialog-error" role="alert"><Icon name="alert" /> {error}</p> : null}
-            <footer><button className="secondary-button" disabled={busy} onClick={onClose} type="button">Cancel</button><button className="primary-button" disabled={busy || loading} type="submit">{busy ? 'Creating draft…' : 'Create draft product'}</button></footer>
+            <footer><button className="secondary-button" disabled={busy} onClick={onClose} type="button">Cancel</button><button className="primary-button" disabled={busy || loading || preparation?.strengthConflict} type="submit">{busy ? 'Creating draft…' : 'Create draft product'}</button></footer>
           </form>
         ) : null}
     </IntakeModal>

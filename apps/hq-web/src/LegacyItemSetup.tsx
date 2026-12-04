@@ -172,7 +172,7 @@ export function LegacyItemSetup({ csrfToken, tenantId = '', catalogueRevision = 
       </div></header>
     {!catalogue && (compact ? <details className="compact-opening-tools"><summary>Opening stock progress and count sheets</summary>{overviewTools}</details> : overviewTools)}
     {data && data.summary.total > 0 ? <div className="legacy-tools"><label>Find an item<input type="search" value={query} placeholder={catalogue ? 'Name, item code, barcode, eTCD or PPB' : 'Name, SKU or legacy code'} onChange={(e) => { setQuery(e.target.value); setPage(1); }} /></label>
-      {!catalogue && <label>Source balance<select value={stock} onChange={(e) => { setStock(e.target.value); setPage(1); }}><option value="">All items</option><option value="positive">Positive balances</option><option value="negative">Negative balances</option></select></label>}
+      {!catalogue && <label>Show<select value={stock} onChange={(e) => { setStock(e.target.value); setPage(1); }}><option value="">All items</option><option value="needs_medicine_sku">Ready for medicine SKU</option><option value="positive">Positive source balances</option><option value="negative">Negative source balances</option></select></label>}
       <label>Sort by<select value={sort} onChange={(e) => { setSort(e.target.value); setPage(1); }}><option value="">{catalogue ? 'Item No.' : 'Source balance'}</option><option value="recent">Recently updated</option></select></label>
       {catalogue ? <button type="button" className="secondary-button" disabled={downloadingItems || loading} onClick={() => void downloadItems()}><Icon name="docs" /> {downloadingItems ? 'Preparing list…' : 'Download item list'}</button>
         : <button type="button" className="secondary-button" disabled={loading} onClick={() => setRefresh((r) => r + 1)}>Refresh</button>}</div>
@@ -209,6 +209,7 @@ export function LegacyItemSetup({ csrfToken, tenantId = '', catalogueRevision = 
           <span className="legacy-setup-cell-label" aria-hidden="true">{setupColumns[4]}</span>
           <span className="status-badge status-warning">{item.completion?.phase || labels[item.status] || item.status}</span>
           {item.completion?.sku_code && <small className="legacy-code">{item.completion.sku_code}</small>}
+          {!item.completion?.phase && item.status === 'DETAILS_COMPLETE' && item.review.item_kind === 'MEDICINE' && !item.review.opening_sku_code && <small className="legacy-code">Selling-pack SKU needed</small>}
           {item.count_confirmation && !item.completion?.phase && <small className="legacy-code">Count from {item.count_confirmation.counted_on} confirmed</small>}
           {!item.completion?.phase && item.status === 'IN_PROGRESS' && item.missing_details.length > 0 && <details className="legacy-setup-issues">
             <summary tabIndex={0}>{item.missing_details.length} {item.missing_details.length === 1 ? 'detail' : 'details'} needed</summary>
@@ -219,7 +220,7 @@ export function LegacyItemSetup({ csrfToken, tenantId = '', catalogueRevision = 
         </td>
         <td role="cell" className="legacy-setup-row-actions"><div className="legacy-setup-buttons">
           {!item.completion?.phase && <button type="button" className="secondary-button" disabled={!data.can_edit || loading} onClick={() => { setSelected(item); setNotice(''); }}>Complete details</button>}
-          {((data.can_stage_opening_file && item.status === 'DETAILS_COMPLETE' && !item.completion?.phase) || (data.can_release_opening_file && item.completion?.phase === 'QUARANTINED')) && <button type="button" className="secondary-button" disabled={loading} onClick={() => { setSelected(null); setCompletionItem(item); }}>{item.completion?.phase === 'QUARANTINED' ? 'Independent release' : 'Stage opening setup'}</button>}
+          {((data.can_stage_opening_file && item.status === 'DETAILS_COMPLETE' && !item.completion?.phase) || (data.can_release_opening_file && item.completion?.phase === 'QUARANTINED')) && <button type="button" className="secondary-button" disabled={loading} onClick={() => { setSelected(null); setCompletionItem(item); }}>{item.completion?.phase === 'QUARANTINED' ? 'Independent release' : item.review.item_kind === 'MEDICINE' && !item.review.opening_sku_code ? 'Prepare SKU' : 'Stage opening setup'}</button>}
           </div>
           {item.completion?.price_version_id && <small className="legacy-code">Linked price version: {item.completion.price_version_id}. Review and publish in Pricing.</small>}
         </td></tr>)}

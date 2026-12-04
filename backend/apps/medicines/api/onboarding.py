@@ -137,10 +137,19 @@ class LegacyItemList(SetupScope):
             negative_stock=Count("pk", filter=Q(source_quantity__lt=0)),
             excluded=Count("pk", filter=Q(review__excluded=True)),
         )
-        reviewed = qs.exclude(review={}).only("review").iterator()
-        summary["details_complete"] = sum(
-            setup_status(item, previous_count=count_confirmation(item, count_evidence)) == "DETAILS_COMPLETE" for item in reviewed
-        )
+        stock = request.query_params.get("stock", "")
+        needs_medicine_sku = stock == "needs_medicine_sku"
+        reviewed = qs.exclude(review={}).only(*(("review", "completion") if needs_medicine_sku else ("review",)))
+        sku_candidates = []
+        summary["details_complete"] = 0
+        for item in reviewed.iterator():
+            if setup_status(item, previous_count=count_confirmation(item, count_evidence)) != "DETAILS_COMPLETE":
+                continue
+            summary["details_complete"] += 1
+            if needs_medicine_sku and not item.completion and item.review.get("item_kind") == "MEDICINE" and not item.review.get("opening_sku_code"):
+                sku_candidates.append(item.pk)
+        if needs_medicine_sku:
+            qs = qs.filter(pk__in=sku_candidates)
         source_date = qs.order_by("pk").values_list("import_batch__source_date", flat=True).first()
         query = request.query_params.get("q", "").strip()[:200]
         if query:
@@ -155,9 +164,9 @@ class LegacyItemList(SetupScope):
                            | Q(source_product__upload_canonical__ppb_registration_number__icontains=query)
                            | Q(source_product__upload_canonical__brand__icontains=query)
                            | Q(source_product__upload_canonical__active_ingredient__icontains=query))
-        if request.query_params.get("stock") == "positive":
+        if stock == "positive":
             qs = qs.filter(source_quantity__gt=0)
-        elif request.query_params.get("stock") == "negative":
+        elif stock == "negative":
             qs = qs.filter(source_quantity__lt=0)
         ordering = {"recent": "-updated_at", "item_code": "legacy_code"}.get(
             request.query_params.get("sort"), "-source_quantity"

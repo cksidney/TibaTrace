@@ -107,6 +107,15 @@ def test_batch_validation_readiness_and_no_activation(setup_data):
     completed = post()
     assert completed.status_code == 200 and completed.data["status"] == "DETAILS_COMPLETE"
     assert completed.data["saleable"] is False and not CommercialSKU.all_objects.exists()
+    list_url = "/api/medicines/initial-setup/"
+    filter_params = {"stock": "needs_medicine_sku"}
+    listing = client.get(list_url, filter_params, HTTP_X_TENANT_ID=str(tenant.pk))
+    assert listing.status_code == 200
+    assert [entry["id"] for entry in listing.data["results"]] == [str(item.pk)]
+    review["opening_sku_code"] = "EXISTING-DRAFT"
+    assert post().status_code == 200
+    listing = client.get(list_url, filter_params, HTTP_X_TENANT_ID=str(tenant.pk))
+    assert listing.status_code == 200 and listing.data["count"] == 0
     review["batches"][0]["expiry_date"] = timezone.localdate().isoformat()
     assert "Expired stock must be separated; it cannot be released" in post().data["missing_details"]
     review["batches"][0]["quantity"] = "-1"
