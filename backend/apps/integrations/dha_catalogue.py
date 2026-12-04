@@ -5,6 +5,8 @@ Source: https://hie-docs.dha.go.ke/catalog (reviewed 2026-10-24).
 """
 from dataclasses import dataclass
 
+from apps.integrations.dha_products import PRODUCT_OPERATIONS
+
 
 @dataclass(frozen=True)
 class Operation:
@@ -15,6 +17,7 @@ class Operation:
     visit: bool = False
     claims: bool = False
     multipart: bool = False
+    product_catalogue_kind: str = ""
 
 
 OPERATIONS = {
@@ -69,6 +72,8 @@ OPERATIONS = {
     "callback_register": Operation("POST", "/tenants/{hie_tenant_id}/endpoints", "dha.configure"),
     "callback_operation": Operation("POST", "/tenants/{facility_id}/endpoints/{endpoint_id}/operations", "dha.configure"),
     "callback_list": Operation("GET", "/tenants/{hie_tenant_id}/endpoints", "dha.configure"),
+    **{code: Operation("GET", f"/{kind}", "dha.terminology", product_catalogue_kind=kind)
+       for kind, code in PRODUCT_OPERATIONS.items()},
 }
 
 SHR_RESOURCES = frozenset(("Encounter", "EpisodeOfCare", "Observation", "Condition", "Procedure", "Medication",

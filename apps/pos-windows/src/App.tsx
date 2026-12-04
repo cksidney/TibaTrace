@@ -673,12 +673,12 @@ export function OperationsConsole({
               setClinicalReviewError('');
               setReviewFindingId(findingId);
             }}
-          /> : <aside className="pos-queue-guide"><span className="pos-eyebrow">Your dispensing workspace</span><h2>A clear path to safe supply.</h2><p>Select a prescription to see its patient, clinical checks and next permitted action.</p><ol><li><b>Review</b><span>Confirm identity and the prescription.</span></li><li><b>Prepare</b><span>Complete screening and independent checks.</span></li><li><b>Settle & hand over</b><span>Record payment, counselling and collection.</span></li></ol><div className="pos-guide-note"><PosIcon name="shield" /><span>Clinical and payment gates stay in place at every step.</span></div><button type="button" className="pos-button" onClick={() => setShowKeyboardHelp(true)}><PosIcon name="help" size={17} /> Keyboard shortcuts <kbd>F1</kbd></button></aside>}
+          /> : <aside className="pos-queue-guide"><h2>Dispensing steps</h2><p>Select a prescription to see its patient, clinical checks and next permitted action.</p><ol><li><b>Review</b><span>Confirm identity and the prescription.</span></li><li><b>Prepare</b><span>Complete screening and independent checks.</span></li><li><b>Settle & hand over</b><span>Record payment, counselling and collection.</span></li></ol><div className="pos-guide-note"><PosIcon name="shield" /><span>Clinical and payment gates stay in place at every step.</span></div><button type="button" className="pos-button" onClick={() => setShowKeyboardHelp(true)}><PosIcon name="help" size={17} /> Keyboard shortcuts <kbd>F1</kbd></button></aside>}
         </div>
       </div>
 
       {state.selected ? <ActionBar
-        nextLabel={next ? next.label : 'No action available'}
+        nextLabel={next?.label ?? (stages.every(stage => stage.state === 'COMPLETE') ? 'Dispensing complete' : 'Review status')}
         canTakePayment={state.gate.canTakePayment}
         canConfirmCollection={state.gate.canConfirmCollection}
         onOpenPayment={() => setActiveStep('payment')}
@@ -1066,7 +1066,7 @@ function Queue({
   }
   return (
     <div className="pos-queue" style={{ display: 'flex', flexDirection: 'column', gap: spacing.lg }}>
-      <header className="pos-page-heading"><div><span className="pos-eyebrow">Clinical dispensing</span><h1>Prescription workspace</h1><p>One patient. Every check. A confident handover.</p></div><button className="pos-button" type="button" disabled={busy} onClick={onRefresh}><PosIcon name="sync" size={16} /> Refresh queue</button></header>
+      <header className="pos-page-heading"><div><span className="pos-eyebrow">Clinical dispensing</span><h1>Prescription workspace</h1></div><button className="pos-button" type="button" disabled={busy} onClick={onRefresh}><PosIcon name="sync" size={16} /> Refresh queue</button></header>
       <div className="pos-queue-search"><PosIcon name="search" /><input aria-label="Search dispensing queue" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Find a patient, reference or prescription…" /><span>{queue.length} waiting</span></div>
       {tasks.length > 0 ? (
         <div>
@@ -1327,28 +1327,28 @@ function EpisodeStepNav({
   }[] = [
     {
       id: 'items',
-      label: 'Prescription & Items',
+      label: 'Prescription',
       shortcut: 'F4',
       badge: `${preparedCount}/${linesCount} prepared`,
       badgeColor: preparedCount === linesCount && linesCount > 0 ? '#10B981' : undefined,
     },
     {
       id: 'payment',
-      label: 'Payment & Billing',
+      label: 'Payment',
       shortcut: 'F8',
       badge: paymentState.replace(/_/g, ' '),
       badgeColor: paymentState === 'PAID' || paymentState === 'WAIVED' ? '#10B981' : undefined,
     },
     {
       id: 'handover',
-      label: 'Handover & Counselling',
+      label: 'Handover',
       shortcut: 'F10',
       badge: isCollected ? 'Collected' : 'Pending',
       badgeColor: isCollected ? '#10B981' : undefined,
     },
     {
       id: 'timeline',
-      label: 'Timeline & Audit',
+      label: 'Timeline',
       shortcut: '',
       badge: 'History',
     },
@@ -1357,16 +1357,7 @@ function EpisodeStepNav({
   return (
     <nav
       aria-label="Episode workflow steps"
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: spacing.xs,
-        padding: 4,
-        background: surface.sunken,
-        borderRadius: 10,
-        marginTop: spacing.sm,
-        overflowX: 'auto',
-      }}
+      className="pos-episode-tabs"
     >
       {steps.map((s) => {
         const isActive = activeStep === s.id;
@@ -1375,11 +1366,12 @@ function EpisodeStepNav({
             key={s.id}
             type="button"
             disabled={busy}
+            aria-current={isActive ? 'page' : undefined}
             onClick={() => onStepChange(s.id)}
             style={{
-              flex: 1,
-              minWidth: 160,
-              padding: '8px 12px',
+              minWidth: 0,
+              minHeight: 42,
+              padding: '5px 6px',
               borderRadius: 8,
               border: 'none',
               background: isActive ? surface.raised : 'transparent',
@@ -1393,7 +1385,7 @@ function EpisodeStepNav({
               transition: 'background 0.15s ease',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center', gap: 4 }}>
               <span style={{ fontWeight: isActive ? 700 : 500, fontSize: fontSize.body }}>
                 {s.label}
               </span>
@@ -1563,7 +1555,7 @@ function ActionBar({
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: spacing.md }}>
-        <span style={{ fontSize: fontSize.caption, color: text.secondary }}>Next: {nextLabel}</span>
+        <span style={{ fontSize: fontSize.caption, color: text.secondary }}><b>Workflow status</b> · {nextLabel}</span>
         {onOpenHelp ? (
           <button
             type="button"
@@ -1589,13 +1581,7 @@ function ActionBar({
       </div>
 
       <div style={{ marginLeft: 'auto', display: 'flex', gap: spacing.sm, flexWrap: 'wrap', alignItems: 'center' }}>
-        {primary ? (
-          <PrimaryButton onClick={primary.onClick}>{primary.label}</PrimaryButton>
-        ) : (
-          <span style={{ alignSelf: 'center', color: text.tertiary, fontSize: fontSize.caption }}>
-            Complete the required clinical or workflow step to continue.
-          </span>
-        )}
+        {primary && <PrimaryButton onClick={primary.onClick}>{primary.label}</PrimaryButton>}
       </div>
     </footer>
   );

@@ -23,7 +23,9 @@ from rest_framework.views import APIView
 from apps.integrations.dha_catalogue import OPERATIONS
 from apps.integrations.dha_client import DhaClient, DhaError
 from apps.integrations.dha_models import DhaCallback, DhaConnection, DhaExchange, DhaVisit
-from apps.integrations.dha_security import protect, readiness, reveal, secret, validate_config
+from apps.integrations.dha_onboarding import activation_fields, onboarding_report
+from apps.integrations.dha_products import PRODUCT_OPERATIONS
+from apps.integrations.dha_security import protect, readiness, reveal, sandbox_uat_allowed, secret, validate_config
 from apps.integrations.dha_workflows import (
     audit,
     authorize,
@@ -101,6 +103,48 @@ class CommandSerializer(serializers.Serializer):
     idempotency_key = serializers.CharField(max_length=100, min_length=8)
     visit = serializers.UUIDField(required=False)
     path_values = serializers.DictField(child=serializers.CharField(max_length=120), default=dict)
+
+
+class SandboxUatSerializer(serializers.Serializer):
+    revision = serializers.IntegerField(min_value=1)
+    authorization_reference = serializers.CharField(min_length=5, max_length=250)
+
+
+class ProductCatalogueQuerySerializer(serializers.Serializer):
+    kind = serializers.ChoiceField(choices=tuple(PRODUCT_OPERATIONS))
+    filters = serializers.DictField()
+    idempotency_key = serializers.CharField(max_length=100, min_length=8)
+
+
+class OnboardingReportSerializer(serializers.Serializer):
+    branch = serializers.CharField()
+    environment = serializers.ChoiceField(choices=["SANDBOX", "PRODUCTION"])
+    revision = serializers.IntegerField()
+    state = serializers.CharField()
+    connectivity_validated_at = serializers.DateTimeField(allow_null=True)
+    connection_blockers = serializers.ListField(child=serializers.CharField())
+    product_catalogue = inline_serializer(name="DhaProductCatalogueReadiness", fields={
+        "available": serializers.BooleanField(), "setup_blocker": serializers.CharField(allow_blank=True),
+    })
+    exchange_enabled = serializers.BooleanField()
+    sandbox_uat = inline_serializer(name="DhaSandboxUatReadiness", fields={
+        "permitted_on_server": serializers.BooleanField(), "test_mode": serializers.BooleanField(),
+        "can_start": serializers.BooleanField(),
+    })
+    approval_references_recorded = serializers.DictField(child=serializers.BooleanField())
+    exchange_counts = serializers.DictField(child=serializers.IntegerField())
+
+
+class ProductCatalogueResultSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    operation = serializers.CharField()
+    state = serializers.CharField()
+    attempts = serializers.IntegerField()
+    http_status = serializers.IntegerField(allow_null=True)
+    error_code = serializers.CharField(allow_blank=True)
+    next_attempt_at = serializers.DateTimeField(allow_null=True)
+    created_at = serializers.DateTimeField()
+    response = serializers.JSONField(required=False)
 
 
 class DhaConnectionViewSet(viewsets.GenericViewSet):
@@ -184,10 +228,11 @@ class DhaConnectionViewSet(viewsets.GenericViewSet):
                 raise DomainError(blockers)
             body, _ = DhaClient(connection).call(OPERATIONS["facility_search"], "/facilities/search",
                 {"identifier": connection.configuration["facility_id"], "identifier-type": "fr-code"})
-            if not isinstance(body, dict) or connection.configuration["facility_id"] not in {body.get("frCode"), body.get("fidCode")}:
+            if not isinstance(body, dict) or connection.configuration["facility_id"] not in (body.get("frCode"), body.get("fidCode")):
                 raise DomainError("DHA did not confirm the configured facility identifier.")
-            DhaConnection.all_objects.filter(pk=connection.pk, tenant_id=connection.tenant_id, revision=connection.revision).update(
-                validated_revision=connection.revision, validated_at=timezone.now())
+            if not DhaConnection.all_objects.filter(pk=connection.pk, tenant_id=connection.tenant_id, revision=connection.revision).update(
+                    validated_revision=connection.revision, validated_at=timezone.now()):
+                raise DomainError("Connection setup changed during the check. Validate the new revision.")
             connection.refresh_from_db()
             audit(connection, request.user, "CONNECTIVITY_VALIDATED", connection.pk, revision=connection.revision)
             return Response(self.get_serializer(connection).data)
@@ -198,6 +243,41 @@ class DhaConnectionViewSet(viewsets.GenericViewSet):
         if not (request.user.is_platform_admin or request.user.is_superuser):
             raise PermissionDenied("Platform Owner approval is required for DHA activation.")
 
+    @extend_schema(responses=OnboardingReportSerializer)
+    @action(detail=True, methods=["get"])
+    def onboarding(self, request, pk=None):
+        connection = self.connection()
+        report = onboarding_report(connection, is_owner=request.user.is_platform_admin or request.user.is_superuser)
+        return Response(OnboardingReportSerializer(report).data)
+
+    @extend_schema(request=SandboxUatSerializer, responses={200: ConnectionSerializer})
+    @action(detail=True, methods=["post"], url_path="start-sandbox-uat")
+    def start_sandbox_uat(self, request, pk=None):
+        connection = self.connection()
+        self.require_owner(request)
+        serializer = SandboxUatSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        with transaction.atomic():
+            connection = DhaConnection.all_objects.select_for_update().select_related("tenant", "branch").get(
+                pk=connection.pk, tenant_id=connection.tenant_id)
+            if not sandbox_uat_allowed(connection):
+                raise PermissionDenied("Sandbox UAT requires a sandbox branch authorised on an isolated UAT server.")
+            if connection.revision != data["revision"]:
+                raise ValidationError("Connection setup changed. Review the current revision before starting UAT.")
+            check = readiness(connection)
+            if not check["ready"] or not connection.validated_at:
+                raise ValidationError(check["blockers"] or ["Validate connectivity before starting UAT."])
+            if connection.state == "SANDBOX" and connection.approval_evidence.get("sandbox_test_authorization") == data["authorization_reference"]:
+                return Response(self.get_serializer(connection).data)
+            if connection.state not in {"DISABLED", "SUSPENDED"} or connection.approval_evidence.get("sandbox_uat"):
+                raise ValidationError("This connection already has a sandbox workflow or recorded UAT approval.")
+            connection.state = "SANDBOX"
+            connection.approval_evidence = {"sandbox_test_authorization": data["authorization_reference"]}
+            connection.save(update_fields=["state", "approval_evidence", "updated_at"])
+            audit(connection, request.user, "SANDBOX_UAT_STARTED", connection.pk, revision=connection.revision)
+        return Response(self.get_serializer(connection).data)
+
     @action(detail=True, methods=["post"])
     @extend_schema(request=inline_serializer(name="DhaActivationEvidence", fields={
         "evidence": serializers.DictField(child=serializers.CharField())}), responses=ConnectionSerializer)
@@ -205,9 +285,7 @@ class DhaConnectionViewSet(viewsets.GenericViewSet):
         connection = self.connection()
         self.require_owner(request)
         evidence = request.data.get("evidence", {})
-        fields = ("sandbox_uat", "security_review", "system_dpia", "facility_approval")
-        if connection.environment == "PRODUCTION":
-            fields += ("dha_approval", "production_access")
+        fields = activation_fields(connection.environment)
         if not isinstance(evidence, dict) or any(not isinstance(evidence.get(k), str) or not 5 <= len(evidence[k]) <= 250 for k in fields):
             raise ValidationError("Provide evidence references for: " + ", ".join(fields))
         with transaction.atomic():
@@ -236,9 +314,28 @@ class DhaConnectionViewSet(viewsets.GenericViewSet):
     def catalogue(self, request, pk=None):
         connection = self.connection()
         return Response([{ "code": code, "method": op.method, "path": op.path or connection.configuration.get("remittance_paths", {}).get(code, ""),
-            "contract_bound": bool(op.path or connection.configuration.get("remittance_paths", {}).get(code)), "capability": op.capability,
+            "contract_bound": bool(connection.configuration.get("product_catalogue_base_url")) if op.product_catalogue_kind
+            else bool(op.path or connection.configuration.get("remittance_paths", {}).get(code)), "capability": op.capability,
             "requires_visit": op.visit or (op.claims and code not in {"remittances", "remittance_claims"}),
             "claims": op.claims, "required": op.required} for code, op in OPERATIONS.items()])
+
+    @extend_schema(request=ProductCatalogueQuerySerializer,
+        responses={200: ProductCatalogueResultSerializer, 202: ProductCatalogueResultSerializer})
+    @action(detail=True, methods=["post"], url_path="product-catalogue")
+    def product_catalogue(self, request, pk=None):
+        connection = self.connection("dha.terminology")
+        serializer = ProductCatalogueQuerySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        query = serializer.validated_data
+
+        def run():
+            row = enqueue(connection, request.user, PRODUCT_OPERATIONS[query["kind"]], query["filters"], query["idempotency_key"])
+            row = execute(row)
+            result = exchange_data(row, include_response=True)
+            return Response(ProductCatalogueResultSerializer(result).data,
+                status=202 if row.state in {"PENDING", "RETRY", "IN_FLIGHT"} else 200)
+
+        return domain(run)
 
     @action(detail=True, methods=["get", "post"])
     @extend_schema(methods=["POST"], request=inline_serializer(name="DhaVisitCreate", fields={

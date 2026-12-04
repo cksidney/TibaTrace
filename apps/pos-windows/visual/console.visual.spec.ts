@@ -121,3 +121,15 @@ test('an unknown scenario fails loudly rather than rendering blank', async ({ pa
 
   expect(errors.join('\n')).toContain('Unknown visual scenario');
 });
+
+test('keeps the next clinical blocker visible and future stages disabled', async ({ page }) => {
+  await openScenario(page, 'ribbon-blocked');
+  const workflow = page.getByRole('navigation', { name: 'Dispensing workflow' });
+  await expect(workflow.getByText('2 of 9 complete')).toBeVisible();
+  await expect(workflow.getByText('Blocking interaction unresolved.', { exact: true })).toBeVisible();
+  const allSteps = workflow.getByText('All steps', { exact: true });
+  if (await allSteps.isVisible()) await allSteps.click();
+  const blockedPayment = workflow.getByRole('button', { name: /Step 7, Payment/ });
+  await expect(blockedPayment).toBeDisabled();
+  await expect(workflow.getByRole('button', { name: /Step 3, Screening/ })).toHaveAttribute('aria-current', 'step');
+});

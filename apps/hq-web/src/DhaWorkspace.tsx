@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { getHQTenantContext } from './api.js';
+import { DhaOnboarding, DhaProductLookup } from './DhaOnboarding.js';
 import { IntakeModal } from './IntakeModal.js';
 
 interface Connection {
@@ -34,6 +35,8 @@ export function DhaWorkspace({ csrfToken }: { csrfToken: string }) {
   const [loading, setLoading] = useState(true);
   const [setup, setSetup] = useState<Connection | 'new' | null>(null);
   const [approval, setApproval] = useState<Connection | null>(null);
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [catalogueOpen, setCatalogueOpen] = useState(false);
   const [result, setResult] = useState<unknown>(null);
   const [refusal, setRefusal] = useState(false);
   const connection = connections.find(c => c.id === selected);
@@ -83,6 +86,7 @@ export function DhaWorkspace({ csrfToken }: { csrfToken: string }) {
     event.preventDefault(); const form = new FormData(event.currentTarget);
     void perform(async () => {
       const config = { ...(setup === 'new' ? {} : setup?.configuration ?? {}), base_url: String(form.get('base_url')), allowed_hosts: String(form.get('allowed_hosts')).split(',').map(v => v.trim()),
+        product_catalogue_base_url: String(form.get('product_catalogue_base_url') ?? '').trim(),
         facility_id: String(form.get('facility_id')), client_id_ref: String(form.get('client_id_ref')), client_secret_ref: String(form.get('client_secret_ref')),
         callback_secret_ref: String(form.get('callback_secret_ref')), hie_tenant_id: String(form.get('hie_tenant_id') ?? ''),
         callback_hie_secret_ref: String(form.get('callback_hie_secret_ref') ?? ''), claims_enabled: form.get('claims_enabled') === 'on',
@@ -109,6 +113,11 @@ export function DhaWorkspace({ csrfToken }: { csrfToken: string }) {
     {connection && <>
       <div className="integration-section-head"><h3>{connection.branch_name} · {connection.state.toLowerCase()}</h3><span>Revision {connection.revision} · {connection.readiness.connected ? 'Enabled' : 'Activation pending'}</span></div>
       {connection.readiness.blockers.length > 0 && <ul>{connection.readiness.blockers.map(b => <li key={b}>{b}</li>)}</ul>}
+      <div className="button-row">
+        <button className="secondary-button" disabled={busy} onClick={() => setOnboardingOpen(true)}>Onboarding &amp; evidence</button>
+        <button className="secondary-button" disabled={busy || !connection.readiness.connected || !connection.configuration.product_catalogue_base_url}
+          onClick={() => setCatalogueOpen(true)}>Look up products</button>
+      </div>
       <div className="button-row"><button className="secondary-button" disabled={busy} onClick={() => setSetup(connection)}>Edit setup</button><button className="secondary-button" disabled={busy} onClick={() => void perform(async () => { await request(`${BASE}${selected}/probe/`, {}); setNotice('Token and facility connectivity validated for this revision.'); })}>Validate connectivity</button><button className="primary-button" disabled={busy || !connection.readiness.ready} onClick={() => setApproval(connection)}>Review activation evidence</button><button className="secondary-button" disabled={busy || !['ACTIVE', 'SANDBOX'].includes(connection.state)} onClick={() => void perform(async () => { await request(`${BASE}${selected}/suspend/`, {}); setNotice('Connection suspended.'); })}>Suspend</button></div>
       <h3>Patient consent and records</h3><p>Resolve and verify the patient’s CR identifier and map the requesting practitioner before opening a visit.</p>
       <button className="secondary-button" disabled={busy || !connection.readiness.connected} onClick={() => void perform(async () => { setPatients(collection<Option>(await request('/api/patients/'))); })}>Find patients</button>
@@ -129,6 +138,8 @@ export function DhaWorkspace({ csrfToken }: { csrfToken: string }) {
       {error && <p role="alert" className="business-dialog-error">{error}</p>}
       <form onSubmit={save}>{setup === 'new' && <><label className="business-field"><span>Branch</span><select name="branch" required>{branches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}</select></label><label className="business-field"><span>Environment</span><select name="environment"><option>SANDBOX</option><option>PRODUCTION</option></select></label></>}
         {(['base_url', 'allowed_hosts', 'facility_id', 'client_id_ref', 'client_secret_ref', 'callback_secret_ref', 'hie_tenant_id', 'callback_hie_secret_ref'] as const).map(k => <label className="business-field" key={k}><span>{k.replaceAll('_', ' ')}</span><input required={!['hie_tenant_id', 'callback_hie_secret_ref'].includes(k)} name={k} defaultValue={String((setup === 'new' ? initial : setup.configuration)[k as keyof typeof initial] ?? '')} /></label>)}
+        <label className="business-field"><span>DHA Product Catalogue API base (optional)</span><input type="url" name="product_catalogue_base_url"
+          defaultValue={setup === 'new' ? '' : String(setup.configuration.product_catalogue_base_url ?? '')} /></label>
         {['practitioner_map', 'prescriber_map', 'product_map', 'unit_map', 'remittance_paths'].map(k => <label className="business-field" key={k}><span>{k.replaceAll('_', ' ')} (JSON mappings)</span><textarea name={k} rows={3} defaultValue={JSON.stringify(setup === 'new' ? {} : setup.configuration[k] ?? {}, null, 2)} /></label>)}
         <p>Practitioner mappings: local user ID → verified PUID. Prescriber mappings: national practitioner ID → local practitioner ID. Product mappings: coding system|code → local SKU ID.</p>
         <label><input name="claims_enabled" type="checkbox" defaultChecked={setup !== 'new' && setup.configuration.claims_enabled === true} /> Enable SHA workflow capability for this connection</label>
@@ -138,6 +149,9 @@ export function DhaWorkspace({ csrfToken }: { csrfToken: string }) {
       {error && <p role="alert" className="business-dialog-error">{error}</p>}
       {['sandbox_uat', 'security_review', 'system_dpia', 'facility_approval', ...(approval.environment === 'PRODUCTION' ? ['dha_approval', 'production_access'] : [])].map(k => <label className="business-field" key={k}><span>{k.replaceAll('_', ' ')}</span><input name={k} required minLength={5} maxLength={250} /></label>)}
       <footer><button className="secondary-button" type="button" disabled={busy} onClick={() => setApproval(null)}>Cancel</button><button className="primary-button" disabled={busy}>Record approval and activate</button></footer></form></IntakeModal>}
+    {connection && onboardingOpen && <DhaOnboarding key={connection.id} path={`${BASE}${connection.id}/`} request={request} onClose={() => setOnboardingOpen(false)}
+      onChange={async () => { await load(); await loadDetails(); }} />}
+    {connection && catalogueOpen && <DhaProductLookup key={connection.id} path={`${BASE}${connection.id}/`} request={request} onClose={() => setCatalogueOpen(false)} />}
   </section>;
 }
 

@@ -1,103 +1,56 @@
-import {
-  STAGE_STATUS,
-  fontSize,
-  spacing,
-  stageMarker,
-  statusPalette,
-  surface,
-  text,
-} from '@dawatrace/shared/design-system/index.js';
+import type { CSSProperties } from 'react';
+import { nextAction, stageMarker, statusPalette, STAGE_STATUS } from '@dawatrace/shared/design-system/index.js';
 import type { StageView } from '@dawatrace/shared/design-system/index.js';
 
 export { stageMarker } from '@dawatrace/shared/design-system/index.js';
 
-/**
- * The nine-stage workflow ribbon.
- *
- * Stage state comes from `deriveStages`, which reads authoritative server
- * state. Visiting a screen never marks a stage complete, and a stage that has
- * not started is not selectable -- a later stage must not become a route around
- * an incomplete earlier one.
- */
-export function WorkflowRibbon({
-  stages,
-  activeStage,
-  onSelect,
-}: {
+export function WorkflowRibbon({ stages, activeStage, onSelect }: {
   readonly stages: readonly StageView[];
   readonly activeStage?: string | undefined;
   readonly onSelect?: ((stageId: string) => void) | undefined;
 }) {
+  const complete = stages.filter(stage => stage.state === 'COMPLETE').length;
+  const next = nextAction(stages);
+  const allComplete = stages.length > 0 && complete === stages.length;
+  const stagesList = () => stages.map(stage => {
+    const palette = statusPalette[STAGE_STATUS[stage.state]];
+    const active = activeStage === stage.id;
+    return (
+      <button
+        key={stage.id}
+        type="button"
+        disabled={!stage.navigable || !onSelect}
+        aria-current={active ? 'step' : undefined}
+        aria-label={`Step ${stage.step}, ${stage.label}, ${stage.state.toLowerCase().replaceAll('_', ' ')}${stage.blockedReason ? `. ${stage.blockedReason}` : ''}`}
+        title={stage.blockedReason || undefined}
+        data-state={stage.state}
+        style={{ '--stage-ink': palette.foreground, '--stage-border': palette.border, '--stage-bg': palette.surface,
+          '--stage-accent': palette.accent } as CSSProperties}
+        onClick={() => onSelect?.(stage.id)}
+      >
+        <span className="pos-stage-marker" aria-hidden="true">{stageMarker(stage.state, stage.step)}</span>
+        <span>{stage.label}</span>
+      </button>
+    );
+  });
   return (
-    <nav
-      aria-label="Dispensing workflow"
-      style={{
-        display: 'flex',
-        gap: spacing.xs,
-        padding: `${spacing.sm}px clamp(${spacing.md}px, 3vw, ${spacing.xl}px)`,
-        background: surface.raised,
-        borderBottom: `1px solid ${surface.border}`,
-        overflowX: 'auto',
-      }}
-    >
-      {stages.map((stage) => {
-        const status = STAGE_STATUS[stage.state];
-        const palette = statusPalette[status];
-        const active = activeStage === stage.id;
-        const interactive = stage.navigable && Boolean(onSelect);
-
-        return (
-          <button
-            key={stage.id}
-            type="button"
-            disabled={!interactive}
-            aria-current={active ? 'step' : undefined}
-            // Both the stage state and the reason travel to assistive tech;
-            // a blocked stage must say why, not merely look different.
-            aria-label={`Step ${stage.step}, ${stage.label}, ${stage.state.replace(/_/g, ' ').toLowerCase()}${
-              stage.blockedReason ? `. ${stage.blockedReason}` : ''
-            }`}
-            title={stage.blockedReason || undefined}
-            onClick={interactive ? () => onSelect?.(stage.id) : undefined}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: spacing.sm,
-              padding: `${spacing.sm}px ${spacing.md}px`,
-              borderRadius: 8,
-              border: `1px solid ${active ? palette.accent : surface.border}`,
-              background: active ? palette.surface : 'transparent',
-              color: stage.state === 'NOT_STARTED' ? text.tertiary : palette.foreground,
-              fontSize: fontSize.caption,
-              fontWeight: active ? 600 : 500,
-              cursor: interactive ? 'pointer' : 'default',
-              whiteSpace: 'nowrap',
-              flexShrink: 0,
-            }}
-          >
-            <span
-              aria-hidden="true"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                width: 20,
-                height: 20,
-                borderRadius: 999,
-                background: stage.state === 'COMPLETE' ? palette.accent : 'transparent',
-                border: `1px solid ${stage.state === 'COMPLETE' ? palette.accent : palette.border}`,
-                color: stage.state === 'COMPLETE' ? text.inverse : palette.foreground,
-                fontSize: 11,
-                fontWeight: 700,
-                fontVariantNumeric: 'tabular-nums',
-              }}
-            >
-              {stageMarker(stage.state, stage.step)}
-            </span>
-            {stage.label}
-          </button>
-        );
-      })}
+    <nav className="pos-workflow" aria-label="Dispensing workflow">
+      <div className="pos-workflow-heading">
+        <div><strong>{allComplete ? 'Dispensing complete' : next ? next.label : 'Dispensing progress'}</strong>
+          {next?.blockedReason && <span className="pos-workflow-reason">{next.blockedReason}</span>}
+        </div>
+        <span className="pos-workflow-count">{complete} of {stages.length} complete</span>
+      </div>
+      <div className="pos-stage-grid pos-stage-wide">{stagesList()}</div>
+      <details className="pos-stage-details">
+        <summary>
+          <span className="pos-stage-segments" aria-hidden="true">
+            {stages.map(stage => <span key={stage.id} style={{ background: statusPalette[STAGE_STATUS[stage.state]].accent }} data-state={stage.state} />)}
+          </span>
+          <span>All steps</span>
+        </summary>
+        <div className="pos-stage-grid">{stagesList()}</div>
+      </details>
     </nav>
   );
 }

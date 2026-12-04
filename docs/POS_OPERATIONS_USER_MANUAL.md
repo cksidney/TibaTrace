@@ -1,8 +1,8 @@
 # TibaTrace POS Operations User Manual
 
 - **Document owner** Esenai Group Ltd
-- **Edition** 1.1 · 1 December 2026
-- **Release basis** HQ 1.0.0-rc97, Windows POS 1.1.2 and Android POS 1.1.1
+- **Edition** 1.2 · 4 December 2026
+- **Release basis** Windows POS 1.1.3 and Android POS 1.1.2
 - **Review schedule** After sign-in, checkout or register workflow changes
 
 For TransElgon Apex cashiers, supervisors and pharmacy managers. Button names follow the Windows till. On Android, use the equivalent workspace when available on the installed build and assigned role.
@@ -38,6 +38,13 @@ Keep passwords, PINs, reset links, recovery codes and activation codes out of ti
 3. For supported split payments, confirm each tender and review the remaining balance. Confirm that payment is settled and the sale is complete before handing over goods. The receipt is available through **Print Centre** after completion.
 4. If a payment times out, open the original sale and choose **Check original payment**. Reconcile the provider or terminal result before taking any further payment. When the original attempt is confirmed absent, use **Retry original command** if offered. If payment was recorded and the sale still needs completion, follow the warning and use **Finish paid sale** when available.
 5. If **Retail store** is empty, ask the manager to check the till's branch and active stock location. If one item is missing, ask them to check the active SKU, published price, and released stock for that branch.
+
+## Follow a prescription through dispensing
+
+1. Open **Clinical** and select the prescription. Confirm the patient using the safety banner, then review the current stage and any blocker.
+2. On Windows, open **All steps** on a narrow display to review the complete workflow. Use **Prescription**, **Payment**, **Handover** and **Timeline** to see the detail and authorised actions for the selected episode.
+3. On Android, choose **Show all dispensing steps** for the complete checklist. Use the payment or collection action shown when the episode is ready.
+4. Resolve any blocker through the assigned pharmacist or supervisor. Record collection after the required handover steps.
 
 ## Handle returns, print and sync
 

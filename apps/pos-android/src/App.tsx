@@ -18,6 +18,7 @@ import type {
 } from '@dawatrace/shared/dispensing/index.js';
 import {
   action,
+  controlSize,
   fontSize,
   spacing,
   statusPalette,
@@ -284,25 +285,23 @@ function PosWorkspace({ onLogout }: { readonly onLogout: () => Promise<void> }) 
   return (
     <View style={styles.workspace}>
       <View style={styles.topBar}>
-        <TibaTraceBrand />
-        <Pressable accessibilityRole="button" onPress={() => setScreen('retail')} style={styles.secondary}>
-          <Text style={styles.secondaryLabel}>Retail</Text>
-        </Pressable>
-        <Pressable accessibilityRole="button" onPress={() => setScreen('register')} style={styles.secondary}>
-          <Text style={styles.secondaryLabel}>Register</Text>
-        </Pressable>
-        <Pressable accessibilityRole="button" onPress={() => setScreen('print')} style={styles.secondary}>
-          <Text style={styles.secondaryLabel}>Print Centre</Text>
-        </Pressable>
-        <Pressable accessibilityRole="button" onPress={() => setScreen('sync')} style={styles.secondary}>
-          <Text style={styles.secondaryLabel}>Sync Centre</Text>
-        </Pressable>
-        <Pressable accessibilityRole="button" onPress={() => setLocked(true)} style={styles.secondary}>
-          <Text style={styles.secondaryLabel}>Lock</Text>
-        </Pressable>
-        <Pressable accessibilityRole="button" onPress={() => void onLogout()} style={styles.secondary}>
-          <Text style={styles.secondaryLabel}>Sign out</Text>
-        </Pressable>
+        <View style={styles.topBarRow}>
+          <TibaTraceBrand />
+          <View style={styles.operatorActions}>
+            <Pressable accessibilityRole="button" onPress={() => setLocked(true)} style={styles.secondary}><Text style={styles.secondaryLabel}>Lock</Text></Pressable>
+            <Pressable accessibilityRole="button" onPress={() => void onLogout()} style={styles.secondary}><Text style={styles.secondaryLabel}>Sign out</Text></Pressable>
+          </View>
+        </View>
+        <View style={styles.workspaces} accessibilityLabel="POS workspaces">
+          {([{ id: 'queue', label: 'Clinical' }, { id: 'retail', label: 'Retail' }, { id: 'register', label: 'Register' },
+            { id: 'print', label: 'Print' }, { id: 'sync', label: 'Sync' }] as const).map(({ id, label }) => {
+            const selected = screen === id || (id === 'queue' && !['retail', 'register', 'print', 'sync'].includes(screen));
+            return <Pressable key={id} accessibilityRole="button" accessibilityState={{ selected }} onPress={() => setScreen(id)}
+              style={[styles.workspaceButton, selected && styles.workspaceButtonSelected]}>
+              <Text style={[styles.workspaceLabel, selected && styles.workspaceLabelSelected]}>{label}</Text>
+            </Pressable>;
+          })}
+        </View>
       </View>
       <OperationalStatusStrip
         apiBaseUrl={runtime.apiBaseUrl}
@@ -322,10 +321,13 @@ function PosWorkspace({ onLogout }: { readonly onLogout: () => Promise<void> }) 
         ) : null}
         {screen === 'episode' ? (
           <DispensingScreen
+            key={episode?.id ?? 'unselected'}
             episode={episode}
             clinical={clinical}
             gateBlockedReason={effectiveGate.blockedReason}
             canConfirmCollection={effectiveGate.canConfirmCollection}
+            canTakePayment={effectiveGate.canTakePayment}
+            onOpenPayment={() => setScreen('payment')}
             onConfirmCollection={() => setScreen('collection')}
             onReviewFinding={() => setScreen('clinical-review')}
             apiFetch={runtime.session.fetch.bind(runtime.session) as typeof fetch}
@@ -544,9 +546,8 @@ function PosWorkspace({ onLogout }: { readonly onLogout: () => Promise<void> }) 
         ) : null}
       </View>
 
-      {screen !== 'queue' ? (
+      {episode && ['episode', 'clinical-review', 'payment', 'counselling', 'collection'].includes(screen) ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.navigation} style={styles.navigationBar}>
-          <NavButton label="Queue" onPress={() => setScreen('queue')} />
           <NavButton label="Episode" onPress={() => setScreen('episode')} />
           <NavButton label="Clinical" disabled={!clinicalResult} onPress={() => setScreen('clinical-review')} />
           <NavButton
@@ -559,10 +560,6 @@ function PosWorkspace({ onLogout }: { readonly onLogout: () => Promise<void> }) 
           />
           <NavButton label="Counselling" onPress={() => setScreen('counselling')} />
           <NavButton label="Collection" onPress={() => setScreen('collection')} />
-          <NavButton label="Retail" onPress={() => setScreen('retail')} />
-          <NavButton label="Register" onPress={() => setScreen('register')} />
-          <NavButton label="Print" onPress={() => setScreen('print')} />
-          <NavButton label="Sync" onPress={() => setScreen('sync')} />
         </ScrollView>
       ) : null}
       <WorkstationLockModal
@@ -856,13 +853,19 @@ const styles = StyleSheet.create({
     minHeight: 64,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.sm,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: spacing.xs,
     borderBottomWidth: 1,
     borderBottomColor: surface.border,
     backgroundColor: surface.raised,
   },
+  topBarRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.xs },
+  operatorActions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
+  workspaces: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
+  workspaceButton: { flexGrow: 1, minHeight: controlSize.touchTarget, paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs, alignItems: 'center', justifyContent: 'center', borderRadius: 8 },
+  workspaceButtonSelected: { backgroundColor: statusPalette.SAFE.surface },
+  workspaceLabel: { fontWeight: '600', fontSize: fontSize.caption, color: text.secondary, textAlign: 'center' },
+  workspaceLabelSelected: { color: statusPalette.SAFE.foreground, fontWeight: '700' },
   progress: { position: 'absolute', zIndex: 10, top: 70, right: spacing.lg },
   notice: {
     margin: spacing.md,

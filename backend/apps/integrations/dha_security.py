@@ -42,7 +42,7 @@ def reveal(connection, value):
         raise ValidationError("DHA protected data cannot be opened for this connection.") from None
 
 
-def approved_url(config, path):
+def approved_url(config, path, *, product_catalogue=False):
     raw = config.get("base_url", "")
     if not isinstance(raw, str) or any(ord(c) < 33 for c in raw):
         raise ValidationError("A plain HTTPS DHA base URL is required.")
@@ -56,16 +56,45 @@ def approved_url(config, path):
     allowed = config.get("allowed_hosts", [])
     if (parsed.scheme != "https" or parsed.hostname not in hosts or parsed.hostname not in allowed
             or parsed.username or parsed.password or parsed.query or parsed.fragment or port not in (None, 443)
-            or not parsed.path.endswith("/api/v1") or ".." in parsed.path or "//" in parsed.path
+            or not parsed.path.endswith("/api/v1/terminology-service" if product_catalogue else "/api/v1")
+            or ".." in parsed.path or "//" in parsed.path
             or not re.fullmatch(r"/[A-Za-z0-9_/-]+", parsed.path)
             or not path.startswith("/") or ".." in path or "//" in path or "?" in path or "#" in path):
         raise ValidationError("Use an approved HTTPS DHA /api/v1 base and relative operation path.")
     return base + path
 
 
+def environment_base(value, environment, policy_name, default=None):
+    try:
+        policy = json.loads(os.environ.get(policy_name, json.dumps(default or {})))
+        allowed = policy.get(environment, [])
+        other = policy.get("PRODUCTION" if environment == "SANDBOX" else "SANDBOX", [])
+        return isinstance(allowed, list) and isinstance(other, list) and value in allowed and value not in other
+    except (ValueError, TypeError, AttributeError):
+        return False
+
+
+def approved_product_url(connection, path):
+    value = connection.configuration.get("product_catalogue_base_url", "")
+    if not isinstance(value, str) or not value:
+        raise ValidationError("Set the assigned DHA Product Catalogue API base in connection setup.")
+    if not environment_base(value.rstrip("/"), connection.environment, "TIBATRACE_DHA_PRODUCT_BASES"):
+        raise ValidationError("Allow the DHA Product Catalogue API base for this environment on the server.")
+    return approved_url({**connection.configuration, "base_url": value}, path, product_catalogue=True)
+
+
+def sandbox_uat_allowed(connection):
+    try:
+        branches = json.loads(os.environ.get("TIBATRACE_DHA_UAT_BRANCHES", "[]"))
+        return connection.environment == "SANDBOX" and isinstance(branches, list) and str(connection.branch_id) in branches
+    except (ValueError, TypeError):
+        return False
+
+
 CONFIG_FIELDS = {"base_url", "allowed_hosts", "client_id_ref", "client_secret_ref", "callback_secret_ref", "facility_id",
     "hie_tenant_id", "claims_enabled", "practitioner_map", "prescriber_map", "product_map",
-    "terminology_owner", "terminology_source", "callback_hie_secret_ref", "unit_map", "remittance_paths"}
+    "terminology_owner", "terminology_source", "callback_hie_secret_ref", "unit_map", "remittance_paths",
+    "product_catalogue_base_url"}
 
 
 def validate_config(config):
@@ -74,6 +103,8 @@ def validate_config(config):
     if not isinstance(config.get("allowed_hosts"), list) or any(not isinstance(h, str) for h in config["allowed_hosts"]):
         raise ValidationError("allowed_hosts must be a list of approved hostnames.")
     approved_url(config, "/tenants/token")
+    if config.get("product_catalogue_base_url"):
+        approved_url({**config, "base_url": config["product_catalogue_base_url"]}, "/product", product_catalogue=True)
     for key in ("client_id_ref", "client_secret_ref", "callback_secret_ref"):
         ref = config.get(key, "")
         if not re.fullmatch(r"[A-Z][A-Z0-9_]{2,127}", ref):
@@ -114,14 +145,10 @@ def validate_config(config):
 
 def readiness(connection):
     blockers = []
-    try:
-        environments = json.loads(os.environ.get("TIBATRACE_DHA_ENVIRONMENT_BASES", json.dumps({
-            "SANDBOX": ["https://ilm-dev.dha.go.ke/uat-middleware/api/v1"], "PRODUCTION": []})))
-        approved = environments.get(connection.environment, [])
-        if not isinstance(approved, list) or connection.configuration.get("base_url", "").rstrip("/") not in approved:
-            blockers.append(f"Configure the approved {connection.environment.lower()} API base on the server.")
-    except (ValueError, TypeError, AttributeError):
-        blockers.append("The DHA environment base policy requires review.")
+    base = connection.configuration.get("base_url", "")
+    if not isinstance(base, str) or not environment_base(base.rstrip("/"), connection.environment,
+            "TIBATRACE_DHA_ENVIRONMENT_BASES", {"SANDBOX": ["https://ilm-dev.dha.go.ke/uat-middleware/api/v1"]}):
+        blockers.append(f"Configure the approved {connection.environment.lower()} API base on the server.")
     try:
         validate_config(connection.configuration)
     except ValidationError as exc:
@@ -139,6 +166,8 @@ def readiness(connection):
         blockers.append("Configure DHA journal encryption keys.")
     if connection.validated_revision != connection.revision:
         blockers.append("Validate connectivity for this configuration revision.")
+    if connection.approval_evidence.get("sandbox_test_authorization") and not sandbox_uat_allowed(connection):
+        blockers.append("Sandbox UAT is no longer authorised for this branch on this server.")
     if connection.branch.status != "ACTIVE":
         blockers.append("The branch is inactive.")
     if not connection.tenant.may_operate:

@@ -44,6 +44,8 @@ export function DispensingScreen({
   clinical,
   gateBlockedReason,
   canConfirmCollection,
+  canTakePayment,
+  onOpenPayment,
   onConfirmCollection,
   onReviewFinding,
   apiFetch,
@@ -53,6 +55,8 @@ export function DispensingScreen({
   readonly clinical: AndroidClinicalSummary;
   readonly gateBlockedReason: string;
   readonly canConfirmCollection: boolean;
+  readonly canTakePayment: boolean;
+  readonly onOpenPayment: () => void;
   readonly onConfirmCollection?: (() => void) | undefined;
   readonly onReviewFinding?: (() => void) | undefined;
   readonly apiFetch?: typeof fetch | undefined;
@@ -65,6 +69,8 @@ export function DispensingScreen({
     pharmacistReviewRequired: clinical.blockingCount > 0,
   });
   const next = nextAction(stages);
+  const completed = stages.filter(stage => stage.state === 'COMPLETE').length;
+  const [showStages, setShowStages] = useState(false);
 
   if (!episode) {
     return (
@@ -78,7 +84,6 @@ export function DispensingScreen({
 
   return (
     <View style={styles.root}>
-      <View style={styles.brand}><TibaTraceBrand /></View>
       {/* The resolved name, not `patient`, which is the row's UUID. This banner
           is what an operator reads to confirm who they are dispensing for.
 
@@ -99,11 +104,22 @@ export function DispensingScreen({
           {...(onReviewFinding ? { onReview: onReviewFinding } : {})}
         />
 
-        <Text style={styles.sectionTitle}>Workflow</Text>
-        <View style={styles.stepper}>
-          {stages.map((stage) => (
-            <StageRow key={stage.id} stage={stage} />
-          ))}
+        <View style={styles.workflow}>
+          <View style={styles.workflowHeading}>
+            <Text accessibilityRole="header" style={styles.workflowTitle}>{next?.label ?? 'Dispensing progress'}</Text>
+            <Text style={styles.nextLabel}>{completed} of {stages.length} complete</Text>
+          </View>
+          <View importantForAccessibility="no-hide-descendants" style={styles.segments}>
+            {stages.map(stage => <View key={stage.id} style={[styles.segment, {
+              backgroundColor: stage.state === 'NOT_STARTED' ? surface.border : statusPalette[STAGE_STATUS[stage.state]].accent,
+            }]} />)}
+          </View>
+          {next?.blockedReason ? <Text style={styles.nextLabel}>{next.blockedReason}</Text> : null}
+          <Pressable accessibilityRole="button" accessibilityState={{ expanded: showStages }} style={styles.workflowToggle}
+            onPress={() => setShowStages(current => !current)}>
+            <Text style={styles.workflowToggleLabel}>{showStages ? 'Hide dispensing steps' : 'Show all dispensing steps'}</Text>
+          </Pressable>
+          {showStages ? <View style={styles.stepper}>{stages.map(stage => <StageRow key={stage.id} stage={stage} />)}</View> : null}
         </View>
 
         {/* Medicine lines */}
@@ -134,22 +150,15 @@ export function DispensingScreen({
         ) : null}
       </ScrollView>
 
-      <View style={styles.actionBar}>
-        <Text style={styles.nextLabel} numberOfLines={2}>
-          {gateBlockedReason || `Next: ${next?.label ?? 'No action available'}`}
-        </Text>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ disabled: !canConfirmCollection }}
-          disabled={!canConfirmCollection}
-          onPress={onConfirmCollection}
-          style={[styles.primary, !canConfirmCollection && styles.primaryDisabled]}
-        >
-          <Text style={[styles.primaryLabel, !canConfirmCollection && styles.primaryLabelDisabled]}>
-            Confirm collection
-          </Text>
-        </Pressable>
-      </View>
+      {canTakePayment || canConfirmCollection ? (
+        <View style={styles.actionBar}>
+          <Pressable accessibilityRole="button" onPress={canTakePayment ? onOpenPayment : onConfirmCollection} style={styles.primary}>
+            <Text style={styles.primaryLabel}>{canTakePayment ? 'Review payment' : 'Review collection'}</Text>
+          </Pressable>
+        </View>
+      ) : gateBlockedReason && gateBlockedReason !== next?.blockedReason ? (
+        <View style={styles.actionBar}><Text style={styles.nextLabel}>{gateBlockedReason}</Text></View>
+      ) : null}
     </View>
   );
 }
@@ -496,7 +505,6 @@ function StageRow({ stage }: { readonly stage: StageView }) {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: surface.page },
-  brand: { paddingHorizontal: spacing.lg, paddingTop: spacing.md, paddingBottom: spacing.xs },
   scroll: { paddingBottom: spacing.xxxl },
   sectionTitle: {
     marginHorizontal: spacing.lg,
@@ -507,7 +515,17 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
     color: text.tertiary,
   },
-  stepper: { margin: spacing.lg, gap: spacing.sm },
+  workflow: {
+    margin: spacing.lg, padding: spacing.md, gap: spacing.sm, backgroundColor: surface.raised,
+    borderWidth: 1, borderColor: surface.border, borderRadius: 12,
+  },
+  workflowHeading: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'baseline', gap: spacing.xs },
+  workflowTitle: { flexShrink: 1, fontSize: fontSize.bodyLarge, fontWeight: '700', color: text.primary },
+  segments: { flexDirection: 'row', gap: 4 },
+  segment: { flex: 1, height: 5, borderRadius: 4 },
+  workflowToggle: { minHeight: controlSize.touchTarget, justifyContent: 'center', alignSelf: 'flex-start' },
+  workflowToggleLabel: { color: action.primary, fontSize: fontSize.caption, fontWeight: '600' },
+  stepper: { gap: spacing.xs },
   stageRow: {
     flexDirection: 'row',
     gap: spacing.md,
@@ -627,8 +645,8 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: surface.border,
     backgroundColor: surface.raised,
-    padding: spacing.lg,
-    gap: spacing.md,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.lg,
   },
   nextLabel: { fontSize: fontSize.caption, color: text.secondary },
   primary: {
@@ -638,9 +656,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: action.primary,
   },
-  primaryDisabled: { backgroundColor: surface.sunken },
   primaryLabel: { color: action.primaryForeground, fontSize: fontSize.bodyLarge, fontWeight: '600' },
-  primaryLabelDisabled: { color: text.tertiary },
   // Empty state
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl, gap: spacing.sm },
   emptyTitle: { marginTop: spacing.md, fontSize: fontSize.sectionTitle, fontWeight: '600', color: text.primary },

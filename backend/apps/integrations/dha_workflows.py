@@ -15,7 +15,8 @@ from apps.core.permissions import require_tenant_capability
 from apps.integrations.dha_catalogue import OPERATIONS, SHR_RESOURCES
 from apps.integrations.dha_client import DhaClient, DhaError
 from apps.integrations.dha_models import DhaConnection, DhaExchange, DhaVisit
-from apps.integrations.dha_security import protect, readiness, reveal
+from apps.integrations.dha_products import product_query
+from apps.integrations.dha_security import approved_product_url, protect, readiness, reveal
 from apps.integrations.reliability import compute_backoff_seconds
 
 
@@ -120,6 +121,11 @@ def prepare(connection, actor, operation, payload, visit=None, path_values=None)
         raise ValidationError("SHA claims workflows are not enabled for this tenant/branch.")
     if not isinstance(payload, dict) or len(json.dumps(payload)) > 1024 * 1024:
         raise ValidationError("Use a bounded JSON object.")
+    if op.product_catalogue_kind:
+        if visit is not None or path_values:
+            raise ValidationError("DHA product lookups use catalogue filters only.")
+        approved_product_url(connection, op.path)
+        return op, op.path, product_query(op.product_catalogue_kind, payload), {}
     data = dict(payload)
     context = {}
     values = dict(path_values or {})
@@ -351,6 +357,11 @@ def update_visit(exchange, response):
 
 def validate_response(operation, payload, response):
     """A 2xx with an unusable acknowledgement cannot establish workflow success."""
+    if OPERATIONS[operation].product_catalogue_kind:
+        if not isinstance(response, dict) or response.get("IsSuccess", response.get("isSuccess")) is not True:
+            raise DhaError("CATALOGUE_LOOKUP_REJECTED")
+        if not isinstance(response.get("Data", response.get("data")), (dict, list)):
+            raise DhaError("INVALID_CATALOGUE_RESPONSE")
     if operation == "bundle_submit" and (not isinstance(response, dict) or response.get("mediator_id") != payload["id"]):
         raise DhaError("BUNDLE_ACKNOWLEDGEMENT_MISMATCH", uncertain=True)
     if operation == "consent_request" and (not isinstance(response, dict) or not (

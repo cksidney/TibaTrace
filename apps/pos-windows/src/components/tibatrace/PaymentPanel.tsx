@@ -1,4 +1,4 @@
-import { action, autoColumns, fontFamily, fontSize, spacing, statusPalette, surface, text } from '@dawatrace/shared/design-system/index.js';
+import { action, fontFamily, fontSize, spacing, statusPalette, surface, text } from '@dawatrace/shared/design-system/index.js';
 import type { PaymentMode, PaymentState, PaymentTenderType } from '@dawatrace/shared/dispensing/index.js';
 import { TENDER_OPTIONS, paymentPermitsSupply } from '@dawatrace/shared/dispensing/index.js';
 import { formatDecimal, formatMoney } from '@dawatrace/shared/money.js';
@@ -200,12 +200,12 @@ export function PaymentPanel({
         <StatusBadge status={meta.status} label={meta.label} />
       </header>
 
-      <dl style={{ display: 'grid', gridTemplateColumns: autoColumns(200), gap: spacing.lg, margin: 0 }}>
+      <dl className="pos-payment-totals">
         <Amount label="Amount due" value={amountDue == null ? 'Not priced' : formatMoney(amountDue)} />
         <Amount label="Settled" value={amountSettled == null ? '—' : formatMoney(amountSettled)} />
         <Amount
-          label="Remaining"
-          value={remaining === null ? '—' : formatDecimal(remaining, 2)}
+          label="Remaining balance"
+          value={remaining === null ? '—' : formatMoney(remaining)}
           emphasis={remaining !== null && remaining > 0}
         />
       </dl>

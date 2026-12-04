@@ -2,40 +2,93 @@
 <p><img src="../brand/tibatrace-logo.jpeg" alt="TibaTrace logo" width="150"> &nbsp; <img src="../brand/esenai-group-logo.png" alt="Esenai Group logo" width="200"></p>
 
 **TibaTrace · Esenai Group Ltd**<br>
-Branding edition: 26 October 2026. Assessment dates, evidence scope and approval decisions below remain controlling.
+Document edition 4 December 2026. Evidence dates and recorded approval decisions remain controlling.
 <!-- TIBATRACE DOCUMENT BRANDING END -->
 
-# TibaTrace DHA demonstration script — planned, not performed
+# TibaTrace DHA demonstration
 
-**Updated:** 26 October 2026<br>
-**DHA status:** Owner-declared certified; certificate/scope not verified in the reviewed evidence<br>
-**System DPIA:** NOT APPROVED<br>
-**Demonstration target:** DHA-authorized sandbox and exact approved release/client builds, to be recorded before a session
+Certification is in progress. Confirm the submitted application scope and use
+the current DPIA decision and release evidence approved for that submission.
+This agenda follows the [DHA certification guide](https://certification.dha.go.ke/regulatory-guide),
+[HIE go-live process](https://hie-docs.dha.go.ke/docs/goLive) and the
+[AfyaConnect onboarding guide](https://afyaconnect.dha.go.ke/get-started).
 
-This script is for planning only. It does not establish that DHA has scheduled or accepted a demonstration. Do not use the old rc5 script's named patient, UPI, unsupported endpoint names or production records. Use only approved synthetic fixtures in a segregated environment. Follow the [current DHA regulatory guide](https://certification.dha.go.ke/regulatory-guide) and instructions for the actual audit.
+## Release and rehearsal record
+
+| Evidence | Verified on 4 December 2026 |
+| --- | --- |
+| Live TibaTrace | Server `1.0.0-rc121`. API and HQ containers healthy. Zero enabled DHA connections. |
+| Workspace changes | DHA Product Catalogue lookup, first-run Sandbox UAT and downloadable branch readiness evidence are in the workspace. The three new routes are absent from the live API. |
+| Internal rehearsal | 135 backend tests and 6 HQ tests passed with synthetic fixtures and controlled provider responses. Coverage includes medicine lookups, consent, national prescription import and prior fills, dispensing and record read-back, batch allocation and recall holds, offline package integrity, insurance safeguards and HQ modals. |
+| DHA-witnessed UAT | Pending. DHA test credentials, assigned records and an isolated UAT build are required for the connect-to-DHA walkthrough. |
+
+Backend rehearsal JUnit SHA-256
+`c430806236b28235ad4d0bc84b175f396331dd5db30546e6927bc81631799adb`.
+Run the [named test suites below](#repeat-the-internal-rehearsal) against the
+packaged UAT build and retain the new result with that build’s identity.
 
 ## Before the session
 
-1. Confirm DHA's category, criteria, written agenda, environment, allowed data, test credentials and reviewers.
-2. Record the exact server commit/image digest, database migration level, signed POS versions, OS/device models and tenant configuration.
-3. Confirm synthetic fixtures, test-only provider endpoints, backups and rollback. Disable live national exchange, payment and messaging destinations unless DHA explicitly authorized a sandbox route.
-4. Verify access roles, masking, audit capture and evidence storage. Do not show credentials, secrets, unrelated tenant records or real patient data.
-5. List each demo step against the criterion ID in the [test plan](DHA_CERTIFICATION_TEST_PLAN.md); mark unimplemented or unverified behavior plainly.
+1. Confirm DHA's pharmacy category, API products, FHIR profiles, facility code,
+   test cases and applicable SHA fund workflows. Assign the pharmacy operator,
+   pharmacist, Platform Owner and evidence recorder.
+2. Package the workspace changes into an isolated UAT build. Record the server
+   commit and image digest, database migration level, signed POS client version
+   and hash, OS/device model and branch. Follow [DHA tenant activation](../../integrations/DHA_TENANT_ACTIVATION.md#first-sandbox-uat).
+3. Obtain DHA sandbox credentials and synthetic records. Prepare a test
+   patient and practitioner, a prescription with a prior partial fill, a
+   national pack mapped to a governed local SKU, two eligible batches and a
+   separate batch for the quarantine case. Use a simulated or authorised sandbox
+   payment if the test calls for payment. Keep production integrations disabled.
+4. Rehearse the exact demo build. Record approval and applicability of privacy,
+   security and recovery evidence, including open controls. Keep file upload
+   malware-scan cases blocked while scanning is deferred. Use synthetic data
+   throughout and redact identifiers, OTPs and credentials from captures.
 
 ## Walkthrough
 
-1. **Identity and tenant context:** sign in as the least-privileged demonstration user. Show tenant/facility context and an authorized synthetic patient search; demonstrate a denied cross-tenant request using the approved test procedure.
-2. **Prescription intake:** show direct prescription entry and any supported upload path with synthetic material. Show provenance, validation, and safe rejection of malformed/unsupported content. Do not describe an upload as clean unless an active scanner returned CLEAN.
-3. **Clinical review:** show allergy/interaction screening, role restriction and documented pharmacist review/override using test fixtures.
-4. **Dispensing and inventory:** demonstrate only valid state transitions, batch/expiry checks, quarantine behavior, final check, supply and audit history.
-5. **Payment and receipt:** use a sandbox/simulator only. Demonstrate pending, failed, duplicate/idempotent and successful state behavior plus refund/void controls. No real card, M-PESA or tax transaction should be initiated in a demonstration unless specifically authorized.
-6. **Interoperability:** if DHA has enabled a sandbox route, show its approved profile/version, authorization, request provenance, acknowledgment, failure/retry and audit trail. Otherwise state that the production integration is disabled and show its activation gate without transmitting data.
-7. **Security and continuity:** demonstrate session expiry/revocation, role denial and the approved backup/restore evidence. State honestly whether MFA, scanning, recovery or any other control is still open.
-8. **Close:** list criterion outcomes, unanswered questions, defects, artifact IDs, owners and follow-up dates. Obtain DHA's written result through its official process; do not present this internal walkthrough as certification.
+| Time | Operator action | Evidence to capture |
+| --- | --- | --- |
+| 0–2 min | Open the test branch in HQ **National Integrations → Tenant DHA connections**. Show the sandbox connection and **Onboarding & evidence**. | Build ID, branch, sandbox revision and validated connectivity. |
+| 2–5 min | Open **Look up products** and scan the DHA test pack. Compare the returned eTCD, PPB identifier and pack with the existing governed tenant SKU. | National response and mapped local selling pack. Verify that leading zeroes survive scanning. |
+| 5–9 min | Find the synthetic patient, establish consent, and retrieve the prescription for pharmacist review. Show the remaining quantity after the prior national fill. | Consent outcome, source reference, prior fill, remaining quantity and screening decision. |
+| 9–13 min | In the POS, screen and verify the prescription, select the earliest eligible expiry, verify batch and expiry, then complete the final check and supply. | Named approvals, batch, quantity supplied and inventory movement. |
+| 13–16 min | Submit the medication supply Bundle through the documented DHA command. In HQ, open the exchange journal and choose **Confirm stored records** after DHA processes it. | Exchange ID, provider acknowledgement, resource identifiers and result of read-back. Record acceptance and confirmation separately. |
+| 16–19 min | Repeat with refused or expired consent. Put the separate test batch on hold and try to supply it. Show a simulated interruption and the reconciliation status of an uncertain write. | Access denial, blocked batch with audit event, and an uncertain exchange awaiting reconciliation with its original request. |
+| 19–20 min | Download the branch readiness summary. Review each result and the evidence identifier with the reviewer. | Summary, exceptions, follow-up owner and written DHA disposition when available. |
 
-## Evidence record
+Use a separate segment for applicable SHA eligibility, preauthorisation, claim
+submission and reconciliation cases. Ask DHA to confirm the PHC, SHIF and ECCIF
+cases that apply to the pharmacy submission. Use the [certification test plan](DHA_CERTIFICATION_TEST_PLAN.md)
+for supplementary identity, role, privacy, recovery, device and hardware cases.
 
-For each step preserve criterion, release/client identity, synthetic fixture reference, sanitized screenshot/log, expected/actual outcome, tester/witness/date, result and artifact hash/location. Store the evidence in the restricted compliance repository. Redact secrets and sensitive data.
+If DHA credentials are pending, use controlled provider responses for the local
+rehearsal and label those cases **Simulated**. Leave live sandbox outcomes pending
+until the assigned DHA sandbox confirms them.
 
-**Demonstration result:** Not performed under this script.<br>
-**Approval:** Product/clinical/security/privacy owners and DHA representative — pending.
+## Repeat the internal rehearsal
+
+Run this command from the backend directory with the test settings and a
+synthetic database.
+
+```sh
+python -m pytest --no-migrations tests/test_dha*.py \
+  tests/test_pos_enterprise_dispensing.py tests/inventory/test_fefo_allocation.py \
+  tests/inventory/test_regulatory_workflow.py tests/test_pos_offline_package_signing.py \
+  tests/test_insurance_claims.py --junitxml=/tmp/tibatrace-dha-rehearsal.xml
+```
+
+Run the HQ tests from the repository root.
+
+```sh
+npm run test --workspace @dawatrace/hq-web -- DhaWorkspace.test.tsx IntakeModal.test.tsx
+```
+
+## Record each outcome
+
+| Criterion and case | Build and fixture | Expected result | Actual result | Evidence and SHA-256 | Tester, witness and date | Result or follow-up |
+| --- | --- | --- | --- | --- | --- | --- |
+| [DHA reference and scenario] | [server, POS, synthetic case ID] | [expected] | [observed] | [redacted capture and hash] | [names and date] | [pass, fail, blocked or out of scope] |
+
+Store captures in the restricted compliance repository. Record the scope
+decision and reviewer acceptance separately from engineering test results.
