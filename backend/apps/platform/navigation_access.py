@@ -25,9 +25,10 @@ TENANT_VIEWS = {
 }
 
 
-def hq_navigation_access(user, tenant_id):
+def hq_navigation_access(user, tenant_id, *, capabilities=None):
     owner = bool(user.is_active and (user.is_platform_admin or user.is_superuser))
-    capabilities = user.effective_capabilities(tenant_id=tenant_id)
+    if capabilities is None:
+        capabilities = user.effective_capabilities(tenant_id=tenant_id)
 
     def has_any(required):
         return "*" in capabilities or bool(set(required) & capabilities)
@@ -44,12 +45,3 @@ def hq_navigation_access(user, tenant_id):
         "allowed_views": allowed,
         "show_pos_handoff": owner or (bool(tenant_id) and ("*" in capabilities or any(cap.startswith("pos.") for cap in capabilities))),
     }
-
-
-def scoped_dashboard_links(rows, allowed_views):
-    """Keep tenant observations but do not advertise forbidden destinations."""
-    return [
-        {key: value for key, value in row.items()
-         if key != "href" or value.removeprefix("#").split("/")[0] in allowed_views}
-        for row in rows
-    ]

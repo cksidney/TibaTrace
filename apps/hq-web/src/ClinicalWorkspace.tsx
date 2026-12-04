@@ -27,6 +27,11 @@ const sections = {
 } satisfies Record<string, { label: string; hint: string; icon: IconName }>;
 
 type Section = keyof typeof sections;
+
+function clinicalSectionFromHash(): Section | null {
+  const [view, target] = window.location.hash.split('/');
+  return view === '#clinical' && target && Object.hasOwn(sections, target) ? target as Section : null;
+}
 type Register = Exclude<Section, 'prescriptions' | 'terminology'> | 'systems' | 'values';
 type PlainRecord = Readonly<Record<string, string | number | null>> & { readonly id: string; readonly reference: string };
 type ClinicalSelection =
@@ -46,7 +51,7 @@ export function ClinicalWorkspace({ csrfToken, tenantId, data, overview, onChang
   readonly csrfToken: string; readonly tenantId: string; readonly data: HQWorkspaceData | null; readonly overview: HQOverview;
   readonly onChanged: () => Promise<void>; readonly workflow: ReactNode;
 }) {
-  const [section, setSection] = useState<Section | null>(null);
+  const [section, setSection] = useState(clinicalSectionFromHash);
   const [terminology, setTerminology] = useState<'systems' | 'values'>('systems');
   const [selection, setSelection] = useState<ClinicalSelection | null>(null);
   const [intake, setIntake] = useState(false);
@@ -58,6 +63,11 @@ export function ClinicalWorkspace({ csrfToken, tenantId, data, overview, onChang
     if (previousTenant.current && previousTenant.current !== tenantId) { setSelection(null); setSection(null); setIntake(false); setNotice(''); }
     previousTenant.current = tenantId;
   }, [tenantId]);
+  useEffect(() => {
+    const openLinkedSection = () => { setSelection(null); setSection(clinicalSectionFromHash()); };
+    window.addEventListener('hashchange', openLinkedSection);
+    return () => window.removeEventListener('hashchange', openLinkedSection);
+  }, []);
   const counts = data?.clinical.counts;
   const quantities: Partial<Record<Section, number | undefined>> = {
     prescriptions: overview.metrics.find((metric) => metric.label === 'Open prescriptions')?.value,
@@ -96,7 +106,10 @@ export function ClinicalWorkspace({ csrfToken, tenantId, data, overview, onChang
       </div>
     </section>
     {section && selected && tenantId ? createPortal(<IntakeModal key={`${tenantId}:${section}`} title={selected.label} icon={selected.icon} className="gov-dialog gov-browser" initialFocus="heading"
-      returnFocusId={`clinical-${section}`} onClose={() => setSection(null)}>
+      returnFocusId={`clinical-${section}`} onClose={() => {
+        if (clinicalSectionFromHash()) window.history.replaceState(null, '', '#clinical');
+        setSection(null);
+      }}>
       <div className="gov-dialog-body">
         {feedback}
         {section === 'prescriptions' ? workflow : <>

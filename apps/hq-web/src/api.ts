@@ -1,4 +1,5 @@
 export interface DashboardMetric {
+  readonly queue?: string;
   readonly label: string;
   readonly value: number;
   readonly detail: string;
@@ -54,6 +55,8 @@ export async function createClinicalWorkflowRecord(path: '/api/prescriptions/' |
 }
 
 export interface AttentionItem {
+  readonly key?: string;
+  readonly workflow?: string;
   readonly label: string;
   readonly value: number;
   readonly detail: string;
@@ -554,10 +557,10 @@ export class HQApiError extends Error {
   }
 }
 
-export async function loadHQOverview(signal?: AbortSignal): Promise<HQOverview> {
+export async function loadHQOverview(signal?: AbortSignal, tenantId = activeTenantContext): Promise<HQOverview> {
   const request: RequestInit = {
     credentials: 'include',
-    headers: { Accept: 'application/json', ...tenantHeaders() },
+    headers: { Accept: 'application/json', ...(tenantId ? { 'X-Tenant-ID': tenantId } : {}) },
   };
   if (signal) request.signal = signal;
 
@@ -566,6 +569,26 @@ export async function loadHQOverview(signal?: AbortSignal): Promise<HQOverview> 
     throw new HQApiError(response.status, `HQ overview request failed with ${response.status}.`);
   }
   return (await response.json()) as HQOverview;
+}
+
+export interface OverviewWorkItem {
+  readonly id: string;
+  readonly tenant_id: string;
+  readonly tenant_name: string;
+  readonly reference: string;
+  readonly status: string;
+  readonly context: string;
+  readonly updated_at: string;
+}
+
+export async function loadOverviewQueue(tenantId: string, query: WorkspacePageQuery, signal: AbortSignal): Promise<WorkspacePage<OverviewWorkItem>> {
+  const parameters = new URLSearchParams({ search: query.search, page: String(query.page) });
+  const response = await fetch(`/api/hq/overview/queues/${encodeURIComponent(query.scope ?? '')}/?${parameters}`, {
+    credentials: 'include', headers: { Accept: 'application/json', ...(tenantId ? { 'X-Tenant-ID': tenantId } : {}) }, signal,
+  });
+  if (!response.ok) throw new HQApiError(response.status, 'The Overview queue could not be loaded.');
+  const data = (await response.json()) as { readonly results: readonly OverviewWorkItem[]; readonly count: number };
+  return { rows: data.results, count: data.count };
 }
 
 export async function loadHQWorkspace(signal?: AbortSignal, business?: { readonly module: string; readonly q: string; readonly page: number; readonly pageSize?: number | undefined }, tenantId = activeTenantContext): Promise<HQWorkspaceData> {

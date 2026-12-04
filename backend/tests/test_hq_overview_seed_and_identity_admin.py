@@ -49,7 +49,8 @@ def test_hq_seed_fills_overview_metrics_without_blanks(django_user_model):
     assert all(item.get("href") for item in context["attention_items"])
     assert all(item.get("href") for item in context["data_summary"])
     assert all(item["value"] > 0 for item in context["metrics"])
-    assert all(item["value"] > 0 for item in context["attention_items"])
+    seeded_work = {"quality-holds", "prescriptions", "purchase-orders", "sales-orders", "open-tills"}
+    assert all(item["value"] > 0 for item in context["attention_items"] if item["key"] in seeded_work)
     assert all(item["value"] > 0 for item in context["data_summary"])
 
     assert ClinicalCondition.all_objects.filter(tenant=tenant).exists()

@@ -1,7 +1,7 @@
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
-from django.db.models import Count, Q, Value
-from django.db.models.functions import Concat
+from django.db.models import Count, OuterRef, Q, Subquery, Value
+from django.db.models.functions import Coalesce, Concat
 from django.shortcuts import render
 from django.utils import timezone
 
@@ -26,9 +26,8 @@ from apps.patients.models import Patient
 from apps.platform.navigation_access import (
     CUSTOMER_DIRECTORY_CAPABILITIES,
     hq_navigation_access,
-    scoped_dashboard_links,
 )
-from apps.pos_shift.models import RegisterSession
+from apps.platform.overview_work import overview_attention
 from apps.practitioners.models import Practitioner
 from apps.prescription.models import ClinicalSubstitution, DispensingLabel, Prescription
 from apps.pricing.models import PriceBook
@@ -61,236 +60,107 @@ def admin_shell(request):
 
 
 def build_hq_dashboard_context(user, tenant_id):
-    access = hq_navigation_access(user, tenant_id)
-    is_platform_overview = not tenant_id and (
-        user.is_superuser or user.is_platform_admin
-    )
+    capabilities = user.effective_capabilities(tenant_id=tenant_id)
+    access = hq_navigation_access(user, tenant_id, capabilities=capabilities)
+    owner = access["is_platform_owner"]
+    is_platform_overview = owner and not tenant_id
 
-    patients = _scope(Patient.all_objects, tenant_id)
-    practitioners = _scope(Practitioner.all_objects, tenant_id)
-    prescriptions = _scope(Prescription.all_objects, tenant_id)
-    encounters = _scope(ClinicalEncounter.all_objects, tenant_id)
-    conditions = _scope(ClinicalCondition.all_objects, tenant_id)
-    observations = _scope(ClinicalObservation.all_objects, tenant_id)
-    clinical_releases = _scope(ClinicalKnowledgeRelease.all_objects, tenant_id)
-    code_systems = _scope(FHIRCodeSystemRegistration.all_objects, tenant_id)
-    value_sets = _scope(FHIRValueSetRegistration.all_objects, tenant_id)
-    fhir_idempotency_records = _scope(FHIRIdempotencyRecord.all_objects, tenant_id)
-    locations = _scope(Location.all_objects, tenant_id)
-    inventory_batches = _scope(InventoryBatch.all_objects, tenant_id)
-    purchase_orders = _scope(PurchaseOrder.all_objects, tenant_id)
-    customers = _scope(Customer.all_objects, tenant_id)
-    skus = _scope(CommercialSKU.all_objects, tenant_id)
-    sales_orders = _scope(SalesOrder.all_objects, tenant_id)
-    price_books = _scope(PriceBook.all_objects, tenant_id)
-    open_register_sessions = _scope(
-        RegisterSession.all_objects.filter(state="OPEN"),
-        tenant_id,
-    )
+    def can_read(required):
+        return "*" in capabilities or bool(capabilities.intersection(required))
 
-    final_prescription_statuses = {
-        "CANCELLED",
-        "CLOSED",
-        "COMPLETED",
-        "EXPIRED",
-        "REJECTED",
-        "SUPPLIED",
-    }
-    open_prescriptions = prescriptions.exclude(status__in=final_prescription_statuses).count()
-    quality_holds = inventory_batches.exclude(quality_status=InventoryBatch.QualityStatus.RELEASED).count()
-    active_releases = clinical_releases.filter(is_active=True).count()
-    active_locations = locations.filter(status="ACTIVE").count()
-    active_users = _scope(User.objects.filter(is_active=True), tenant_id).count()
-    open_purchase_orders = purchase_orders.filter(
-        status__in={
-            PurchaseOrder.Status.APPROVED,
-            PurchaseOrder.Status.SENT,
-            PurchaseOrder.Status.PARTIALLY_RECEIVED,
-        }
-    ).count()
-    open_sales_orders = sales_orders.exclude(
-        status__in={"CANCELLED", "CLOSED", "COMPLETED", "DELIVERED", "FULFILLED"}
-    ).count()
-    catalogue_skus = skus.count()
-    customer_count = customers.count()
-    price_book_count = price_books.count()
-    open_tills = open_register_sessions.count()
-    network_tenants = Tenant.objects.all()
-    if tenant_id:
-        network_tenants = network_tenants.filter(id=tenant_id)
-    network_items = list(
-        network_tenants.annotate(
-            active_location_count=Count(
-                "healthcare_locations",
-                filter=Q(healthcare_locations__status="ACTIVE"),
-                distinct=True,
-            ),
-            active_patient_count=Count(
-                "patients",
-                filter=Q(patients__is_active=True),
-                distinct=True,
-            ),
-            active_practitioner_count=Count(
-                "practitioners",
-                filter=Q(practitioners__status="ACTIVE"),
-                distinct=True,
-            ),
-            active_user_count=Count(
-                "users",
-                filter=Q(users__is_active=True),
-                distinct=True,
-            ),
-        )
-        .values(
-            "id",
-            "name",
-            "slug",
-            "status",
-            "country_code",
-            "time_zone",
-            "active_location_count",
-            "active_patient_count",
-            "active_practitioner_count",
-            "active_user_count",
-        )
-        .order_by("name")[:100]
+    def count(model, required, **filters):
+        if not can_read(required) or not (tenant_id or owner):
+            return None
+        return _scope(model.all_objects, tenant_id).filter(**filters).count()
+
+    def row(label, total, href="", **fields):
+        if total is None:
+            return None
+        if href.removeprefix("#").split("/")[0] in access["allowed_views"]:
+            fields["href"] = href
+        return {"label": label, "value": total, **fields}
+
+    network_tenants = Tenant.objects.all() if is_platform_overview else Tenant.objects.filter(pk=tenant_id)
+    network_fields = (
+        "id", "name", "slug", "status", "country_code", "time_zone",
+        "active_location_count", "active_patient_count", "active_practitioner_count", "active_user_count",
     )
+    network_items = list(network_tenants.annotate(
+        active_location_count=_tenant_total(Location.all_objects.filter(status="ACTIVE")) if owner else Value(0),
+        active_patient_count=_tenant_total(Patient.all_objects.filter(is_active=True)) if can_read(("patients.read",)) else Value(0),
+        active_practitioner_count=_tenant_total(Practitioner.all_objects.filter(status="ACTIVE")) if can_read(("practitioners.read",)) else Value(0),
+        active_user_count=_tenant_total(User.objects.filter(is_active=True)) if can_read(("identity.manage",)) else Value(0),
+    ).values(*network_fields).order_by("name", "pk")[:100])
     for item in network_items:
         item["id"] = str(item["id"])
 
+    active_locations = _scope(Location.all_objects.filter(status="ACTIVE"), tenant_id).count() if tenant_id or owner else None
+    attention_items = overview_attention(tenant_id, capabilities, is_owner=owner)
+    totals = {item["key"]: item["value"] for item in attention_items}
+    patients = count(Patient, ("patients.read",))
+    inventory = ("inventory.read", "inventory.manage")
+    clinical = ("clinical.read",)
+    terminology = ("terminology.read", "clinical.read")
+    active_users = _scope(User.objects.filter(is_active=True), tenant_id).count() if can_read(("identity.manage",)) and (tenant_id or owner) else None
+
     if is_platform_overview:
         scope_label = "Platform overview"
-        scope_description = "A consolidated view across every TibaTrace tenant."
+        scope_description = "Consolidated operational activity across TibaTrace tenants."
         tenant_name = "All tenants"
-        primary_metric = {
-            "label": "Active tenants",
-            "value": Tenant.objects.filter(status=Tenant.STATUS_ACTIVE).count(),
-            "detail": "Live workspaces",
-            "accent": "navy",
-            "href": "#network",
-        }
+        primary_metric = row("Active tenants", network_tenants.filter(status=Tenant.STATUS_ACTIVE).count(), "#network",
+                             detail="Active workspaces", accent="navy")
     elif tenant_id:
-        tenant = Tenant.objects.filter(id=tenant_id).only("name").first()
-        tenant_name = tenant.name if tenant else "Selected tenant"
         scope_label = "Tenant overview"
         scope_description = "Operational activity for the selected TibaTrace workspace."
-        primary_metric = {
-            "label": "Active locations",
-            "value": active_locations,
-            "detail": "Operating care sites",
-            "accent": "navy",
-            "href": "#network",
-        }
+        tenant_name = network_items[0]["name"] if network_items else "Selected tenant"
+        primary_metric = row("Active locations", active_locations, "#network", detail="Operating care sites", accent="navy")
     else:
-        tenant_name = "No workspace selected"
         scope_label = "Workspace required"
         scope_description = "Select a tenant workspace to view operational data."
-        primary_metric = {
-            "label": "Active tenants",
-            "value": Tenant.objects.filter(status=Tenant.STATUS_ACTIVE).count(),
-            "detail": "Available workspaces",
-            "accent": "navy",
-            "href": "#network",
-        }
+        tenant_name = "No workspace selected"
+        primary_metric = None
 
+    prescription_queue = next((item for item in attention_items if item["key"] == "prescriptions"), None)
+    released = None
+    if can_read(inventory) and (tenant_id or owner):
+        released = _scope(InventoryBatch.all_objects, tenant_id).filter(
+            quality_status=InventoryBatch.QualityStatus.RELEASED, recall_status=InventoryBatch.RecallStatus.NONE,
+        ).filter(Q(expiry_date__isnull=True) | Q(expiry_date__gte=timezone.localdate())).count()
     metrics = [
         primary_metric,
-        {
-            "label": "Patients",
-            "value": patients.count(),
-            "detail": "Registered care records",
-            "accent": "teal",
-            "href": "#people/patients",
-        },
-        {
-            "label": "Open prescriptions",
-            "value": open_prescriptions,
-            "detail": "Not at a final outcome",
-            "accent": "amber",
-            "href": "#clinical",
-        },
-        {
-            "label": "Released stock batches",
-            "value": inventory_batches.filter(
-                quality_status=InventoryBatch.QualityStatus.RELEASED
-            ).count(),
-            "detail": "Ready for use",
-            "accent": "violet",
-            "href": "#inventory",
-        },
-    ]
-    attention_items = [
-        {
-            "label": "Prescription workflow",
-            "value": open_prescriptions,
-            "detail": "Items remain in an active dispensing or review state.",
-            "tone": "amber",
-            "href": "#clinical",
-        },
-        {
-            "label": "Inventory quality holds",
-            "value": quality_holds,
-            "detail": "Batches need quality release, review, or disposition.",
-            "tone": "rose",
-            "href": "#inventory",
-        },
-        {
-            "label": "Open sales orders",
-            "value": open_sales_orders,
-            "detail": "Customer orders still progressing through fulfilment.",
-            "tone": "amber",
-            "href": "#commerce/orders",
-        },
-        {
-            "label": "Tills still trading",
-            "value": open_tills,
-            "detail": "Open register sessions that need cash oversight.",
-            "tone": "amber" if open_tills else "teal",
-            "href": "#cash/sessions",
-        },
-        {
-            "label": "Clinical knowledge releases",
-            "value": active_releases,
-            "detail": "Active releases are available to clinical decision support.",
-            "tone": "teal",
-            "href": "#clinical",
-        },
-        {
-            "label": "Open purchase orders",
-            "value": open_purchase_orders,
-            "detail": "Approved or sent orders still need receiving work.",
-            "tone": "amber",
-            "href": "#operations",
-        },
+        row("Patients", patients, "#people/patients", detail="Registered patient records", accent="teal"),
+        row("Open prescriptions", totals.get("prescriptions"), "#clinical/prescriptions", detail="Active review and dispensing", accent="amber",
+            **({"queue": prescription_queue["key"]} if prescription_queue else {})),
+        row("Quality-released batches", released, "#inventory/batches", detail="Within expiry and free of recall holds", accent="violet"),
     ]
     data_summary = [
-        {"label": "Active locations", "value": active_locations, "href": "#network"},
-        {"label": "Active users", "value": active_users, "href": "#access"},
-        {"label": "Patients", "value": patients.count(), "href": "#people/patients"},
-        {"label": "Practitioners", "value": practitioners.count(), "href": "#people/practitioners"},
-        {"label": "Customers", "value": customer_count, "href": "#people/customers"},
-        {"label": "Commercial SKUs", "value": catalogue_skus, "href": "#catalogue/skus"},
-        {"label": "Clinical encounters", "value": encounters.count(), "href": "#clinical"},
-        {"label": "Conditions", "value": conditions.count(), "href": "#clinical"},
-        {"label": "Observations", "value": observations.count(), "href": "#clinical"},
-        {"label": "Inventory batches", "value": inventory_batches.count(), "href": "#inventory"},
-        {"label": "Open purchase orders", "value": open_purchase_orders, "href": "#operations"},
-        {"label": "Open sales orders", "value": open_sales_orders, "href": "#commerce/orders"},
-        {"label": "Price books", "value": price_book_count, "href": "#pricing/books"},
-        {"label": "Open tills", "value": open_tills, "href": "#cash/tills"},
-        {"label": "Active clinical releases", "value": active_releases, "href": "#clinical"},
-        {"label": "Code systems", "value": code_systems.count(), "href": "#clinical"},
-        {"label": "Value sets", "value": value_sets.count(), "href": "#clinical"},
-        {"label": "FHIR idempotency records", "value": fhir_idempotency_records.count(), "href": "#clinical"},
+        row("Active locations", active_locations, "#network"),
+        row("Active users", active_users, "#access"),
+        row("Patients", patients, "#people/patients"),
+        row("Practitioners", count(Practitioner, ("practitioners.read",)), "#people/practitioners"),
+        row("Customers", count(Customer, CUSTOMER_DIRECTORY_CAPABILITIES), "#people/customers"),
+        row("Commercial SKUs", count(CommercialSKU, ("catalogue.read", "catalogue.manage")), "#catalogue/skus"),
+        row("Clinical encounters", count(ClinicalEncounter, clinical), "#clinical/encounters"),
+        row("Conditions", count(ClinicalCondition, clinical), "#clinical/conditions"),
+        row("Observations", count(ClinicalObservation, clinical), "#clinical/observations"),
+        row("Inventory batches", count(InventoryBatch, inventory), "#inventory/batches"),
+        row("Open purchase orders", totals.get("purchase-orders"), "#operations/orders"),
+        row("Open sales orders", totals.get("sales-orders"), "#commerce/orders"),
+        row("Price books", count(PriceBook, ("pricing.read", "pricing.manage", "pricing.price_book.manage")), "#pricing/books"),
+        row("Open tills", totals.get("open-tills"), "#cash/sessions"),
+        row("Active clinical releases", count(ClinicalKnowledgeRelease, ("cds.read", "clinical.read"), is_active=True), "#clinical/releases"),
+        row("Code systems", count(FHIRCodeSystemRegistration, terminology), "#clinical/terminology"),
+        row("Value sets", count(FHIRValueSetRegistration, terminology), "#clinical/terminology"),
+        row("FHIR idempotency records", count(FHIRIdempotencyRecord, ("audit.read",)), "#clinical/fhir"),
     ]
 
     return {
         **access,
-        "attention_items": scoped_dashboard_links(attention_items, access["allowed_views"]),
-        "data_summary": scoped_dashboard_links(data_summary, access["allowed_views"]),
+        "attention_items": attention_items,
+        "data_summary": [item for item in data_summary if item],
         "generated_at": timezone.now().isoformat(),
         "is_platform_overview": is_platform_overview,
-        "metrics": scoped_dashboard_links(metrics, access["allowed_views"]),
+        "metrics": [item for item in metrics if item],
         "network_items": network_items,
         "scope_description": scope_description,
         "scope_label": scope_label,
@@ -298,6 +168,11 @@ def build_hq_dashboard_context(user, tenant_id):
         "tenant_name": tenant_name,
         "user_name": user.get_full_name() or user.username,
     }
+
+
+def _tenant_total(queryset):
+    totals = queryset.filter(tenant_id=OuterRef("pk")).order_by().values("tenant_id")
+    return Coalesce(Subquery(totals.annotate(total=Count("pk")).values("total")), 0)
 
 
 def build_hq_workspace_context(tenant_id, actor=None, business_query=None):

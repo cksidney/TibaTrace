@@ -8,7 +8,7 @@ import { formatStockQuantity } from './stockQuantity.js';
 import { downloadInventoryCountTemplate, downloadStocktakeReport, loadStocktakeAccess } from './api.js';
 import { decideStockTransfer } from './api.js';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties, FormEvent, ReactNode } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 
 import {
   matchInventoryItemByBarcode,
@@ -35,6 +35,7 @@ import { PeopleWorkspace } from './PeopleWorkspace.js';
 import { PlatformOwnerConsole } from './PlatformOwnerConsole.js';
 import { RegulatoryWorkspace } from './RegulatoryWorkspace.js';
 import { ReportsWorkspace } from './ReportsWorkspace.js';
+import { attentionSignals, OverviewAttentionDialog, OverviewWorkspace } from './OverviewWorkspace.js';
 import {
   approveStockTransfer,
   createCatalogueSku,
@@ -56,8 +57,6 @@ import {
   importGovernmentCatalogueSelection,
   loadHQOverview,
   loadHQWorkspace,
-  loadPosDeviceHealth,
-  loadPosRegisters,
   loadOpenRegisterSessions,
   loadPriceBooks,
   loadPriceBookWorkspaceAccess,
@@ -80,7 +79,6 @@ import {
   requestPasswordReset,
   loadPosReleases,
   loadSystemHealth,
-  probeEndpointHeartbeat,
   loadTenantSkus,
   readSession,
   SignInError,
@@ -124,7 +122,6 @@ import type {
   SystemHealth,
   PosRelease,
   PosReleaseCatalogue,
-  DashboardMetric,
   GovernmentCataloguePage,
   HQBusinessAction,
   HQBusinessModule,
@@ -133,9 +130,6 @@ import type {
   LegacySetupItem,
   HQWorkItem,
   HQWorkspaceData,
-  EndpointHeartbeat,
-  PosDeviceHealthItem,
-  PosRegisterItem,
   HQInventoryLocationItem,
   HQInventoryBranch,
   HQInventoryBalanceItem,
@@ -369,6 +363,8 @@ export function App() {
   const [error, setError] = useState<unknown>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
+  const [switchingTenant, setSwitchingTenant] = useState(false);
+  const snapshotRequest = useRef<AbortController | null>(null);
 
   // The session is read before anything else. It answers whether to render a
   // form or a workspace, and it carries the CSRF token the form needs to post
@@ -418,6 +414,7 @@ export function App() {
   }, [session?.authenticated, session?.user, session?.mfa]);
 
   const endSession = useCallback(async () => {
+    snapshotRequest.current?.abort();
     await signOut(session?.csrf_token ?? '');
     // Cleared rather than reloaded: the workspace data belongs to the person
     // who just left, and leaving it on screen while a new sign-in happens shows
@@ -431,36 +428,50 @@ export function App() {
   }, [session?.csrf_token]);
 
   const selectTenant = useCallback(async (tenantId: string) => {
-    const previousTenant = selectedTenantId;
+    if (tenantId === selectedTenantId) return;
+    if (snapshotRequest.current && !snapshotRequest.current.signal.aborted) throw new Error('Wait for the current workspace request.');
+    const request = new AbortController();
+    snapshotRequest.current = request;
     setRefreshing(true);
+    setSwitchingTenant(true);
     setRefreshFailed(false);
-    setHQTenantContext(tenantId);
-    setSelectedTenantId(tenantId);
-    sessionStorage.setItem('hq-tenant-context', tenantId);
     try {
-      setOverview(await loadHQOverview());
+      const next = await loadHQOverview(request.signal, tenantId);
+      if (request.signal.aborted || next.tenant_id !== tenantId) throw new Error('Workspace changed during selection.');
+      setHQTenantContext(tenantId);
+      setSelectedTenantId(tenantId);
+      sessionStorage.setItem('hq-tenant-context', tenantId);
+      setOverview(next);
     } catch (reason) {
-      setHQTenantContext(previousTenant);
-      setSelectedTenantId(previousTenant);
-      sessionStorage.setItem('hq-tenant-context', previousTenant);
-      setRefreshFailed(true);
+      if (!request.signal.aborted) setRefreshFailed(true);
       throw reason;
     } finally {
-      setRefreshing(false);
+      if (snapshotRequest.current === request) {
+        snapshotRequest.current = null;
+        setRefreshing(false);
+        setSwitchingTenant(false);
+      }
     }
   }, [selectedTenantId]);
 
   const refresh = useCallback(async () => {
+    if (snapshotRequest.current && !snapshotRequest.current.signal.aborted) return;
+    const request = new AbortController();
+    snapshotRequest.current = request;
     setRefreshing(true);
     setRefreshFailed(false);
     try {
-      setOverview(await loadHQOverview());
+      const next = await loadHQOverview(request.signal, selectedTenantId);
+      if (!request.signal.aborted) setOverview(next);
     } catch {
-      setRefreshFailed(true);
+      if (!request.signal.aborted) setRefreshFailed(true);
     } finally {
-      setRefreshing(false);
+      if (snapshotRequest.current === request) {
+        snapshotRequest.current = null;
+        setRefreshing(false);
+      }
     }
-  }, []);
+  }, [selectedTenantId]);
 
   if (error instanceof HQApiError && (error.status === 401 || error.status === 403)) {
     return (
@@ -504,6 +515,7 @@ export function App() {
       onRefresh={refresh}
       refreshFailed={refreshFailed}
       refreshing={refreshing}
+      switchingTenant={switchingTenant}
       selectedTenantId={selectedTenantId}
       tenantOptions={tenantOptions}
     />
@@ -520,6 +532,7 @@ export function Dashboard({
   onSignOut,
   refreshFailed,
   refreshing,
+  switchingTenant = false,
   selectedTenantId,
   tenantOptions,
 }: {
@@ -532,6 +545,7 @@ export function Dashboard({
   readonly onSignOut: () => Promise<void>;
   readonly refreshFailed: boolean;
   readonly refreshing: boolean;
+  readonly switchingTenant?: boolean;
   readonly selectedTenantId: string;
   readonly tenantOptions: HQOverview['network_items'];
 }) {
@@ -563,7 +577,7 @@ export function Dashboard({
   const reloadWorkspace = useCallback(async (signal?: AbortSignal) => {
     setWorkspaceFailed(false);
     try {
-      const workspace = await loadHQWorkspace(signal);
+      const workspace = await loadHQWorkspace(signal, undefined, selectedTenantId);
       if (signal?.aborted) return;
       setWorkspaceTenantId(selectedTenantId);
       setWorkspaceData(workspace);
@@ -572,12 +586,20 @@ export function Dashboard({
     }
   }, [selectedTenantId]);
 
+  const needsWorkspace = activeView !== 'overview';
   useEffect(() => {
+    if (!needsWorkspace) return;
     const controller = new AbortController();
     setWorkspaceData(null);
     void reloadWorkspace(controller.signal);
     return () => controller.abort();
-  }, [overview.generated_at, reloadWorkspace]);
+  }, [overview.generated_at, reloadWorkspace, needsWorkspace]);
+
+  const previousView = useRef(activeView);
+  useEffect(() => {
+    if (previousView.current !== 'overview' && activeView === 'overview') void onRefresh();
+    previousView.current = activeView;
+  }, [activeView, onRefresh]);
   const scopedWorkspace = workspaceTenantId === selectedTenantId ? workspaceData : null;
 
   const toggleTheme = () => {
@@ -648,7 +670,22 @@ export function Dashboard({
     return () => document.removeEventListener('pointerdown', closeWhenOutside);
   }, [userMenuOpen]);
 
-  const attentionCount = overview.attention_items.filter((item) => item.value > 0 && item.tone !== 'teal').length;
+  const attentionCount = attentionSignals(overview).length;
+  const overviewShortcuts = [
+    ...visibleNavigation(overview).filter((item) => item.key !== 'overview').map((item) => ({
+      href: `#${item.key}`, title: item.label, description: item.caption, icon: item.icon,
+    })),
+    { href: '/pos/', title: 'Install or open POS', description: 'Windows and Android till installers', icon: 'store' as const },
+    { href: '/api/docs/', title: 'API documentation', description: 'Integration contracts', icon: 'docs' as const },
+  ];
+  const openOverviewWorkflow = async (destination: string, tenantId?: string) => {
+    if (!canOpenHqDestination(overview, destination)) return;
+    if (tenantId && tenantId !== selectedTenantId) {
+      if (!isPlatformAdmin) return;
+      await onSelectTenant(tenantId);
+    }
+    openHqDestination(destination, setActiveView);
+  };
   const meta = !isPlatformAdmin && activeView === 'governance'
     ? { ...viewMeta.governance, eyebrow: 'Tenant assurance', title: 'Tenant governance' }
     : viewMeta[activeView];
@@ -712,7 +749,9 @@ export function Dashboard({
             <div className="popover-anchor">
               <button
                 className="icon-button"
+                aria-haspopup="dialog"
                 aria-expanded={notificationsOpen}
+                disabled={switchingTenant}
                 aria-label={`Operational notifications${attentionCount ? `, ${attentionCount} need attention` : ''}`}
                 onClick={() => {
                   setNotificationsOpen((open) => !open);
@@ -723,7 +762,7 @@ export function Dashboard({
                 <Icon name="alert" />
                 {attentionCount ? <span className="notification-badge">{attentionCount}</span> : null}
               </button>
-              {notificationsOpen ? <NotificationPopover overview={overview} /> : null}
+              {notificationsOpen ? <OverviewAttentionDialog overview={overview} onClose={() => setNotificationsOpen(false)} onOpen={openOverviewWorkflow} /> : null}
             </div>
             <div className="popover-anchor account-menu-anchor" ref={userMenuAnchorRef}>
               <button
@@ -758,11 +797,11 @@ export function Dashboard({
         </header>
 
         <main id="main-content">
-          {!['pricing', 'catalogue', 'inventory', 'cash', 'insurance', 'clinical', 'regulatory'].includes(activeView) ? <section className="page-intro">
+          {!['overview', 'pricing', 'catalogue', 'inventory', 'cash', 'insurance', 'clinical', 'regulatory'].includes(activeView) ? <section className="page-intro">
             <div>
               <p className="eyebrow">{meta.eyebrow}</p>
-              <h1>{activeView === 'overview' ? `${greeting()}, ${displayName(overview.user_name)}.` : meta.title}</h1>
-              <p>{activeView === 'overview' ? overview.scope_description : meta.description}</p>
+              <h1>{meta.title}</h1>
+              <p>{meta.description}</p>
             </div>
             <div className="page-actions">
               <div className="updated-at">
@@ -779,11 +818,12 @@ export function Dashboard({
           {refreshFailed ? (
             <div className="inline-alert" role="status">
               <Icon name="alert" />
-              The latest refresh failed. The last successful HQ snapshot remains visible.
+              Could not update HQ. Showing the last successful snapshot for this workspace.
             </div>
           ) : null}
 
-          {activeView === 'overview' ? <OverviewView overview={overview} onNavigate={setActiveView} /> : null}
+          {activeView === 'overview' ? <OverviewWorkspace key={overview.tenant_id} overview={overview} shortcuts={overviewShortcuts}
+            refreshing={refreshing} scopePending={switchingTenant} onRefresh={onRefresh} onOpen={openOverviewWorkflow} /> : null}
           {activeView === 'executive' ? <ExecutiveDashboard csrfToken={csrfToken} onNavigate={(tab) => {
             const destinations: Readonly<Record<string, WorkspaceView>> = {
               Dispensing: 'commerce', Inventory: 'inventory', Insurance: 'insurance',
@@ -935,389 +975,6 @@ function Sidebar({
   );
 }
 
-function OverviewView({ overview, onNavigate }: { readonly overview: HQOverview; readonly onNavigate: (view: WorkspaceView) => void }) {
-  const summary = useSummary(overview);
-  const networkItems = overview.network_items ?? [];
-  const canOpen = (href: string) => canOpenHqDestination(overview, href);
-  const permittedHref = (href: string) => canOpen(href) ? { href } : {};
-
-  return (
-    <>
-      <section className="metric-grid" aria-label="Network performance">
-          {overview.metrics.map((metric, index) => <MetricCard key={metric.label} metric={metric.href && !canOpen(metric.href) ? { ...metric, href: '' } : metric} index={index} onNavigate={onNavigate} />)}
-      </section>
-
-      <section className="content-grid content-grid-primary">
-        <article className="panel attention-panel">
-          <PanelHeader eyebrow="Operational focus" title="What needs attention" {...(canOpen('#operations') ? { actionLabel: 'Open operations', onAction: () => navigateTo('operations', onNavigate) } : {})} />
-          <div className="attention-list">
-            {overview.attention_items.map((item) => {
-              const destination = item.href && canOpen(item.href) ? item.href.trim() : '';
-              const content = (
-                <>
-                  <span className={`attention-icon attention-${item.tone}`}>
-                    <Icon name={item.tone === 'rose' ? 'alert' : item.tone === 'teal' ? 'check' : 'activity'} />
-                  </span>
-                  <div><strong>{item.label}</strong><p>{item.detail}</p></div>
-                  <b>{formatNumber(item.value)}</b>
-                  {destination && !isCurrentHqDestination(destination) ? <Icon className="attention-arrow" name="chevron" /> : null}
-                </>
-              );
-              if (!destination || isCurrentHqDestination(destination)) {
-                return <div className="attention-row" key={item.label}>{content}</div>;
-              }
-              return (
-                <a
-                  aria-label={`Open ${item.label}`}
-                  className="attention-row attention-row-link"
-                  href={destination}
-                  key={item.label}
-                  onClick={(event) => {
-                    if (openHqDestination(destination, onNavigate)) event.preventDefault();
-                  }}
-                >
-                  {content}
-                </a>
-              );
-            })}
-          </div>
-        </article>
-
-        <article className="panel network-summary-panel">
-          <PanelHeader eyebrow={overview.is_platform_owner ? 'Network pulse' : 'Workspace coverage'} title="Connected care coverage" {...(canOpen('#network') ? { actionLabel: 'View network', onAction: () => navigateTo('network', onNavigate) } : {})} />
-          <div className="network-hero">
-            <div className="network-ring" style={{ '--progress': `${networkProgress(overview)}deg` } as CSSProperties}>
-              <div><strong>{networkItems.length || metricValue(overview, 'Active tenants')}</strong><small>workspaces listed</small></div>
-            </div>
-            <div className="network-copy">
-              <span className="positive-chip"><Icon name="activity" /> Live scope</span>
-              <strong>{overview.is_platform_overview ? 'Kenya platform network' : overview.tenant_name}</strong>
-              <p>Connected operational records are available for headquarters review.</p>
-            </div>
-          </div>
-          <div className="compact-stats">
-            <Stat {...permittedHref('#network')} label="Active locations" value={summary.get('Active locations') ?? 0} onNavigate={onNavigate} />
-            <Stat {...permittedHref('#people/practitioners')} label="Practitioners" value={summary.get('Practitioners') ?? 0} onNavigate={onNavigate} />
-            <Stat {...permittedHref('#access')} label="Active users" value={summary.get('Active users') ?? 0} onNavigate={onNavigate} />
-          </div>
-        </article>
-      </section>
-
-      <section className="content-grid">
-        <article className="panel data-panel">
-          <PanelHeader eyebrow="Data estate" title="Current record coverage" />
-          <div className="data-bars">
-            {overview.data_summary.map((item) => (
-              <DataBar
-                {...(item.href === undefined ? {} : permittedHref(item.href))}
-                icon={overviewDataIcon(item.label)}
-                key={item.label}
-                label={item.label}
-                max={largestOverviewValue(overview)}
-                onNavigate={onNavigate}
-                value={item.value}
-              />
-            ))}
-          </div>
-        </article>
-
-        <article className="panel command-panel">
-          <PanelHeader eyebrow="Command centre" title="Move into a workspace" />
-          <div className="command-links">
-            {canOpen('#people') ? <CommandLink href="#people/customers" title="People & customers" detail="Patients, practitioners and counterparties" icon="users" onNavigate={onNavigate} /> : null}
-            {canOpen('#catalogue') ? <CommandLink href="#catalogue/skus" title="Medicine catalogue" detail="Commercial SKUs and product master" icon="inventory" onNavigate={onNavigate} /> : null}
-            {canOpen('#commerce') ? <CommandLink href="#commerce/orders" title="Sales & fulfilment" detail="Quotations, orders, pick, pack and delivery" icon="store" onNavigate={onNavigate} /> : null}
-            {canOpen('#pricing') ? <CommandLink href="#pricing/books" title="Branch price books" detail="Price books, assignments and overrides" icon="docs" onNavigate={onNavigate} /> : null}
-            {canOpen('#cash') ? <CommandLink href="#cash/tills" title="Shifts & cash control" detail="Tills, variances and forced closures" icon="activity" onNavigate={onNavigate} /> : null}
-            {canOpen('/pos/') ? <CommandLink href="/pos/" title="Install / open POS till" detail="Signed Windows and Android till handoff" icon="store" /> : null}
-            {canOpen('#reports') ? <CommandLink href="#reports" title="Reports catalogue" detail="Enterprise, audit and security packs" icon="docs" onNavigate={onNavigate} /> : null}
-            {canOpen('#access') ? <CommandLink href="#access" title={overview.is_platform_owner ? 'System controls' : 'Users & access'} detail="Identity, security and governance" icon="settings" onNavigate={onNavigate} /> : null}
-            {canOpen('/api/docs/') ? <CommandLink href="/api/docs/" title="API workspace" detail="Integration contracts and testing" icon="docs" /> : null}
-          </div>
-        </article>
-      </section>
-
-      {overview.is_platform_owner === true ? <HeartbeatsTelemetryPanel /> : null}
-    </>
-  );
-}
-
-interface HeartbeatNode {
-  readonly id: string;
-  readonly name: string;
-  readonly type: 'SERVICE' | 'DEVICE';
-  readonly category: string;
-  readonly endpointOrHardware: string;
-  readonly status: 'ONLINE' | 'DEGRADED' | 'STANDBY' | 'OFFLINE';
-  readonly latencyMs: number | null;
-  readonly observation: string;
-  readonly lastPingSec: number;
-}
-
-const HEARTBEAT_ENDPOINTS = [
-  {
-    id: 'srv-001',
-    name: 'API Gateway & Core Router',
-    category: 'Core Infrastructure',
-    endpoint: '/api/health/',
-  },
-  {
-    id: 'srv-002',
-    name: 'Kenya eTCD Master Catalogue',
-    category: 'Medicines Master',
-    endpoint: '/api/medicines/government-catalogue/?page_size=1',
-  },
-  {
-    id: 'srv-003',
-    name: 'Pricing & Resolution Engine',
-    category: 'Commercial Pricing',
-    endpoint: '/api/pricing/books/?page_size=1',
-  },
-  {
-    id: 'srv-004',
-    name: 'POS Shift & Cash Control',
-    category: 'Till Custody',
-    endpoint: '/api/pos/shift/registers/?page_size=1',
-  },
-  {
-    id: 'srv-005',
-    name: 'Insurance Claims Relay',
-    category: 'Third-party Adjudication',
-    endpoint: '/api/insurance/claims/?page_size=1',
-  },
-] as const;
-
-const HEARTBEAT_POLL_MS = 60_000;
-const DEVICE_OFFLINE_AFTER_MS = 5 * 60_000;
-
-function HeartbeatsTelemetryPanel() {
-  const [nodesFilter, setNodesFilter] = useState<'ALL' | 'SERVICES' | 'DEVICES'>('ALL');
-  const [serviceHeartbeats, setServiceHeartbeats] = useState<readonly EndpointHeartbeat[]>([]);
-  const [deviceHealth, setDeviceHealth] = useState<readonly PosDeviceHealthItem[]>([]);
-  const [posRegisters, setPosRegisters] = useState<readonly PosRegisterItem[]>([]);
-  const [refreshing, setRefreshing] = useState(false);
-  const [lastRefreshedAt, setLastRefreshedAt] = useState<number | null>(null);
-  const [clock, setClock] = useState(() => Date.now());
-  const [telemetryError, setTelemetryError] = useState('');
-
-  const fetchHeartbeats = useCallback(async (signal?: AbortSignal) => {
-    setRefreshing(true);
-    const [services, devices, registers] = await Promise.allSettled([
-      Promise.all(HEARTBEAT_ENDPOINTS.map(({ endpoint }) => probeEndpointHeartbeat(endpoint, signal))),
-      loadPosDeviceHealth(signal),
-      // loadPosRegisters takes (tenantId, signal); passing the signal first
-      // sent an AbortSignal as the tenant filter and dropped cancellation.
-      loadPosRegisters('', signal),
-    ]);
-
-    if (signal?.aborted) return;
-    if (services.status === 'fulfilled') setServiceHeartbeats(services.value);
-    if (devices.status === 'fulfilled') setDeviceHealth(devices.value);
-    if (registers.status === 'fulfilled') setPosRegisters(registers.value);
-
-    const failedSources = [
-      services.status === 'rejected' ? 'service endpoints' : '',
-      devices.status === 'rejected' ? 'POS device telemetry' : '',
-      registers.status === 'rejected' ? 'register directory' : '',
-    ].filter(Boolean);
-    setTelemetryError(failedSources.length > 0 ? `Could not refresh ${failedSources.join(', ')}.` : '');
-    setLastRefreshedAt(Date.now());
-    setClock(Date.now());
-    setRefreshing(false);
-  }, []);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void fetchHeartbeats(controller.signal);
-    const clockInterval = window.setInterval(() => setClock(Date.now()), 1000);
-    const pollInterval = window.setInterval(() => void fetchHeartbeats(controller.signal), HEARTBEAT_POLL_MS);
-    return () => {
-      controller.abort();
-      window.clearInterval(clockInterval);
-      window.clearInterval(pollInterval);
-    };
-  }, [fetchHeartbeats]);
-
-  const serviceNodes: readonly HeartbeatNode[] = serviceHeartbeats.map((heartbeat, index) => {
-    const endpoint = HEARTBEAT_ENDPOINTS[index];
-    return {
-      id: endpoint?.id ?? heartbeat.endpoint,
-      name: endpoint?.name ?? heartbeat.endpoint,
-      type: 'SERVICE',
-      category: endpoint?.category ?? 'Application Service',
-      endpointOrHardware: heartbeat.endpoint,
-      status: heartbeat.status,
-      latencyMs: heartbeat.latencyMs,
-      observation: heartbeat.statusCode === null ? 'No HTTP response' : `HTTP ${heartbeat.statusCode}`,
-      lastPingSec: secondsSince(heartbeat.checkedAt, clock),
-    };
-  });
-
-  const registersByDevice = new Map(
-    posRegisters.filter((register) => register.device_id).map((register) => [register.device_id, register]),
-  );
-  const deviceNodes: readonly HeartbeatNode[] = deviceHealth.map((device) => {
-    const register = registersByDevice.get(device.device_id);
-    const heartbeatAt = Date.parse(device.last_heartbeat);
-    const isStale = !Number.isFinite(heartbeatAt) || clock - heartbeatAt > DEVICE_OFFLINE_AFTER_MS;
-    const status = isStale || device.status === 'OFFLINE'
-      ? 'OFFLINE'
-      : device.status === 'OK'
-        ? register?.state === 'LOCKED' ? 'STANDBY' : 'ONLINE'
-        : 'DEGRADED';
-    const peripheralState = [
-      `Printer ${displayName(device.printer_paper_level)}`,
-      device.scanner_connected ? 'Scanner connected' : 'Scanner disconnected',
-    ].join(' · ');
-    return {
-      id: device.id,
-      name: register ? `${register.code} (${register.name})` : device.device_id,
-      type: 'DEVICE',
-      category: displayName(device.device_type),
-      endpointOrHardware: device.device_id,
-      status,
-      latencyMs: device.network_latency_ms,
-      observation: peripheralState,
-      lastPingSec: secondsSince(device.last_heartbeat, clock),
-    };
-  });
-
-  const allNodes = [...serviceNodes, ...deviceNodes];
-  const filteredNodes = nodesFilter === 'SERVICES'
-    ? serviceNodes
-    : nodesFilter === 'DEVICES'
-    ? deviceNodes
-    : allNodes;
-
-  const onlineCount = allNodes.filter((n) => n.status === 'ONLINE').length;
-  const standbyCount = allNodes.filter((n) => n.status === 'STANDBY').length;
-  const degradedCount = allNodes.filter((n) => n.status === 'DEGRADED' || n.status === 'OFFLINE').length;
-  const lastRefreshedSec = lastRefreshedAt === null ? null : Math.max(Math.floor((clock - lastRefreshedAt) / 1000), 0);
-
-  return (
-    <article className="panel heartbeats-panel" style={{ marginTop: '24px' }}>
-      <PanelHeader
-        eyebrow="Live Telemetry"
-        title="Devices & Services Heartbeats"
-        actionLabel={refreshing ? 'Ping Telemetry…' : 'Ping Telemetry'}
-        onAction={() => void fetchHeartbeats()}
-      />
-
-      {telemetryError ? <p className="inline-alert" role="alert"><Icon name="alert" /> {telemetryError}</p> : null}
-
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', marginBottom: '18px' }}>
-        <div className="segmented" role="tablist">
-          <button
-            className={nodesFilter === 'ALL' ? 'segmented-option is-active' : 'segmented-option'}
-            onClick={() => setNodesFilter('ALL')}
-            type="button"
-          >
-            All Nodes ({allNodes.length})
-          </button>
-          <button
-            className={nodesFilter === 'SERVICES' ? 'segmented-option is-active' : 'segmented-option'}
-            onClick={() => setNodesFilter('SERVICES')}
-            type="button"
-          >
-            Services ({serviceNodes.length})
-          </button>
-          <button
-            className={nodesFilter === 'DEVICES' ? 'segmented-option is-active' : 'segmented-option'}
-            onClick={() => setNodesFilter('DEVICES')}
-            type="button"
-          >
-            POS Hardware ({deviceNodes.length})
-          </button>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '14px', fontSize: '0.8125rem' }}>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: 'var(--teal-500)', fontWeight: 600 }}>
-            <span className="status-dot" style={{ background: '#10b981', boxShadow: '0 0 10px #10b981' }} />
-            {onlineCount} Online
-          </span>
-          {standbyCount > 0 ? (
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: '#f59e0b', fontWeight: 600 }}>
-              <span className="status-dot" style={{ background: '#f59e0b', boxShadow: '0 0 10px #f59e0b' }} />
-              {standbyCount} Standby
-            </span>
-          ) : null}
-          {degradedCount > 0 ? (
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: 'var(--red-500)', fontWeight: 600 }}>
-              <span className="status-dot" style={{ background: 'var(--red-500)' }} />
-              {degradedCount} Needs attention
-            </span>
-          ) : null}
-          <span style={{ color: 'var(--muted)', fontSize: '0.78rem' }}>
-            {lastRefreshedSec === null ? 'Waiting for first sample' : `Sampled ${lastRefreshedSec}s ago`}
-          </span>
-        </div>
-      </div>
-
-      <div className="table-scroll">
-        <table>
-          <thead>
-            <tr>
-              <th>Node / Service Name</th>
-              <th>Type</th>
-              <th>Category / Subsystem</th>
-              <th>Endpoint / Hardware ID</th>
-              <th>Heartbeat Status</th>
-              <th>Latency</th>
-              <th>Observation</th>
-              <th>Last Ping</th>
-            </tr>
-          </thead>
-          <tbody>
-            {filteredNodes.map((node) => (
-              <tr key={node.id}>
-                <td>
-                  <strong style={{ fontSize: '0.9rem' }}>{node.name}</strong>
-                </td>
-                <td>
-                  <span className={`reference-badge ${node.type === 'SERVICE' ? 'is-selected' : ''}`} style={{ fontSize: '0.72rem' }}>
-                    {node.type}
-                  </span>
-                </td>
-                <td><small>{node.category}</small></td>
-                <td><code>{node.endpointOrHardware}</code></td>
-                <td>
-                  <span
-                    className={`status-badge ${
-                      node.status === 'ONLINE'
-                        ? 'status-active'
-                        : node.status === 'STANDBY'
-                        ? 'status-warning'
-                        : 'status-suspended'
-                    }`}
-                    style={{ fontSize: '0.75rem' }}
-                  >
-                    <i />
-                    {node.status}
-                  </span>
-                </td>
-                <td><small style={{ fontWeight: 600, color: 'var(--ink)' }}>{node.latencyMs === null ? '—' : `${node.latencyMs} ms`}</small></td>
-                <td><small>{node.observation}</small></td>
-                <td><small>{node.lastPingSec}s ago</small></td>
-              </tr>
-            ))}
-            {!refreshing && filteredNodes.length === 0 ? (
-              <tr>
-                <td colSpan={8}>
-                  <EmptyState
-                    detail={nodesFilter === 'DEVICES' ? 'No POS device has submitted telemetry for this tenant.' : 'No heartbeat samples are available.'}
-                    icon="activity"
-                    title="No telemetry recorded"
-                  />
-                </td>
-              </tr>
-            ) : null}
-          </tbody>
-        </table>
-      </div>
-    </article>
-  );
-}
-
 type InventoryTab = 'balances' | 'ledger' | 'batches' | 'locations' | 'reservations' | 'transfers' | 'stocktakes' | 'operations' | 'planning';
 
 type StockTransferDialogMode =
@@ -1379,7 +1036,16 @@ function TenantInventoryWorkspace({ csrfToken, tenantId, tenantName, tenantPicke
   readonly tenantName: string;
   readonly tenantPicker: ReactNode;
 }) {
-  const [tab, setTab] = useState<InventoryTab | null>(null);
+  const selectedInventoryTool = () => {
+    const [view, target] = window.location.hash.split('/');
+    return view === '#inventory' ? inventoryTools.find((item) => item.key === target)?.key ?? null : null;
+  };
+  const [tab, setTab] = useState<InventoryTab | null>(selectedInventoryTool);
+  useEffect(() => {
+    const openLinkedTool = () => setTab(selectedInventoryTool());
+    window.addEventListener('hashchange', openLinkedTool);
+    return () => window.removeEventListener('hashchange', openLinkedTool);
+  }, []);
   const [references, setReferences] = useState<InventoryWorkflowData>();
   const [dialog, setDialog] = useState<StockTransferDialogMode>(null);
   const [locationDialogOpen, setLocationDialogOpen] = useState(false);
@@ -1412,7 +1078,11 @@ function TenantInventoryWorkspace({ csrfToken, tenantId, tenantName, tenantPicke
 
   const workflow = references?.tab === tab ? references : undefined;
   const tool = inventoryTools.find((item) => item.key === tab);
-  const close = () => { setTab(null); setError(''); };
+  const close = () => {
+    if (selectedInventoryTool()) window.history.replaceState(null, '', '#inventory');
+    setTab(null);
+    setError('');
+  };
   return (
     <div className="compact-workspace">
       <header className="panel compact-workspace-header">
@@ -5401,37 +5071,6 @@ function AccessView({
   );
 }
 
-function MetricCard({ metric, index, onNavigate }: { readonly metric: DashboardMetric; readonly index: number; readonly onNavigate?: (view: WorkspaceView) => void }) {
-  const icons: readonly IconName[] = ['building', 'patients', 'clinical', 'inventory'];
-  const destination = metric.href?.trim() ?? '';
-  const content = (
-    <>
-      <div className="metric-top">
-        <span><Icon name={icons[index] ?? 'overview'} /></span>
-        <small>{destination ? 'Open workspace' : 'Current scope'}</small>
-      </div>
-      <strong>{formatNumber(metric.value)}</strong>
-      <p>{metric.label}</p>
-      <small>{metric.detail}</small>
-    </>
-  );
-  if (!destination || isCurrentHqDestination(destination)) {
-    return <article className={`metric-card metric-${metric.accent}`}>{content}</article>;
-  }
-  return (
-    <a
-      aria-label={`Open ${metric.label}: ${formatNumber(metric.value)} ${metric.detail}`}
-      className={`metric-card metric-${metric.accent} metric-card-link`}
-      href={destination}
-      onClick={(event) => {
-        if (openHqDestination(destination, onNavigate)) event.preventDefault();
-      }}
-    >
-      {content}
-    </a>
-  );
-}
-
 function SummaryCard({
   detail,
   href,
@@ -5514,124 +5153,6 @@ function PanelHeader({
         <span className="panel-meta">{actionLabel}</span>
       ) : null}
     </header>
-  );
-}
-
-function DataBar({
-  href,
-  icon,
-  label,
-  max,
-  onActivate,
-  onNavigate,
-  value,
-}: {
-  readonly href?: string;
-  readonly icon: IconName;
-  readonly label: string;
-  readonly max: number;
-  readonly onActivate?: () => void;
-  readonly onNavigate?: (view: WorkspaceView) => void;
-  readonly value: number;
-}) {
-  const width = value && max ? Math.max(Math.round((value / max) * 100), 5) : 0;
-  const destination = href?.trim() ?? '';
-  const content = (
-    <>
-      <span><Icon name={icon} /></span>
-      <div>
-        <div><strong>{label}</strong><b>{formatNumber(value)}</b></div>
-        <div className="bar-track"><i style={{ width: `${width}%` }} /></div>
-      </div>
-      {(onActivate || (destination && !isCurrentHqDestination(destination))) ? <Icon className="data-bar-arrow" name="chevron" /> : null}
-    </>
-  );
-  if (onActivate) {
-    return (
-      <button aria-label={`Open ${label}`} className="data-bar data-bar-link" onClick={onActivate} type="button">
-        {content}
-      </button>
-    );
-  }
-  if (!destination || isCurrentHqDestination(destination)) {
-    return <div className="data-bar">{content}</div>;
-  }
-  return (
-    <a
-      aria-label={`Open ${label}`}
-      className="data-bar data-bar-link"
-      href={destination}
-      onClick={(event) => {
-        if (openHqDestination(destination, onNavigate)) event.preventDefault();
-      }}
-    >
-      {content}
-    </a>
-  );
-}
-
-function CommandLink({
-  detail,
-  href,
-  icon,
-  onNavigate,
-  title,
-}: {
-  readonly detail: string;
-  readonly href: string;
-  readonly icon: IconName;
-  readonly onNavigate?: (view: WorkspaceView) => void;
-  readonly title: string;
-}) {
-  const destination = href;
-  const content = <><span><Icon name={icon} /></span><div><strong>{title}</strong><small>{detail}</small></div>{!isCurrentHqDestination(destination) ? <Icon className="command-arrow" name={isExternalDestination(destination) ? 'external' : 'arrow'} /> : null}</>;
-  return isCurrentHqDestination(destination)
-    ? <div className="command-link-static">{content}</div>
-    : (
-      <a
-        href={destination}
-        {...externalLinkProps(destination)}
-        onClick={(event) => {
-          if (openHqDestination(destination, onNavigate)) event.preventDefault();
-        }}
-      >
-        {content}
-      </a>
-    );
-}
-
-function Stat({
-  href,
-  label,
-  onNavigate,
-  value,
-}: {
-  readonly href?: string;
-  readonly label: string;
-  readonly onNavigate?: (view: WorkspaceView) => void;
-  readonly value: number;
-}) {
-  const destination = href?.trim() ?? '';
-  const content = (
-    <>
-      <small>{label}</small>
-      <strong>{formatNumber(value)}</strong>
-    </>
-  );
-  if (!destination || isCurrentHqDestination(destination)) {
-    return <div>{content}</div>;
-  }
-  return (
-    <a
-      aria-label={`Open ${label}`}
-      className="compact-stat-link"
-      href={destination}
-      onClick={(event) => {
-        if (openHqDestination(destination, onNavigate)) event.preventDefault();
-      }}
-    >
-      {content}
-    </a>
   );
 }
 
@@ -6048,23 +5569,6 @@ function friendlyMetricValue(value: string) {
   return titleCase(value);
 }
 
-function NotificationPopover({ overview }: { readonly overview: HQOverview }) {
-  return (
-    <div className="popover notification-popover">
-      <header><div><strong>Operational signals</strong><small>Current HQ snapshot</small></div><span>{overview.attention_items.length}</span></header>
-      <div className="notification-list">
-        {overview.attention_items.map((item) => (
-          <a href={item.href && canOpenHqDestination(overview, item.href) ? item.href.trim() : '#overview'} key={item.label}>
-            <span className={`notification-icon attention-${item.tone}`}><Icon name={item.tone === 'teal' ? 'check' : 'alert'} /></span>
-            <div><strong>{item.label}</strong><small>{item.detail}</small></div>
-            <b>{formatNumber(item.value)}</b>
-          </a>
-        ))}
-      </div>
-    </div>
-  );
-}
-
 function UserMenu({ overview, onClose, onSignOut, onSecurity = () => {} }: {
   readonly overview: HQOverview;
   readonly onClose: () => void;
@@ -6126,32 +5630,25 @@ function CommandPalette({ overview, onClose, onNavigate }: { readonly overview: 
   const visible = actions.filter((item) => canOpenHqDestination(overview, item.href) && `${item.label} ${item.caption} ${item.type}`.toLowerCase().includes(query.toLowerCase()));
 
   return (
-    <div className="command-backdrop" role="presentation" onMouseDown={(event) => {
-      if (event.currentTarget === event.target) onClose();
-    }}>
-      <section aria-label="Search headquarters workspace" aria-modal="true" className="command-dialog" role="dialog">
-        <label className="command-search">
-          <Icon name="search" />
-          <input autoFocus onChange={(event) => setQuery(event.target.value)} placeholder="Search HQ views and workspaces…" value={query} />
-          <kbd>ESC</kbd>
-        </label>
-        <div className="command-results">
-          <small>{visible.length ? 'Navigate' : 'No matching destinations'}</small>
-          {visible.map((item) => (
-            <a href={item.href} key={item.key} onClick={() => {
-              if (navigation.some((navItem) => navItem.key === item.key)) onNavigate(item.key as WorkspaceView);
+    <IntakeModal title="Search HQ" className="overview-dialog" icon="search" onClose={onClose}>
+      <div className="overview-dialog-body" onKeyDown={(event) => {
+        if (event.key !== 'Enter' || event.target !== event.currentTarget.querySelector('input')) return;
+        event.preventDefault();
+        event.currentTarget.querySelector<HTMLAnchorElement>('.command-results a')?.click();
+      }}>
+        <ListSearch label="Find a workspace" onChange={setQuery} value={query} />
+        <div className="command-results overview-command-results">
+          {visible.length ? <ul className="overview-dialog-list">{visible.map((item) => (
+            <li key={item.key}><a className="overview-directory-row" href={item.href} {...externalLinkProps(item.href)} onClick={(event) => {
+              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+              if (openHqDestination(item.href, onNavigate)) event.preventDefault();
               onClose();
-            }}>
-              <span><Icon name={item.icon} /></span>
-              <div><strong>{item.label}</strong><small>{item.caption}</small></div>
-              <b>{item.type}</b>
-              <Icon className="result-arrow" name="arrow" />
-            </a>
-          ))}
+            }}><Icon name={item.icon} /><span><strong>{item.label}</strong><small>{item.caption}</small></span>
+              <Icon name={isExternalDestination(item.href) ? 'external' : 'chevron'} /></a></li>
+          ))}</ul> : <p className="overview-state" role="status">No matching destinations.</p>}
         </div>
-        <footer><span><kbd>↵</kbd> Open destination</span><span><kbd>ESC</kbd> Close search</span></footer>
-      </section>
-    </div>
+      </div>
+    </IntakeModal>
   );
 }
 
@@ -6550,12 +6047,6 @@ function focusFromHash(): string {
   return parseHqHash().focus;
 }
 
-function navigateTo(view: WorkspaceView, onNavigate: (view: WorkspaceView) => void) {
-  window.location.hash = view;
-  onNavigate(view);
-  window.scrollTo({ top: 0, behavior: 'smooth' });
-}
-
 /** In-app hash destinations like `#catalogue/skus`. Returns true when handled. */
 function openHqDestination(destination: string, onNavigate?: (view: WorkspaceView) => void) {
   if (!destination.startsWith('#') || isExternalDestination(destination)) return false;
@@ -6621,64 +6112,12 @@ function isCurrentHqDestination(destination: string) {
   return destination === current || destination === `#${viewFromHash()}`;
 }
 
-function metricValue(overview: HQOverview, label: string) {
-  return overview.metrics.find((metric) => metric.label === label)?.value ?? 0;
-}
-
-function overviewDataIcon(label: string): IconName {
-  const icons: Record<string, IconName> = {
-    'Active locations': 'building',
-    'Active users': 'users',
-    Patients: 'patients',
-    Practitioners: 'users',
-    Customers: 'building',
-    'Commercial SKUs': 'inventory',
-    'Clinical encounters': 'clinical',
-    Conditions: 'patients',
-    Observations: 'activity',
-    'Inventory batches': 'inventory',
-    'Open purchase orders': 'store',
-    'Open sales orders': 'store',
-    'Price books': 'docs',
-    'Open tills': 'activity',
-    'Active clinical releases': 'shield',
-    'Code systems': 'docs',
-    'Value sets': 'clinical',
-    'FHIR idempotency records': 'security',
-  };
-  return icons[label] ?? 'overview';
-}
-
-function largestOverviewValue(overview: HQOverview) {
-  return largestValue([
-    metricValue(overview, 'Patients'),
-    ...overview.data_summary.map((item) => item.value),
-  ]);
-}
-
-function largestValue(values: readonly number[]) {
-  return Math.max(...values, 1);
-}
-
-function networkProgress(overview: HQOverview) {
-  const active = overview.network_items?.filter((item) => item.status === 'ACTIVE').length ?? 0;
-  const total = overview.network_items?.length ?? 0;
-  return total ? Math.max(Math.round((active / total) * 360), 16) : 16;
-}
-
 function initials(name: string) {
   return displayName(name).split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase() ?? '').join('') || 'HQ';
 }
 
 function displayName(name: string) {
   return titleCase(name.trim().replace(/[_-]+/g, ' '));
-}
-
-function greeting() {
-  const hour = new Date().getHours();
-  if (hour < 12) return 'Good morning';
-  if (hour < 17) return 'Good afternoon';
-  return 'Good evening';
 }
 
 function formatNumber(value: number) {
@@ -6696,12 +6135,6 @@ function formatDate(value: string | null) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
   return new Intl.DateTimeFormat('en-KE', { day: '2-digit', month: 'short', year: 'numeric' }).format(date);
-}
-
-function secondsSince(value: string, now: number) {
-  const timestamp = Date.parse(value);
-  if (!Number.isFinite(timestamp)) return 0;
-  return Math.max(Math.floor((now - timestamp) / 1000), 0);
 }
 
 function formatBytes(value: number) {

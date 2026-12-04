@@ -101,7 +101,9 @@ class HQOverviewView(APIView):
     @extend_schema(responses=HQOverviewSerializer)
     def get(self, request):
         tenant_id = getattr(request, "tenant_id", None) or request.user.tenant_id
-        return Response(build_hq_dashboard_context(request.user, tenant_id))
+        response = Response(build_hq_dashboard_context(request.user, tenant_id))
+        response["Cache-Control"] = "private, no-store"
+        return response
 
 
 class HQWorkspaceSerializer(serializers.Serializer):

@@ -5,6 +5,7 @@ from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from apps.platform.admin_shell import admin_shell
 from apps.platform.client_version_views import PosClientVersionCheckView
 from apps.platform.clinical_workspace import ClinicalGovernancePageView
+from apps.platform.overview_work import HQOverviewQueueView
 from apps.platform.release_views import (
     PosReleaseArtifactView,
     PosReleaseDownloadView,
@@ -34,6 +35,7 @@ urlpatterns = [
     path("api/platform/", PlatformInfoView.as_view(), name="platform-info"),
     path("api/v1/", include("apps.platform.activation_urls")),
     path("api/hq/overview/", HQOverviewView.as_view(), name="hq-overview"),
+    path("api/hq/overview/queues/<slug:queue>/", HQOverviewQueueView.as_view(), name="hq-overview-queue"),
     path("api/hq/workspace/", HQWorkspaceView.as_view(), name="hq-workspace"),
     path("api/hq/clinical/<str:dataset>/", ClinicalGovernancePageView.as_view(), name="hq-clinical-page"),
     path("api/hq/reports/", HQReportCatalogueView.as_view(), name="hq-report-catalogue"),

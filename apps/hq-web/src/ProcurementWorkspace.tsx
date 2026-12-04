@@ -97,6 +97,12 @@ const procurementTabs: readonly { readonly key: ProcurementTab; readonly icon: I
   { key: 'reconciliation', icon: 'check', label: 'Returns & matching' },
 ];
 
+function linkedProcurementTab(): ProcurementTab {
+  if (window.location.hash === '#operations/orders') return 'orders';
+  if (window.location.hash === '#operations/quality') return 'quality';
+  return 'suppliers';
+}
+
 export function ProcurementWorkspace({
   csrfToken,
   overview,
@@ -128,11 +134,19 @@ function TenantProcurement({ csrfToken, tenantId }: { readonly csrfToken: string
   const [data, setData] = useState<ProcurementData | null>(null);
   const [failed, setFailed] = useState(false);
   const [revision, setRevision] = useState(0);
-  const [tab, setTab] = useState<ProcurementTab>('suppliers');
+  const [tab, setTab] = useState<ProcurementTab>(linkedProcurementTab);
   const [dialog, setDialog] = useState<DialogMode>(null);
   const [notice, setNotice] = useState('');
   const tabId = useId();
   const tabList = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const openLinkedTab = () => {
+      const linked = linkedProcurementTab();
+      if (linked !== 'suppliers') setTab(linked);
+    };
+    window.addEventListener('hashchange', openLinkedTab);
+    return () => window.removeEventListener('hashchange', openLinkedTab);
+  }, []);
 
   useEffect(() => {
     if (!tenantId) return;

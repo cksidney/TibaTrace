@@ -54,7 +54,7 @@ export function RegulatoryWorkspace({ csrfToken, overview }: RegulatoryWorkspace
   );
   const [choice, setChoice] = useState('');
   const tenantId = (isOwner && selectableTenants.some((tenant) => tenant.id === choice) ? choice : '') || overview.tenant_id || (isOwner ? selectableTenants[0]?.id ?? '' : '');
-  const [activeTab, setActiveTab] = useState<RegulatoryTab | null>(null);
+  const [activeTab, setActiveTab] = useState<RegulatoryTab | null>(() => window.location.hash === '#regulatory/tenant' ? 'tenant' : null);
   const [alertRecord, setAlertRecord] = useState<RegulatoryAlert | null>(null);
   const [caseId, setCaseId] = useState('');
   const [refresh, setRefresh] = useState(0);
@@ -78,6 +78,13 @@ export function RegulatoryWorkspace({ csrfToken, overview }: RegulatoryWorkspace
   }, [isOwner]);
 
   useEffect(() => { setCaseId(''); }, [tenantId]);
+  useEffect(() => {
+    const openTenantQueue = () => {
+      if (window.location.hash === '#regulatory/tenant') { setCaseId(''); setActiveTab('tenant'); }
+    };
+    window.addEventListener('hashchange', openTenantQueue);
+    return () => window.removeEventListener('hashchange', openTenantQueue);
+  }, []);
 
   const run = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -174,7 +181,10 @@ export function RegulatoryWorkspace({ csrfToken, overview }: RegulatoryWorkspace
   const activeAlerts = alerts.rows?.filter((alert) => alert.status === 'ACTIVE').length;
   const scopeName = selectableTenants.find((tenant) => tenant.id === tenantId)?.name || overview.tenant_name;
   const feedback = notice ? <p className="gov-feedback" role="status"><Icon name="check" /> {notice}</p> : null;
-  const closeQueue = () => { setActiveTab(null); setCaseId(''); setAlertRecord(null); };
+  const closeQueue = () => {
+    if (window.location.hash === '#regulatory/tenant') window.history.replaceState(null, '', '#regulatory');
+    setActiveTab(null); setCaseId(''); setAlertRecord(null);
+  };
   const tab = activeTab === 'alerts' && isOwner ? 'alerts' : activeTab === 'alerts' ? null : activeTab;
 
   return <div className="compact-workspace governed-workspace">
