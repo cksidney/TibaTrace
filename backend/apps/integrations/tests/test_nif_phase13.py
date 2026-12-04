@@ -712,18 +712,19 @@ class TestRegulatoryRecallService(TestCase):
 
     def test_close_alert_cannot_close_pending_impact(self):
         """Cannot close an impact that is still PENDING."""
-        from apps.inventory.recalls.models import RegulatoryTenantImpact
+        from apps.inventory.recalls.models import RegulatoryAlert, RegulatoryTenantImpact
         from apps.inventory.recalls.services import close_alert_for_tenant
+        from apps.tenancy.models import Tenant
 
         actor = MagicMock()
         actor.id = 1
         actor.has_capability = MagicMock(return_value=True)
 
-        impact = MagicMock()
-        impact.tenant_id = 1
-        impact.state = RegulatoryTenantImpact.ImpactState.PENDING  # Not QUARANTINED or UNDER_REVIEW
+        tenant = Tenant.objects.create(name="Recall assessment tenant", slug="recall-assessment")
+        alert = RegulatoryAlert.objects.create(alert_reference="TEST-PENDING", severity="HIGH", title="Pending assessment")
+        impact = RegulatoryTenantImpact.all_objects.create(alert=alert, tenant=tenant)
 
-        with self.assertRaises(ValidationError):
+        with self.assertRaisesMessage(ValidationError, "Cannot close impact in state"):
             close_alert_for_tenant(
                 impact=impact,
                 actor=actor,
@@ -732,16 +733,18 @@ class TestRegulatoryRecallService(TestCase):
             )
 
     def test_close_alert_requires_prior_dispensing_trace_evidence_when_flagged(self):
+        from apps.inventory.recalls.models import RegulatoryAlert, RegulatoryTenantImpact
         from apps.inventory.recalls.services import close_alert_for_tenant
+        from apps.tenancy.models import Tenant
 
         actor = MagicMock()
         actor.id = 1
         actor.has_capability = MagicMock(return_value=True)
-        impact = MagicMock()
-        impact.tenant_id = 1
-        impact.state = "QUARANTINED"
-        impact.prior_dispense_trace_required = True
-        impact.actions.all.return_value = []
+        tenant = Tenant.objects.create(name="Recall evidence tenant", slug="recall-evidence")
+        alert = RegulatoryAlert.objects.create(alert_reference="TEST-TRACE", severity="HIGH", title="Trace evidence required")
+        impact = RegulatoryTenantImpact.all_objects.create(
+            alert=alert, tenant=tenant, state="QUARANTINED", prior_dispense_trace_required=True,
+        )
 
         with self.assertRaises(ValidationError) as ctx:
             close_alert_for_tenant(

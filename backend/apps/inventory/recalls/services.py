@@ -312,7 +312,6 @@ def record_regulatory_action(
 ) -> RegulatoryAction:
     """Record an auditable response and immutable evidence for a tenant impact."""
     _require_compliance_capability(actor, impact.tenant_id)
-    impact = RegulatoryTenantImpact.all_objects.select_for_update().get(pk=impact.pk)
     if not notes.strip():
         raise ValidationError("Response notes are required for the audit record.")
     evidence = evidence_payload or {}
@@ -326,6 +325,7 @@ def record_regulatory_action(
         if not str(evidence.get("reference", "")).strip():
             raise ValidationError("A prior dispensing trace or patient contact evidence reference is required.")
 
+    impact = RegulatoryTenantImpact.all_objects.select_for_update().get(pk=impact.pk)
     if action_type == RegulatoryAction.ActionType.STOCK_RELEASE:
         if impact.state != RegulatoryTenantImpact.ImpactState.RESOLVED:
             raise ValidationError("Close the impact with regulator withdrawal evidence before releasing stock.")
@@ -425,7 +425,6 @@ def close_alert_for_tenant(
     Stock release is NOT automatic; a separate STOCK_RELEASE action must be performed.
     """
     _require_compliance_capability(actor, impact.tenant_id)
-    impact = RegulatoryTenantImpact.all_objects.select_for_update().get(pk=impact.pk)
     if not compliance_review_notes.strip():
         raise ValidationError("Compliance review notes are required before closure.")
     if not regulator_withdrawal_reference.strip():
@@ -433,6 +432,7 @@ def close_alert_for_tenant(
             "A regulator withdrawal reference is required to close an alert. "
             "Do not close without documented regulator withdrawal evidence."
         )
+    impact = RegulatoryTenantImpact.all_objects.select_for_update().get(pk=impact.pk)
     if impact.state not in (
         RegulatoryTenantImpact.ImpactState.QUARANTINED,
         RegulatoryTenantImpact.ImpactState.UNDER_REVIEW,
