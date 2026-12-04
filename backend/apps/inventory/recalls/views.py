@@ -36,12 +36,14 @@ from apps.inventory.recalls.serializers import (
     RegulatoryAlertVersionSerializer,
     RegulatoryClosureCreateSerializer,
     RegulatoryClosureSerializer,
+    RegulatoryNoImpactSerializer,
     RegulatoryQuarantineSerializer,
     RegulatoryTenantImpactSerializer,
     RegulatoryTenantQuarantineSerializer,
 )
 from apps.inventory.recalls.services import (
     activate_alert,
+    assess_tenant_not_affected,
     close_alert_for_tenant,
     ingest_alert,
     quarantine_tenant_stock,
@@ -140,7 +142,7 @@ class TenantRegulatoryImpactViewSet(ReadOnlyModelViewSet):
         if not tenant_id:
             return RegulatoryTenantImpact.all_objects.none()
         return RegulatoryTenantImpact.all_objects.filter(tenant_id=tenant_id).select_related(
-            "alert", "tenant"
+            "alert", "tenant", "closure"
         ).prefetch_related("actions__performed_by").order_by("-created_at")
 
     @action(detail=True, methods=["post"], url_path="quarantine")
@@ -159,6 +161,19 @@ class TenantRegulatoryImpactViewSet(ReadOnlyModelViewSet):
         except Exception as exc:
             return Response({"detail": str(exc)}, status=400)
         return Response(RegulatoryTenantImpactSerializer(impact).data)
+
+    @action(detail=True, methods=["post"], url_path="not-affected")
+    def not_affected(self, request, pk=None):
+        from django.core.exceptions import ValidationError
+
+        impact = self.get_object()
+        serializer = RegulatoryNoImpactSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            result = assess_tenant_not_affected(impact=impact, actor=request.user, **serializer.validated_data)
+        except ValidationError as exc:
+            return Response({"detail": " ".join(exc.messages)}, status=400)
+        return Response(RegulatoryTenantImpactSerializer(result).data)
 
     @action(detail=True, methods=["post"], url_path="actions")
     def add_action(self, request, pk=None):

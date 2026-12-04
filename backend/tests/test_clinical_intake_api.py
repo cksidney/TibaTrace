@@ -116,3 +116,29 @@ def test_clinical_intake_requires_write_capability(clinical_setup, cashier_user)
     )
 
     assert response.status_code == 403
+
+
+def test_hq_history_searches_older_records_and_audits_only_the_records_returned(clinical_setup, clinical_user, cashier_user):
+    client = authenticated_client(clinical_user)
+    patient = clinical_setup["patient"]
+    tenant = clinical_setup["tenant"]
+    original = ClinicalEncounter.all_objects.create(
+        tenant=tenant, patient=patient, status="IN_PROGRESS", encounter_class="AMB",
+        start_time=timezone.now(), reason_code="OLDER-REFERENCE",
+    )
+    ClinicalEncounter.all_objects.bulk_create([
+        ClinicalEncounter(tenant=tenant, patient=patient, status="IN_PROGRESS", encounter_class="AMB",
+                          start_time=timezone.now(), reason_code=f"RECENT-{number}")
+        for number in range(55)
+    ])
+    url = "/api/hq/clinical/encounters/"
+    response = client.get(url, {"search": "older-reference", "patient": str(patient.pk)})
+    assert response.status_code == 200, response.content
+    assert response.data["count"] == 1
+    assert [row["id"] for row in response.data["results"]] == [str(original.pk)]
+    assert response["Cache-Control"] == "private, no-store"
+    audit = AuditEvent.all_objects.get(tenant=tenant, action="CLINICAL_REGISTER_VIEWED")
+    assert audit.metadata == {"record_ids": [str(original.pk)]}
+    restricted = authenticated_client(cashier_user)
+    assert restricted.get(url).status_code == 403
+    assert restricted.get("/api/hq/clinical/fhir_idempotency_records/").status_code == 403

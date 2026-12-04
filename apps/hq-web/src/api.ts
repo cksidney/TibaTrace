@@ -427,12 +427,14 @@ export const ingestClinicalRecord = (
   kind: ClinicalIntakeKind,
   input: ClinicalIntakeInput,
   csrfToken: string,
+  tenantId = '',
 ): Promise<HQEncounter | HQCondition | HQObservation> =>
   mutateJson<HQEncounter | HQCondition | HQObservation>(
     `/api/clinical/${kind}/`,
     'POST',
     input,
     csrfToken,
+    tenantId,
   );
 
 export interface HQFhirIdempotencyRecord {
@@ -2173,6 +2175,11 @@ async function loadWorkspacePage<Row>(
   const rows = collectionRows(response);
   return { rows, count: 'count' in response ? response.count ?? rows.length : rows.length };
 }
+
+export const clinicalPageLoader = <Row>(dataset: string) =>
+  (tenantId: string, query: WorkspacePageQuery, signal: AbortSignal) =>
+    loadWorkspacePage<Row>(`/api/hq/clinical/${encodeURIComponent(dataset)}/`, tenantId, query,
+      query.scope ? { patient: query.scope } : {}, signal);
 
 export const loadPriceBookEntries = (tenantId: string, query: WorkspacePageQuery, signal?: AbortSignal) =>
   loadWorkspacePage<PriceBookEntry>('/api/pricing/entries/', tenantId, query, { version: query.scope }, signal);
@@ -4017,6 +4024,12 @@ export interface RegulatoryImpact {
   readonly prior_dispense_patient_count: number;
   readonly notes: string;
   readonly actions: readonly RegulatoryAction[];
+  readonly can_manage?: boolean;
+  readonly closure?: {
+    readonly regulator_withdrawal_reference: string;
+    readonly compliance_review_notes: string;
+    readonly closed_at: string;
+  } | null;
   readonly created_at: string;
 }
 
@@ -4035,6 +4048,9 @@ const tenantRecallImpactPath = '/api/nif/recalls/impacts/';
 
 export const loadRegulatoryAlerts = (signal?: AbortSignal) =>
   getCollection<RegulatoryAlert>(platformRecallPath, signal);
+
+export const loadRegulatoryAlert = (id: string, signal?: AbortSignal) =>
+  getTenantJson<RegulatoryAlert>(`${platformRecallPath}${encodeURIComponent(id)}/`, '', signal);
 
 export const loadRegulatoryImpacts = (tenantId: string, signal?: AbortSignal) =>
   getTenantCollection<RegulatoryImpact>(tenantRecallImpactPath, tenantId, signal);
@@ -4059,6 +4075,10 @@ export const quarantineTenantRegulatoryImpact = (
   csrfToken: string,
   tenantId: string,
 ) => mutateJson<RegulatoryImpact>(`${tenantRecallImpactPath}${encodeURIComponent(impactId)}/quarantine/`, 'POST', payload, csrfToken, tenantId);
+
+export const recordRegulatoryNoImpact = (
+  impactId: string, payload: { evidence_reference: string; notes: string; checked_prior_dispensing: boolean }, csrfToken: string, tenantId: string,
+) => mutateJson<RegulatoryImpact>(`${tenantRecallImpactPath}${encodeURIComponent(impactId)}/not-affected/`, 'POST', payload, csrfToken, tenantId);
 
 export const recordRegulatoryAction = (
   impactId: string,

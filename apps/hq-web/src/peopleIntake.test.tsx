@@ -165,7 +165,7 @@ it('keeps the requested prescription modal through the asynchronous tenant works
   expect(requests.some((item) => item.path === '/api/prescriptions/intake-options/')).toBe(false);
   await click('Receive prescription'); const picker = container.querySelector('[role="dialog"]')!;
   await change(picker.querySelector('select')!, 'tenant-a'); await click('Continue to form', picker);
-  const dialog = container.querySelector('[role="dialog"]')!;
+  const dialog = document.body.querySelector('[role="dialog"]')!;
   expect(dialog.textContent).toContain('Actual prescription intake');
   expect(requests.filter((item) => item.path === '/api/prescriptions/intake-options/')).toEqual([expect.objectContaining({ tenant: 'tenant-a', method: 'GET' })]);
 });

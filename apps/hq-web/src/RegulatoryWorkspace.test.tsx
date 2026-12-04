@@ -36,25 +36,54 @@ afterEach(() => {
 
 it('keeps tenant response but hides global regulator tabs/actions and never fetches the owner register', async () => {
   await act(async () => root.render(<RegulatoryWorkspace csrfToken="synthetic-csrf" overview={overview} />));
-  expect(container.querySelectorAll('[role="tab"]')).toHaveLength(1);
-  expect(container.querySelector('[role="tab"]')?.textContent).toContain('Tenant response');
+  expect(container.querySelectorAll('.gov-queue')).toHaveLength(2);
+  expect(container.querySelector('#regulatory-tenant')?.textContent).toContain('Tenant response');
   expect(container.textContent).not.toContain('Ingest alert');
   expect(requests).toEqual(['/api/nif/recalls/impacts/']);
 });
 
 it('retains global regulator tools for an explicit owner inside a selected tenant', async () => {
   await act(async () => root.render(<RegulatoryWorkspace csrfToken="synthetic-csrf" overview={{ ...overview, is_platform_owner: true }} />));
-  expect(container.querySelectorAll('[role="tab"]')).toHaveLength(2);
+  expect(container.querySelectorAll('.gov-queue')).toHaveLength(3);
   expect(container.textContent).toContain('Ingest alert');
   expect(requests).toContain('/api/nif/platform/recalls/');
 });
 
 it('removes an open owner-only intake dialog when fresh grants revoke ownership', async () => {
   await act(async () => root.render(<RegulatoryWorkspace csrfToken="synthetic-csrf" overview={{ ...overview, is_platform_owner: true }} />));
-  act(() => container.querySelector<HTMLButtonElement>('.regulatory-header-actions button')!.click());
-  expect(container.querySelector('[role="dialog"]')).not.toBeNull();
+  act(() => container.querySelector<HTMLButtonElement>('.regulatory-header-actions .primary-button')!.click());
+  expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
   await act(async () => root.render(<RegulatoryWorkspace csrfToken="synthetic-csrf" overview={overview} />));
-  expect(container.querySelector('[role="dialog"]')).toBeNull();
-  expect(container.querySelectorAll('[role="tab"]')).toHaveLength(1);
-  expect(container.querySelector('[aria-selected="true"]')?.textContent).toContain('Tenant response');
+  expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+  expect(container.querySelectorAll('.gov-queue')).toHaveLength(2);
+  expect(container.querySelector('#regulatory-alerts')).toBeNull();
+});
+
+it('records verified no impact in tenant scope and shows the evidence after refresh', async () => {
+  let state = 'PENDING';
+  const posts: Record<string, unknown>[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (url: string, request?: RequestInit) => {
+    if (url.endsWith('/not-affected/')) {
+      expect(new Headers(request?.headers).get('X-Tenant-ID')).toBe('tenant-a');
+      posts.push(JSON.parse(String(request?.body)));
+      state = 'NOT_AFFECTED';
+      return Response.json({ state });
+    }
+    return Response.json([{ id: 'case-1', alert_reference: 'PPB-001', alert_title: 'Test notice', state, tenant: 'tenant-a', tenant_name: 'Tenant A',
+      alert_severity: 'HIGH', quarantined_stock_count: 0, affected_batches: [], actions: [], notes: state === 'NOT_AFFECTED' ? 'Evidence: TRACE-1' : '', can_manage: true }]);
+  }));
+  await act(async () => root.render(<RegulatoryWorkspace csrfToken="test" overview={overview} />));
+  const modal = () => document.querySelector<HTMLElement>('[role="dialog"]:not([aria-hidden])')!;
+  const click = async (label: string) => act(async () => [...modal().querySelectorAll('button')].find((item) => item.textContent?.trim() === label)?.click());
+  await act(async () => { container.querySelector<HTMLButtonElement>('#regulatory-tenant')!.click(); });
+  await click('Test notice');
+  await click('Mark not affected');
+  const dialog = modal();
+  dialog.querySelector<HTMLInputElement>('[name="evidence_reference"]')!.value = 'TRACE-1';
+  dialog.querySelector<HTMLTextAreaElement>('[name="notes"]')!.value = 'Inventory and prior dispensing checked.';
+  dialog.querySelector<HTMLInputElement>('[name="checked_prior_dispensing"]')!.checked = true;
+  await click('Save assessment');
+  expect(posts).toEqual([{ evidence_reference: 'TRACE-1', notes: 'Inventory and prior dispensing checked.', checked_prior_dispensing: true }]);
+  expect(modal().textContent).toContain('Evidence: TRACE-1');
+  expect(modal().textContent).not.toContain('Mark not affected');
 });

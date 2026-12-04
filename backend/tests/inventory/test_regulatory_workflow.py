@@ -86,3 +86,27 @@ def test_recall_of_unknown_batch_rolls_back_without_impact_or_stock_changes(tena
     impact = RegulatoryTenantImpact.all_objects.get(tenant=tenant_a, alert=alert)
     assert impact.state == "PENDING"
     assert not InventoryLedgerEntry.all_objects.filter(tenant=tenant_a).exists()
+
+
+def test_not_affected_requires_documented_checks_and_cannot_override_matching_stock(tenant_a, tenant_b, inventory_batch, admin_user):
+    from apps.audit.models import AuditEvent
+    from apps.inventory.recalls.services import assess_tenant_not_affected
+
+    alert = activate_alert(actor=admin_user, alert=ingest_alert(
+        actor=admin_user, alert_reference="PPB-TEST-ASSESSMENT", title="Synthetic assessment", severity="HIGH",
+        affected_batches=[inventory_batch.manufacturer_batch_number],
+    ))
+    affected = RegulatoryTenantImpact.all_objects.get(alert=alert, tenant=tenant_a)
+    unaffected = RegulatoryTenantImpact.all_objects.get(alert=alert, tenant=tenant_b)
+    payload = {"actor": admin_user, "evidence_reference": "CHECK-123", "notes": "Inventory and prior dispensing checked."}
+    with pytest.raises(ValidationError, match="prior dispensing"):
+        assess_tenant_not_affected(impact=unaffected, checked_prior_dispensing=False, **payload)
+    with pytest.raises(ValidationError, match="Matching batch records"):
+        assess_tenant_not_affected(impact=affected, checked_prior_dispensing=True, **payload)
+    assessed = assess_tenant_not_affected(impact=unaffected, checked_prior_dispensing=True, **payload)
+    assert assessed.state == "NOT_AFFECTED"
+    assert "CHECK-123" in assessed.notes
+    assert not InventoryLedgerEntry.all_objects.filter(tenant=tenant_b).exists()
+    assert AuditEvent.all_objects.filter(tenant=tenant_b, action="REGULATORY_ASSESSMENT_NOT_AFFECTED").count() == 1
+    with pytest.raises(ValidationError, match="pending case"):
+        assess_tenant_not_affected(impact=unaffected, checked_prior_dispensing=True, **payload)

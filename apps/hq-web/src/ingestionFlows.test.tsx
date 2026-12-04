@@ -34,10 +34,10 @@ it('opens prescription and episode intake separately and retains an uncertain ep
   vi.mocked(api.createClinicalWorkflowRecord).mockRejectedValue(new Error('Outcome unknown; refresh before retrying'));
   await act(async () => root.render(<PrescriptionOrigination csrfToken="test-csrf" tenantId="tenant-a" onChanged={async () => {}} />));
   expect(container.querySelector('form')).toBeNull();
-  await click('Receive prescription'); expect(container.querySelector('[role="dialog"]')?.textContent).toContain('Actual prescription intake');
-  expect(container.querySelector('[role="dialog"]')?.textContent).not.toContain('Paid clinical dispensing origination');
+  await click('Receive prescription'); expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('Actual prescription intake');
+  expect(document.body.querySelector('[role="dialog"]')?.textContent).not.toContain('Paid clinical dispensing origination');
   act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
-  await click('Open dispensing episode'); const dialog = container.querySelector('[role="dialog"]')!;
+  await click('Open dispensing episode'); const dialog = document.body.querySelector('[role="dialog"]')!;
   const selects = dialog.querySelectorAll('select'); await change(selects[0]!, 'rx'); await change(selects[1]!, 'store'); await change(selects[2]!, 'order');
   const save = () => act(async () => { dialog.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
   await save(); expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('Outcome unknown');

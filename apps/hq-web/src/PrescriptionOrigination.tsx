@@ -1,9 +1,10 @@
+import { createPortal } from 'react-dom';
 import { useEffect, useRef, useState } from 'react';
 import { IntakeModal } from './IntakeModal.js';
 import { useIngestionWorkspace } from './IngestionWorkspace.js';
 import { createClinicalWorkflowRecord, loadPrescriptionIntakeOptions, type PrescriptionIntakeOptions } from './api.js';
 
-export function PrescriptionOrigination({ csrfToken, tenantId, onChanged }: { csrfToken: string; tenantId: string; onChanged: () => Promise<void> }) {
+export function PrescriptionOrigination({ csrfToken, tenantId, onChanged, embedded = false }: { csrfToken: string; tenantId: string; onChanged: () => Promise<void>; embedded?: boolean }) {
   const openInWorkspace = useIngestionWorkspace();
   const [mode, setMode] = useState<'prescription' | 'episode' | null>(null);
   const inFlight = useRef(false);
@@ -23,7 +24,7 @@ export function PrescriptionOrigination({ csrfToken, tenantId, onChanged }: { cs
   useEffect(() => { const controller = new AbortController(); setOptions(null); setValues({}); setQuery(''); setEpisodeKey(''); setItems([{ sku: '', quantity: '', directions: '' }]); setPhysicalEvidence(false); void reload(controller.signal, ''); return () => controller.abort(); }, [tenantId]);
   const field = (key: string, value: string) => setValues(previous => ({ ...previous, [key]: value }));
   const select = (label: string, key: string, rows: readonly { id: string; name: string }[]) => <label className="business-field">{label}
-    <select required value={values[key] ?? ''} onChange={event => field(key, event.target.value)}><option value="">Select confirmed record</option>
+    <select required value={values[key] ?? ''} onChange={event => { field(key, event.target.value); if (key === 'store') field('order', ''); }}><option value="">Select confirmed record</option>
       {rows.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
     </select></label>;
   const command = async (work: () => Promise<void>) => {
@@ -38,12 +39,12 @@ export function PrescriptionOrigination({ csrfToken, tenantId, onChanged }: { cs
     catch (cause) { setNotice(cause instanceof Error ? cause.message : 'Outcome unknown. Refresh before retrying with the same original reference.'); }
     finally { inFlight.current = false; setBusy(false); }
   };
-  return <section className="panel" aria-label="Prescription origination">
-    <h3>Receive prescription and open a dispensing episode</h3>
-    <p className="panel-note">Record the actual prescription. Legal validation, clinical review and pharmacist verification remain separate actions in the workbench. Opening an episode does not reserve stock or certify a medicine supply.</p>
+  return <section className={embedded ? 'gov-prescription-intake' : 'panel'} aria-label="Prescription origination">
+    <h3>Prescription and dispensing intake</h3>
+    <p className="panel-note">After intake, complete legal validation, clinical review and pharmacist verification in the queue below.</p>
     {notice ? <p role="status" className="inline-warning">{notice}</p> : null}
     <div className="button-row"><button className="primary-button" type="button" onClick={() => openInWorkspace(() => { setNotice(''); setMode('prescription'); })}>Receive prescription</button><button className="secondary-button" type="button" onClick={() => openInWorkspace(() => { setNotice(''); setMode('episode'); })}>Open dispensing episode</button></div>
-    {mode && <IntakeModal title={mode === 'prescription' ? 'Receive prescription' : 'Open dispensing episode'} busy={busy} onClose={() => setMode(null)}>
+    {mode && createPortal(<IntakeModal className="gov-origination-dialog" title={mode === 'prescription' ? 'Receive prescription' : 'Open dispensing episode'} busy={busy} onClose={() => setMode(null)}>
     {notice && <p role="alert" className="business-dialog-error">{notice}</p>}
     <label className="business-field">Find patient, prescriber or medicine<input value={query} onChange={event => setQuery(event.target.value)} /></label>
     <button className="secondary-button" type="button" disabled={busy} onClick={() => void reload()}>Search intake records</button>
@@ -98,12 +99,12 @@ export function PrescriptionOrigination({ csrfToken, tenantId, onChanged }: { cs
         <fieldset disabled={busy} className="stocktake-form-grid intake-fields"><legend>Paid clinical dispensing origination</legend>
           {select('Pharmacist-verified prescription', 'verified', options.verified_prescriptions.map(row => ({ id: row.id, name: row.prescription_number })))}
           {select('Dispensing inventory location', 'store', options.stores)}
-          {select('Approved authoritative priced order', 'order', options.priced_orders.map(row => ({ id: row.id, name: `${row.order_number} · ${row.total}` })))}
+          {select('Approved authoritative priced order', 'order', options.priced_orders.filter(row => row.branch === options.stores.find(store => store.id === values['store'])?.branch).map(row => ({ id: row.id, name: `${row.order_number} · ${row.total}` })))}
           <p className="panel-note">Confirm the order covers the exact prescribed medicines, pack units and quantities. No payment waiver is created here. Tills refuse missing or unapproved pricing.</p>
-          <button className="primary-button" type="submit">Open pending-payment episode</button>
+          <button className="primary-button" disabled={busy} type="submit">Open pending-payment episode</button>
         </fieldset>
       </form>}
     </> : <p>Loading permitted intake records. Create genuine missing patient/prescriber/catalogue records in their dedicated sections first.</p>}
-    </IntakeModal>}
+    </IntakeModal>, document.body)}
   </section>;
 }

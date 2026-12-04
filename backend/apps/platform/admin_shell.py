@@ -301,6 +301,8 @@ def build_hq_dashboard_context(user, tenant_id):
 
 
 def build_hq_workspace_context(tenant_id, actor=None, business_query=None):
+    from apps.platform.clinical_workspace import clinical_snapshot
+
     patients = _scope(Patient.all_objects, tenant_id)
     practitioners = _scope(Practitioner.all_objects, tenant_id)
     customers = _scope(Customer.all_objects, tenant_id)
@@ -525,166 +527,13 @@ def build_hq_workspace_context(tenant_id, actor=None, business_query=None):
                 "substitutions": substitutions.count(),
                 "dispensing_labels": dispensing_labels.count(),
             },
-            "knowledge_releases": [
-                {
-                    "id": str(release.id),
-                    "code": release.code,
-                    "version": release.version,
-                    "source": release.source,
-                    "source_version": release.source_version,
-                    "licence": release.licence,
-                    "effective_date": release.effective_date,
-                    "expires_at": release.expires_at,
-                    "is_active": release.is_active,
-                    "classification": release.content_classification,
-                    # Truncated for list view; full digest available for particulars.
-                    "checksum": (release.checksum_sha256 or "")[:12],
-                    "checksum_full": release.checksum_sha256 or "",
-                }
-                for release in clinical_releases.order_by("-effective_date")[:50]
-            ],
-            "code_systems": [
-                {
-                    "id": str(system.id),
-                    "name": system.name,
-                    "title": system.title,
-                    "url": system.url,
-                    "version": system.version.version if system.version_id else "",
-                    "content_mode": system.content_mode,
-                    "is_global": system.is_global,
-                    "concept_count": len(system.concepts_json or []),
-                    "sample_concepts": [
-                        {
-                            "code": str(concept.get("code") or ""),
-                            "display": str(concept.get("display") or concept.get("code") or ""),
-                        }
-                        for concept in (system.concepts_json or [])[:8]
-                        if isinstance(concept, dict)
-                    ],
-                }
-                for system in code_systems.select_related("version").order_by("name")[:50]
-            ],
-            "value_sets": [
-                {
-                    "id": str(value_set.id),
-                    "name": value_set.name,
-                    "title": value_set.title,
-                    "url": value_set.url,
-                    "version": value_set.version.version if value_set.version_id else "",
-                    "is_global": value_set.is_global,
-                    "compose": value_set.compose_json or {},
-                }
-                for value_set in value_sets.select_related("version").order_by("name")[:50]
-            ],
-            "encounters": [
-                {
-                    "id": str(encounter.id),
-                    "patient_name": (
-                        " ".join(
-                            p for p in (encounter.patient.first_name, encounter.patient.last_name) if p
-                        ).strip()
-                        or encounter.patient.patient_number
-                    )
-                    if encounter.patient
-                    else None,
-                    "patient_number": encounter.patient.patient_number if encounter.patient else "",
-                    "status": encounter.status,
-                    "encounter_class": encounter.encounter_class,
-                    "practitioner_name": (
-                        (encounter.practitioner.professional_name or "").strip()
-                        or " ".join(
-                            p
-                            for p in (
-                                encounter.practitioner.first_name,
-                                encounter.practitioner.last_name,
-                            )
-                            if p
-                        ).strip()
-                    )
-                    if encounter.practitioner
-                    else None,
-                    "organization_name": encounter.organization.name if encounter.organization else "",
-                    "location_name": encounter.location.name if encounter.location else "",
-                    "start_time": encounter.start_time,
-                    "end_time": encounter.end_time,
-                    "reason_code": encounter.reason_code or "",
-                }
-                for encounter in encounters.select_related(
-                    "patient", "practitioner", "organization", "location"
-                ).order_by("-start_time")[:50]
-            ],
-            "conditions": [
-                {
-                    "id": str(condition.id),
-                    "patient_name": (
-                        " ".join(
-                            p for p in (condition.patient.first_name, condition.patient.last_name) if p
-                        ).strip()
-                        or condition.patient.patient_number
-                    )
-                    if condition.patient
-                    else None,
-                    "clinical_status": condition.clinical_status,
-                    "verification_status": condition.verification_status,
-                    "category": condition.category or "",
-                    "code": condition.code,
-                    "system": condition.system or "",
-                    "display": condition.display or condition.code,
-                    "onset_date": condition.onset_date,
-                    "recorded_date": condition.recorded_date,
-                    "encounter_id": str(condition.encounter_id) if condition.encounter_id else "",
-                }
-                for condition in conditions.select_related("patient", "encounter").order_by(
-                    "-recorded_date"
-                )[:50]
-            ],
-            "observations": [
-                {
-                    "id": str(observation.id),
-                    "patient_name": (
-                        " ".join(
-                            p
-                            for p in (observation.patient.first_name, observation.patient.last_name)
-                            if p
-                        ).strip()
-                        or observation.patient.patient_number
-                    )
-                    if observation.patient
-                    else None,
-                    "status": observation.status,
-                    "category": observation.category or "",
-                    "code": observation.code,
-                    "system": observation.system or "",
-                    "display": observation.display or observation.code,
-                    "effective_time": observation.effective_time,
-                    "value_quantity": (
-                        str(observation.value_quantity) if observation.value_quantity is not None else ""
-                    ),
-                    "value_unit": observation.value_unit or "",
-                    "value_string": observation.value_string or "",
-                    "interpretation": observation.interpretation or "",
-                    "encounter_id": str(observation.encounter_id) if observation.encounter_id else "",
-                }
-                for observation in observations.select_related("patient", "encounter").order_by(
-                    "-effective_time", "-id"
-                )[:50]
-            ],
-            "fhir_idempotency_records": [
-                {
-                    "id": str(record.id),
-                    "key": record.key,
-                    "resource_type": record.resource_type,
-                    "operation": record.operation,
-                    "resource_id": str(record.resource_id) if record.resource_id else "",
-                    "state": record.state,
-                    "response_status": record.response_status,
-                    "request_hash": (record.request_hash or "")[:16],
-                    "request_hash_full": record.request_hash or "",
-                    "actor": record.actor.username if record.actor else "System",
-                    "created_at": record.created_at,
-                }
-                for record in fhir_idempotency.select_related("actor").order_by("-created_at")[:50]
-            ],
+            "knowledge_releases": clinical_snapshot("knowledge_releases", clinical_releases),
+            "code_systems": clinical_snapshot("code_systems", code_systems),
+            "value_sets": clinical_snapshot("value_sets", value_sets),
+            "encounters": clinical_snapshot("encounters", encounters),
+            "conditions": clinical_snapshot("conditions", conditions),
+            "observations": clinical_snapshot("observations", observations),
+            "fhir_idempotency_records": clinical_snapshot("fhir_idempotency_records", fhir_idempotency),
         },
         "governance": {
             "counts": {

@@ -41,17 +41,16 @@ def _require_compliance_capability(actor, tenant_id=None) -> None:
         raise PermissionDenied("Capability recalls.manage is required.")
 
 
-def _matching_inventory_batches(*, alert, tenant, batch_numbers):
+def _matching_inventory_batches(*, alert, tenant, batch_numbers, reject_ambiguous=True):
     """Return exact tenant batches, constraining product identity when possible."""
     from django.db.models import Q
 
     from apps.inventory.models import InventoryBatch
     from apps.medicines.models import ProductIdentifier
 
-    query = InventoryBatch.all_objects.filter(
-        tenant=tenant,
-        manufacturer_batch_number__in=batch_numbers,
-    )
+    query = InventoryBatch.all_objects.filter(tenant=tenant)
+    if batch_numbers is not None:
+        query = query.filter(manufacturer_batch_number__in=batch_numbers)
     gtin = (alert.gtin or "").strip()
     if gtin:
         gtin_values = {gtin}
@@ -76,7 +75,7 @@ def _matching_inventory_batches(*, alert, tenant, batch_numbers):
         )
 
     batches = list(query.select_for_update().select_related("sku"))
-    if not gtin and len({batch.sku_id for batch in batches}) > 1:
+    if reject_ambiguous and not gtin and len({batch.sku_id for batch in batches}) > 1:
         raise ValidationError(
             "This batch number matches more than one product in the tenant. "
             "Add the regulator GTIN to the alert so the correct product is held."
@@ -199,6 +198,9 @@ def quarantine_tenant_stock(
     batch_numbers = list(dict.fromkeys(value.strip() for value in affected_batches if value.strip()))
     if not batch_numbers:
         raise ValidationError("At least one affected manufacturer batch number is required.")
+    listed_batch_numbers = set(alert.affected_batches or [])
+    if listed_batch_numbers and not set(batch_numbers).issubset(listed_batch_numbers):
+        raise ValidationError("Only manufacturer batches listed on this notice may be held under this case.")
 
     from apps.inventory.services import RecallInventoryService
 
@@ -207,7 +209,7 @@ def quarantine_tenant_stock(
         raise ValidationError("Recall holds can only be applied to an active tenant.")
     # all_objects is required for explicit tenant selection from the platform
     # compliance surface, where no tenant middleware context is present.
-    impact, _ = RegulatoryTenantImpact.all_objects.get_or_create(
+    impact, _ = RegulatoryTenantImpact.all_objects.select_for_update().get_or_create(
         alert=alert,
         tenant_id=tenant_id,
         defaults={
@@ -221,6 +223,8 @@ def quarantine_tenant_stock(
     ):
         raise ValidationError("This tenant case is already closed or released.")
 
+    previous_numbers = set(impact.affected_batches or [])
+    batch_numbers = list(dict.fromkeys([*(impact.affected_batches or []), *batch_numbers]))
     batches = _matching_inventory_batches(
         alert=alert,
         tenant=tenant,
@@ -242,13 +246,16 @@ def quarantine_tenant_stock(
             source_document_id=str(alert.id),
         )
     impact.state = RegulatoryTenantImpact.ImpactState.QUARANTINED
-    impact.quarantined_at = timezone.now()
+    new_trace_required = prior_dispense_trace_required and not impact.prior_dispense_trace_required
+    added_batches = set(batch_numbers) != previous_numbers
+    if impact.quarantined_at is None or added_batches or new_trace_required:
+        impact.quarantined_at = timezone.now()
     impact.affected_batches = batch_numbers
     # This field is a count of matching batch records, computed from inventory
     # rather than trusting a count supplied by the browser.
     impact.quarantined_stock_count = len(batches)
-    impact.prior_dispense_trace_required = prior_dispense_trace_required
-    if prior_dispense_trace_required:
+    impact.prior_dispense_trace_required = impact.prior_dispense_trace_required or prior_dispense_trace_required
+    if impact.prior_dispense_trace_required and (added_batches or new_trace_required):
         impact.prior_dispense_patient_count = 0
     impact.save()
     log_audit(
@@ -267,6 +274,34 @@ def quarantine_tenant_stock(
 
 
 @transaction.atomic
+def assess_tenant_not_affected(*, impact, actor, evidence_reference: str, notes: str, checked_prior_dispensing: bool):
+    """Resolve a pending assessment without creating or releasing any stock hold."""
+    _require_compliance_capability(actor, impact.tenant_id)
+    impact = RegulatoryTenantImpact.all_objects.select_for_update().select_related("alert", "tenant").get(pk=impact.pk)
+    if impact.state != RegulatoryTenantImpact.ImpactState.PENDING or impact.alert.status != AlertStatus.ACTIVE:
+        raise ValidationError("Only a pending case for an active alert can be marked not affected.")
+    if not evidence_reference.strip() or not notes.strip() or checked_prior_dispensing is not True:
+        raise ValidationError("Document the stock and prior dispensing checks and supply an evidence reference.")
+    listed_batches = impact.alert.affected_batches or []
+    if (listed_batches or impact.alert.gtin) and _matching_inventory_batches(
+        alert=impact.alert, tenant=impact.tenant, batch_numbers=listed_batches or None, reject_ambiguous=False,
+    ):
+        raise ValidationError("Matching batch records exist. Review the batch history and confirm affected stock instead.")
+    impact.state = RegulatoryTenantImpact.ImpactState.NOT_AFFECTED
+    impact.notes = f"Evidence: {evidence_reference.strip()}\n{notes.strip()}"
+    impact.save(update_fields=["state", "notes", "updated_at"])
+    log_audit(
+        tenant_id=impact.tenant_id,
+        action="REGULATORY_ASSESSMENT_NOT_AFFECTED",
+        model_name="RegulatoryTenantImpact",
+        object_id=impact.id,
+        actor_id=actor.id,
+        metadata={"evidence_reference": evidence_reference.strip(), "checked_prior_dispensing": True, "truth_label": TRUTH_LABEL},
+    )
+    return impact
+
+
+@transaction.atomic
 def record_regulatory_action(
     *,
     impact: RegulatoryTenantImpact,
@@ -277,11 +312,12 @@ def record_regulatory_action(
 ) -> RegulatoryAction:
     """Record an auditable response and immutable evidence for a tenant impact."""
     _require_compliance_capability(actor, impact.tenant_id)
+    impact = RegulatoryTenantImpact.all_objects.select_for_update().get(pk=impact.pk)
     if not notes.strip():
         raise ValidationError("Response notes are required for the audit record.")
     evidence = evidence_payload or {}
     valid_actions = {choice for choice, _label in RegulatoryAction.ActionType.choices}
-    if action_type not in valid_actions:
+    if action_type not in valid_actions or action_type == RegulatoryAction.ActionType.STOCK_QUARANTINE:
         raise ValidationError("Choose a supported regulatory response action.")
     if action_type == RegulatoryAction.ActionType.PATIENT_CONTACT:
         patient_count = evidence.get("patient_count")
@@ -389,6 +425,9 @@ def close_alert_for_tenant(
     Stock release is NOT automatic; a separate STOCK_RELEASE action must be performed.
     """
     _require_compliance_capability(actor, impact.tenant_id)
+    impact = RegulatoryTenantImpact.all_objects.select_for_update().get(pk=impact.pk)
+    if not compliance_review_notes.strip():
+        raise ValidationError("Compliance review notes are required before closure.")
     if not regulator_withdrawal_reference.strip():
         raise ValidationError(
             "A regulator withdrawal reference is required to close an alert. "
