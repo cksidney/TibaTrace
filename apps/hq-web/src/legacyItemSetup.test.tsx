@@ -240,6 +240,44 @@ it('adds a single item and opens its existing setup with the pack prefilled', as
   expect(container.textContent).toContain('item code COT');
 });
 
+it('fills national medicine details and the new item name when both IDs match', async () => {
+  const medicine = { code: 'PH100', licence_identifier: 'PPB-1', status: 'INACTIVE', brand_name: 'Example brand',
+    generic_name: 'Paracetamol', strength: '500 mg', dosage_form: 'Tablet', manufacturer_name: 'Example manufacturer', route: 'Oral' };
+  const fetchMock = vi.fn(async (path: string) => path.startsWith('/api/medicines/government-catalogue/')
+    ? Response.json({ results: [medicine] }) : Response.json(page));
+  vi.stubGlobal('fetch', fetchMock);
+  await act(async () => root.render(<LegacyItemSetup csrfToken="csrf-test" tenantId="tenant-a" />));
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  act(() => [...container.querySelectorAll('button')].find((button) => button.textContent === 'Add item')!.click());
+  const form = document.body.querySelector<HTMLFormElement>('[role=dialog] form')!;
+  act(() => {
+    const kind = form.querySelector<HTMLSelectElement>('[name=item_kind]')!;
+    kind.value = 'MEDICINE';
+    kind.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  const setInput = (name: string, value: string) => act(() => {
+    const field = form.querySelector<HTMLInputElement>(`[name=${name}]`)!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  setInput('master_catalogue_code', ' PH100 ');
+  await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  setInput('ppb_registration_number', 'ppb-1');
+  await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+  expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/medicines/government-catalogue/?exact_code=PH100');
+  expect(form.textContent).toContain('Example manufacturer');
+  expect(form.querySelector<HTMLInputElement>('[name=name]')?.value).toBe('Example brand 500 mg Tablet');
+  expect(form.querySelector<HTMLInputElement>('[name=sales_unit]')?.value).toBe('');
+
+  setInput('name', 'Existing pharmacy label');
+  setInput('ppb_registration_number', 'PPB-2');
+  expect(form.textContent).not.toContain('Example manufacturer');
+  await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+  expect(form.textContent).toContain('The PPB registration does not match this eTCD ID.');
+  expect(form.querySelector<HTMLInputElement>('[name=name]')?.value).toBe('Existing pharmacy label');
+});
+
 it('locks the item identity list with a recorded reason and disables future uploads', async () => {
   const lockedPage: LegacySetupPage = {
     ...page,

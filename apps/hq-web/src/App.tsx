@@ -3839,7 +3839,7 @@ function CatalogueSkuIntakeDialog({
     setError('');
     const referenceCode = openingItem?.review.master_catalogue_code?.trim();
     const referenceRequest = referenceCode && openingItem?.review.ppb_registration_number?.trim()
-      ? loadGovernmentCatalogue({ query: referenceCode, tenantId, pageSize: 25 }, controller.signal).catch(() => null)
+      ? loadGovernmentCatalogue({ exactCode: referenceCode, tenantId }, controller.signal).catch(() => null)
       : Promise.resolve(null);
     Promise.all([loadCatalogueIntakeOptions(tenantId, controller.signal), referenceRequest])
       .then(([value, catalogue]) => {

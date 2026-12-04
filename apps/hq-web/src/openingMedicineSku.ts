@@ -1,4 +1,5 @@
 import type { CatalogueIntakeOptions, GovernmentCatalogueMedicine, LegacySetupReview } from './api.js';
+import { matchNationalMedicine } from './NationalMedicineDetails.js';
 
 const normalise = (value?: string) => (value ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
 const perUnitStrength = /^(\d+(?:\.\d{1,4})?)\s*(mg|mcg|g|iu)$/i;
@@ -13,11 +14,7 @@ export function prepareOpeningMedicineSku(
   records: readonly GovernmentCatalogueMedicine[],
   options: CatalogueIntakeOptions,
 ) {
-  const code = review.master_catalogue_code?.trim();
-  const registration = normalise(review.ppb_registration_number);
-  const reference = code && registration ? records.find((record) =>
-    record.code === code && normalise(record.licence_identifier) === registration && ['ACTIVE', 'INACTIVE'].includes(record.status),
-  ) : undefined;
+  const reference = matchNationalMedicine(records, review.master_catalogue_code ?? '', review.ppb_registration_number ?? '');
   const unit = review.sales_unit?.trim().toLowerCase();
   const pack = normalise(review.pack_description);
   const packageId = unit && pack ? uniqueOption(options.packages, (option) =>

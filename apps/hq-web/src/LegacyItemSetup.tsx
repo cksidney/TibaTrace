@@ -1,6 +1,6 @@
 import { IntakeModal } from './IntakeModal.js';
 import { ListPagination } from './SearchableList.js';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { WORKSPACE_PAGE_SIZE, addTenantSetupItem, confirmPreviousOpeningCount, downloadOpeningStocktakeTemplate, downloadStarterItemCatalogue, downloadTenantItemCatalogue, loadGovernmentCatalogue, loadInventoryLocations, loadLegacySetup, saveLegacySetupDisplayName, saveLegacySetupReview, setTenantItemCatalogueLock } from './api.js';
@@ -13,6 +13,7 @@ import { TenantItemUploadDialog } from './TenantItemUploadDialog.js';
 import { OpeningStockFileDialog } from './OpeningStockFileDialog.js';
 import { formatStockQuantity } from './stockQuantity.js';
 import { Icon } from './icons.js';
+import { NationalMedicineDetails, NationalMedicineIdentifiers, useNationalMedicineDetails } from './NationalMedicineDetails.js';
 
 const labels: Record<string, string> = { AWAITING_MANAGER: 'Awaiting manager', IN_PROGRESS: 'In progress', DETAILS_COMPLETE: 'Details complete', EXCLUDED: 'Excluded' };
 const setupColumns = ['Item / source code', 'Selling unit', 'Opening quantity', 'Cost / selling price (KES)', 'Setup status', 'Action'];
@@ -337,12 +338,18 @@ function AddItemDialog({ csrfToken, tenantId, onClose, onSaved }: {
   readonly csrfToken: string; readonly tenantId: string; readonly onClose: () => void;
   readonly onSaved: (item: LegacySetupItem) => void;
 }) {
-  const ppbHintId = useId();
   const [requestId] = useState(() => crypto.randomUUID());
   const [kind, setKind] = useState('');
+  const [etcdId, setEtcdId] = useState('');
+  const [ppb, setPpb] = useState('');
+  const [enteredName, setEnteredName] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const inFlight = useRef(false);
+  const nationalDetails = useNationalMedicineDetails(tenantId, kind === 'MEDICINE' ? etcdId : '', ppb);
+  const medicine = nationalDetails.medicine;
+  const productName = medicine?.brand_name || medicine?.generic_name || '';
+  const suggestedName = medicine ? [productName, medicine.strength, medicine.dosage_form].filter(Boolean).join(' ') : '';
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (inFlight.current) return;
@@ -353,7 +360,8 @@ function AddItemDialog({ csrfToken, tenantId, onClose, onSaved }: {
       onSaved(await addTenantSetupItem({
         request_id: requestId, name: value('name'), item_kind: kind, sales_unit: value('sales_unit'),
         pack_description: value('pack_description'), barcode: value('barcode'),
-        ppb_registration_number: value('ppb_registration_number'),
+        ppb_registration_number: kind === 'MEDICINE' ? ppb.trim() : '',
+        ...(kind === 'MEDICINE' && etcdId.trim() ? { master_catalogue_code: etcdId.trim() } : {}),
       }, csrfToken, tenantId));
     } catch (cause: unknown) {
       setError(cause instanceof Error ? cause.message : 'The item could not be added.');
@@ -363,10 +371,6 @@ function AddItemDialog({ csrfToken, tenantId, onClose, onSaved }: {
     <form className="add-item-form" onSubmit={(event) => void submit(event)}>
       <div className="add-item-body">
         <fieldset className="intake-fields add-item-fields" disabled={busy}>
-          <label className="business-field">
-            <span>Item name</span>
-            <input name="name" placeholder="e.g. Paracetamol 500 mg" maxLength={255} autoComplete="off" required />
-          </label>
           <label className="business-field">
             <span>Item type</span>
             <span className="add-item-select">
@@ -378,6 +382,15 @@ function AddItemDialog({ csrfToken, tenantId, onClose, onSaved }: {
               </select>
               <Icon name="chevron" />
             </span>
+          </label>
+          {kind === 'MEDICINE' && <>
+            <NationalMedicineIdentifiers etcdId={etcdId} ppb={ppb} onEtcdChange={setEtcdId} onPpbChange={setPpb} />
+            <NationalMedicineDetails {...nationalDetails} />
+          </>}
+          <label className="business-field">
+            <span>Item name</span>
+            <input name="name" placeholder="e.g. Paracetamol 500 mg" maxLength={255} autoComplete="off" required
+              value={enteredName || (suggestedName.length <= 255 ? suggestedName : productName)} onChange={(event) => setEnteredName(event.target.value)} />
           </label>
           <label className="business-field">
             <span>Selling unit</span>
@@ -391,13 +404,6 @@ function AddItemDialog({ csrfToken, tenantId, onClose, onSaved }: {
             <span>Pack barcode <small>Optional</small></span>
             <input name="barcode" placeholder="Enter pack barcode" maxLength={100} autoComplete="off" />
           </label>}
-          {kind === 'MEDICINE' && <div className="add-item-ppb">
-            <label className="business-field">
-              <span>PPB registration number <small>Optional</small></span>
-              <input name="ppb_registration_number" maxLength={160} autoComplete="off" aria-describedby={ppbHintId} />
-            </label>
-            <small id={ppbHintId}>Use the number on the pack to find a national catalogue match.</small>
-          </div>}
         </fieldset>
         <p className="add-item-next"><Icon name="inventory" />
           <span>TibaTrace assigns the item code. {kind === 'SERVICE' ? 'Pricing comes next.' : 'Prices and opening stock come next.'}</span>
@@ -448,6 +454,9 @@ function ItemDetails({ item, csrfToken, tenantId, onCancel, onRenamed, onSaved }
   const [name, setName] = useState(savedName);
   const [nameNotice, setNameNotice] = useState('');
   const [nameError, setNameError] = useState('');
+  const canLookup = !review.item_kind || review.item_kind === 'MEDICINE';
+  const nationalDetails = useNationalMedicineDetails(tenantId, canLookup ? review.master_catalogue_code ?? '' : '', review.ppb_registration_number ?? '');
+  const itemKind = review.item_kind || (nationalDetails.medicine ? 'MEDICINE' : '');
   const saveName = async (event: FormEvent) => {
     event.preventDefault();
     if (busy || (name.trim() || item.source_name) === savedName) return;
@@ -467,7 +476,7 @@ function ItemDetails({ item, csrfToken, tenantId, onCancel, onRenamed, onSaved }
   const batches = review.batches ?? [];
   const save = async (event: FormEvent) => {
     event.preventDefault(); setBusy(true); setError('');
-    const payload = { ...review, confirmed_price: review.confirmed_price || null, confirmed_cost: review.confirmed_cost || null,
+    const payload = { ...review, ...(itemKind ? { item_kind: itemKind } : {}), confirmed_price: review.confirmed_price || null, confirmed_cost: review.confirmed_cost || null,
       counted_quantity: review.counted_quantity || null, counted_on: review.counted_on || null };
     try { onSaved(await saveLegacySetupReview(item, payload, csrfToken, tenantId)); }
     catch (err: unknown) { setError(err instanceof Error ? err.message : 'Could not save details.'); }
@@ -498,7 +507,12 @@ function ItemDetails({ item, csrfToken, tenantId, onCancel, onRenamed, onSaved }
       ...(sourceValue(item, 'selling_price', item.source_price) !== 'Not supplied' ? { confirmed_price: item.source_price } : {}),
       ...(sourceValue(item, 'cost_price', item.source_cost) !== 'Not supplied' ? { confirmed_cost: item.source_cost } : {}),
     }))}>Confirm source cost and price</button> Only use supplied values after confirming the sales unit.</p><div className="legacy-fields">
-      <label>Item type<select value={review.item_kind ?? ''} onChange={(e) => edit('item_kind', e.target.value)}><option value="">Needs confirmation</option><option value="MEDICINE">Medicine</option><option value="SUPPLY">Supply / other merchandise</option><option value="SERVICE">Service</option></select></label>
+      <label>Item type<select value={itemKind} onChange={(e) => edit('item_kind', e.target.value)}><option value="">Needs confirmation</option><option value="MEDICINE">Medicine</option><option value="SUPPLY">Supply / other merchandise</option><option value="SERVICE">Service</option></select></label>
+      {canLookup && <>
+        <NationalMedicineIdentifiers etcdId={review.master_catalogue_code ?? ''} ppb={review.ppb_registration_number ?? ''}
+          onEtcdChange={(value) => edit('master_catalogue_code', value)} onPpbChange={(value) => edit('ppb_registration_number', value)} />
+        <NationalMedicineDetails {...nationalDetails} />
+      </>}
       <label>Confirmed sales unit<input value={review.sales_unit ?? ''} placeholder="e.g. tablet, strip, box, bottle" maxLength={80} onChange={(e) => edit('sales_unit', e.target.value)} /></label>
       <label>Pack description / unit conversion<input value={review.pack_description ?? ''} placeholder="e.g. box of 100 tablets, sold per tablet" maxLength={255} onChange={(e) => edit('pack_description', e.target.value)} /></label>
       <label>Confirmed selling price (KES per sales unit)<input type="number" min="0" step="0.0001" value={review.confirmed_price ?? ''} placeholder={`Source: ${sourceValue(item, 'selling_price', item.source_price)}`} onChange={(e) => edit('confirmed_price', e.target.value)} /></label>
@@ -514,11 +528,9 @@ function ItemDetails({ item, csrfToken, tenantId, onCancel, onRenamed, onSaved }
       }}><option value="">Confirm from the pack</option><option value="AMBIENT">Ambient</option><option value="COLD_CHAIN">Cold chain</option></select></label>
       <label>Current physical count (sales units)<input type="number" min="0" step="0.0001" value={review.counted_quantity ?? ''} placeholder="Enter today’s observed quantity" onChange={(e) => edit('counted_quantity', e.target.value)} onBlur={(e) => edit('counted_quantity', formatStockQuantity(e.currentTarget.value))} /></label>
       <label>Physical count date<input type="date" value={review.counted_on ?? ''} onChange={(e) => edit('counted_on', e.target.value)} /><small>Reconfirm the physical count on the day you stage opening setup.</small></label>
-      <label>Reviewed national medicine code<input value={review.master_catalogue_code ?? ''} placeholder="Exact code from the national catalogue" maxLength={120} onChange={(e) => edit('master_catalogue_code', e.target.value)} /><small>Use the exact code to confirm a match when registration is shared.</small></label>
-      <label>PPB product registration number<input value={review.ppb_registration_number ?? ''} maxLength={160} onChange={(e) => edit('ppb_registration_number', e.target.value)} /><small>Copy it from the medicine pack. A unique national match links automatically on save.</small></label>
       <label>Actual manufacturer barcode (optional)<input value={review.barcode ?? ''} maxLength={100} onChange={(e) => edit('barcode', e.target.value)} /><small>Leave blank if none. Name and internal code lookup can be used after activation.</small></label>
-    </div><ReferenceSearch sourceName={savedName} candidates={item.national_candidates}
-      onChoose={(code) => edit('master_catalogue_code', code)} /><div className="legacy-batches"><h4>Actual opening-stock batches</h4><p>Split the physical count by batch. Quantities are in the confirmed sales unit. Do not copy a guessed batch number or expiry.</p>
+    </div>{canLookup && !nationalDetails.medicine && <ReferenceSearch sourceName={savedName} candidates={item.national_candidates}
+      onChoose={(code) => edit('master_catalogue_code', code)} />}<div className="legacy-batches"><h4>Actual opening-stock batches</h4><p>Split the physical count by batch. Quantities are in the confirmed sales unit. Do not copy a guessed batch number or expiry.</p>
       {batches.map((batch, index) => <div className="legacy-batch" key={index}>
         <label>Batch number<input required maxLength={120} value={batch.batch_number} onChange={(e) => setReview((r) => ({ ...r, batches: batches.map((b, i) => i === index ? { ...b, batch_number: e.target.value } : b) }))} /></label>
         <label>Expiry date<input required type="date" value={batch.expiry_date} onChange={(e) => setReview((r) => ({ ...r, batches: batches.map((b, i) => i === index ? { ...b, expiry_date: e.target.value } : b) }))} /></label>

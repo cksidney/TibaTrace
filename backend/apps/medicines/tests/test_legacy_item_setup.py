@@ -1,5 +1,7 @@
+import csv
 from copy import deepcopy
 from datetime import timedelta
+from uuid import uuid4
 
 import pytest
 from django.contrib.auth import get_user_model
@@ -7,7 +9,9 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from apps.medicines.models import CommercialSKU, Medicine
+from apps.medicines.government_catalogue import SOURCE_NAME
+from apps.medicines.item_list import ITEM_LIST_COLUMNS
+from apps.medicines.models import CommercialSKU, Medicine, TenantCatalogueProduct
 from apps.medicines.onboarding import import_source
 from apps.medicines.onboarding_models import LegacyCatalogueImport, LegacyCatalogueItem
 from apps.tenancy.models import Tenant
@@ -123,3 +127,44 @@ def test_batch_validation_readiness_and_no_activation(setup_data):
     review["batches"] = []
     review["master_catalogue_code"] = "NONEXISTENT"
     assert post().status_code == 400
+
+
+@pytest.mark.django_db
+def test_manual_medicine_fills_catalogue_columns_from_the_exact_reviewed_ids(setup_data):
+    tenant, actor, _ = setup_data
+    for code, registration in (("PH200", "PPB-20"), ("PH201", "PPB-21")):
+        Medicine.all_objects.create(is_global=True, code=code, licence_identifier=registration,
+                                    generic_name="Paracetamol", brand_name="Example brand", dosage_form="Tablet",
+                                    status=Medicine.STATUS_INACTIVE, source=SOURCE_NAME, source_version="test")
+    client = APIClient()
+    client.force_authenticate(user=actor)
+    headers = {"HTTP_X_TENANT_ID": str(tenant.pk)}
+    path = "/api/medicines/initial-setup/"
+    payload = {"request_id": str(uuid4()), "name": "Tenant name for this pack", "item_kind": "MEDICINE",
+               "sales_unit": "strip", "pack_description": "Strip of 10", "master_catalogue_code": "PH200",
+               "ppb_registration_number": "ppb-20"}
+    result = client.post(f"{path}add/", payload, format="json", **headers)
+    assert result.status_code == 201, result.data
+    assert client.post(f"{path}add/", payload, format="json", **headers).status_code == 200
+    assert TenantCatalogueProduct.all_objects.filter(tenant=tenant, master_medicine__code="PH200").exists()
+    columns = dict(zip(ITEM_LIST_COLUMNS, result.data["catalogue_cells"], strict=True))
+    assert (columns["brand"], columns["formulation"], columns["active_ingredient"]) == ("Example brand", "Tablet", "Paracetamol")
+    assert columns["item_name"] == "Tenant name for this pack" and columns["sales_unit"] == "strip"
+    download = client.get(f"{path}item-list/", **headers)
+    row = next(csv.DictReader(download.content.decode("utf-8-sig").splitlines()))
+    assert row["Brand"] == "Example brand" and row["Formulation"] == "Tablet" and row["Sales UoM"] == "strip"
+    assert not CommercialSKU.all_objects.filter(tenant=tenant).exists()
+
+    item = LegacyCatalogueItem.all_objects.get(pk=result.data["id"], tenant=tenant)
+    item.review["national_match_method"] = "PPB_REGISTRATION"
+    item.save(update_fields=["review", "updated_at"])
+    mismatch = client.post(f"{path}{item.pk}/review/", {
+        "expected_updated_at": item.updated_at.isoformat(),
+        "review": {**item.review, "ppb_registration_number": "PPB-21"},
+    }, format="json", **headers)
+    assert mismatch.status_code == 200, mismatch.data
+    assert mismatch.data["review"]["master_catalogue_code"] == "PH200"
+    assert "do not match" in mismatch.data["review"]["national_match_issue"]
+    columns = dict(zip(ITEM_LIST_COLUMNS, mismatch.data["catalogue_cells"], strict=True))
+    assert columns["brand"] == "" and columns["sales_unit"] == "strip"
+    assert not TenantCatalogueProduct.all_objects.filter(tenant=tenant, master_medicine__code="PH201").exists()

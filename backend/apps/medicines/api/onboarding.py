@@ -22,7 +22,13 @@ from rest_framework.views import APIView
 
 from apps.core.tenant_context import get_current_tenant_id
 from apps.medicines.item_catalogue_control import catalogue_lock_state, set_catalogue_lock
-from apps.medicines.item_list import ITEM_LIST_COLUMNS, item_list_cells, item_list_csv, item_list_values
+from apps.medicines.item_list import (
+    ITEM_LIST_COLUMNS,
+    item_list_cells,
+    item_list_csv,
+    item_list_references,
+    tenant_item_list_values,
+)
 from apps.medicines.national_matching import candidate_cache_key
 from apps.medicines.onboarding import (
     StaleSetupReview,
@@ -88,7 +94,7 @@ class ReviewInput(serializers.Serializer):
         return attrs
 
 
-def serialise(item, assigned_sku_code=None, count_evidence=None):
+def serialise(item, assigned_sku_code=None, count_evidence=None, national_references=None):
     if assigned_sku_code is None:
         assigned_sku_code = assigned_setup_skus(item.tenant_id, [item.pk]).get(str(item.pk), "")
     if count_evidence is None:
@@ -102,7 +108,7 @@ def serialise(item, assigned_sku_code=None, count_evidence=None):
             "source_cost":str(item.source_cost), "source_price":str(item.source_price),
             "source_quantity":str(item.source_quantity), "source_product":item.source_product,
             "source_stock":item.source_stock, "source_issues":item.source_issues,
-            "catalogue_cells":item_list_cells(item),
+            "catalogue_cells":item_list_cells(item, national_references),
             "review":item.review, "status":setup_status(item, previous_count=previous),
             "missing_details":missing_details(item, previous_count=previous),
             "count_confirmation": {key: previous[key] for key in ("branch_id", "branch", "counted_on", "confirmed_at")} if previous else None,
@@ -178,6 +184,7 @@ class LegacyItemList(SetupScope):
             size = 25
         page = Paginator(qs.select_related("import_batch"), size).get_page(request.query_params.get("page", 1))
         assigned_codes = assigned_setup_skus(tenant_id, [item.pk for item in page])
+        national_references = item_list_references(page)
         candidate_keys = {item.pk: candidate_cache_key(item) for item in page if not item.completion and
                           not (item.review.get("master_catalogue_code") and not item.review.get("national_match_issue"))}
         try:
@@ -203,7 +210,7 @@ class LegacyItemList(SetupScope):
                          "source_date":source_date.isoformat() if source_date else None,
                          "imports":[{"id":str(batch.pk), "code":batch.code, "source_date":batch.source_date.isoformat(),
                                      "source_filename":batch.provenance.get("source_filename", ""), "item_count":batch.item_count} for batch in imports],
-                         "results":[{**serialise(item, assigned_codes.get(str(item.pk), ""), count_evidence),
+                         "results":[{**serialise(item, assigned_codes.get(str(item.pk), ""), count_evidence, national_references),
                                      "national_candidates": candidates.get(candidate_keys.get(item.pk), [])} for item in page]})
 
 
@@ -317,7 +324,7 @@ class TenantItemCatalogueDownload(CsvSetupDownload):
             return item_list_response(item_list_csv(), "tibatrace-universal-items-template.csv")
         tenant = get_object_or_404(Tenant, pk=tenant_id)
         items = self.scoped(request).filter(DISCARDED_ITEM_FILTER).order_by("legacy_code", "source_row", "pk")
-        return item_list_response(item_list_csv(map(item_list_values, items.iterator())),
+        return item_list_response(item_list_csv(tenant_item_list_values(items.iterator())),
                                   f"tibatrace-item-list-{slugify(tenant.slug) or 'tenant'}.csv")
 
 
@@ -355,10 +362,13 @@ class AddSetupItemInput(serializers.Serializer):
     pack_description = serializers.CharField(max_length=255)
     barcode = serializers.CharField(max_length=100, allow_blank=True, default="")
     ppb_registration_number = serializers.CharField(max_length=160, allow_blank=True, default="")
+    master_catalogue_code = serializers.CharField(max_length=120, allow_blank=True, default="")
 
     def validate(self, attrs):
         if attrs["ppb_registration_number"] and attrs["item_kind"] != "MEDICINE":
             raise serializers.ValidationError({"ppb_registration_number": "A medicine registration number only applies to medicines."})
+        if attrs["master_catalogue_code"] and attrs["item_kind"] != "MEDICINE":
+            raise serializers.ValidationError({"master_catalogue_code": "An eTCD ID only applies to medicines."})
         return attrs
 
 
@@ -392,7 +402,7 @@ class LegacyItemReview(SetupScope):
         review = dict(serializer.data)
         try:
             item = save_review(item=item, actor=request.user, review=review,
-                               expected_updated_at=request.data.get("expected_updated_at"))
+                               expected_updated_at=request.data.get("expected_updated_at"), prefer_explicit_reference=True)
         except StaleSetupReview as exc:
             return Response({"detail":str(exc)}, status=409)
         except ValidationError as exc:

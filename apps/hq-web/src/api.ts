@@ -995,6 +995,7 @@ export const addTenantSetupItem = (payload: {
   readonly pack_description: string;
   readonly barcode: string;
   readonly ppb_registration_number: string;
+  readonly master_catalogue_code?: string;
 }, csrfToken: string, tenantId = '') => mutateJson<LegacySetupItem>(
   '/api/medicines/initial-setup/add/', 'POST', payload, csrfToken, tenantId,
 );
@@ -2900,6 +2901,7 @@ export interface GovernmentCatalogueMedicine {
 }
 
 export interface GovernmentCatalogueFilters {
+  readonly exactCode?: string;
   readonly kemlStatus?: string;
   readonly levelOfUse?: string;
   readonly page?: number;
@@ -2995,6 +2997,7 @@ export async function loadGovernmentCatalogue(
   signal?: AbortSignal,
 ): Promise<GovernmentCataloguePage> {
   const parameters = new URLSearchParams();
+  if (filters.exactCode?.trim()) parameters.set('exact_code', filters.exactCode.trim());
   if (filters.query?.trim()) parameters.set('q', filters.query.trim());
   if (filters.kemlStatus) parameters.set('keml_status', filters.kemlStatus);
   if (filters.levelOfUse) parameters.set('level_of_use', filters.levelOfUse);

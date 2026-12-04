@@ -120,6 +120,23 @@ def test_government_catalogue_bounds_page_size():
 
 
 @pytest.mark.django_db
+def test_exact_etcd_lookup_excludes_similar_codes_and_other_catalogues():
+    tenant = Tenant.objects.create(name="Exact catalogue search", slug="exact-catalogue-search")
+    user = get_user_model().objects.create_user(username="exact-catalogue-reader", tenant=tenant)
+    expected = government_medicine("PH20", "Amoxicillin", licence_identifier="PPB-20")
+    government_medicine("PH200", "Amoxicillin", licence_identifier="PPB-20")
+    government_medicine("OTHER-20", "Amoxicillin", source="Other catalogue")
+    client = APIClient()
+    client.force_authenticate(user=user)
+    path = "/api/medicines/government-catalogue/"
+
+    response = client.get(path, {"exact_code": " PH20 "})
+    assert response.status_code == 200
+    assert [row["id"] for row in response.data["results"]] == [str(expected.pk)]
+    assert client.get(path, {"exact_code": "OTHER-20"}).data["results"] == []
+
+
+@pytest.mark.django_db
 def test_tenant_selects_products_from_universal_catalogue_without_cross_tenant_leakage():
     user = get_user_model().objects.create_user(
         username="catalogue-platform-admin",

@@ -40,7 +40,7 @@ def assert_setup_access(actor, tenant_id):
 
 @transaction.atomic
 def add_setup_item(*, tenant_id, actor, request_id, name, item_kind, sales_unit, pack_description,
-                   barcode="", ppb_registration_number=""):
+                   barcode="", ppb_registration_number="", master_catalogue_code=""):
     assert_setup_access(actor, tenant_id)
     tenant = Tenant.objects.select_for_update().get(pk=tenant_id)
     if tenant.status != Tenant.STATUS_ACTIVE:
@@ -48,6 +48,8 @@ def add_setup_item(*, tenant_id, actor, request_id, name, item_kind, sales_unit,
     entered = {"name": name, "item_kind": item_kind, "sales_unit": sales_unit,
                "pack_description": pack_description, "barcode": barcode,
                "ppb_registration_number": ppb_registration_number}
+    if master_catalogue_code:
+        entered["master_catalogue_code"] = master_catalogue_code
     code = f"HQ-ITEM-{request_id}"
     items = LegacyCatalogueItem.all_objects.filter(tenant=tenant)
     existing = items.filter(import_batch__code=code).select_related("import_batch").first()
@@ -86,8 +88,7 @@ def add_setup_item(*, tenant_id, actor, request_id, name, item_kind, sales_unit,
         suffix += 1
         sku_code = f"{prefix}{suffix}"
     today = timezone.localdate()
-    review = {"item_kind": item_kind, "sales_unit": sales_unit, "pack_description": pack_description,
-              "barcode": barcode, "ppb_registration_number": ppb_registration_number}
+    review = {key: value for key, value in entered.items() if key != "name"}
     provenance = {"format": "HQ_SINGLE_ITEM_V1", "source_filename": "HQ manual entry", "entered": entered}
     import_source(tenant=tenant, actor=actor, apply=True, payload={
         "tenant_slug": tenant.slug, "tenant_name": tenant.name, "import_code": code, "source_date": today,
@@ -213,12 +214,14 @@ def rename_setup_item(*, item, actor, display_name, expected_updated_at):
     return locked
 
 
-def _resolve_national_reference(review, previous):
+def _resolve_national_reference(review, previous, *, prefer_explicit_reference=False):
     code = review.get("master_catalogue_code", "")
     registration = review.get("ppb_registration_number", "")
     review.pop("national_match_method", None)
     review.pop("national_match_issue", None)
-    if previous.get("national_match_method") == "PPB_REGISTRATION" and code == previous.get("master_catalogue_code"):
+    # When an operator submits both identifiers, preserve the entered code so a changed PPB number raises a mismatch.
+    explicit_pair = prefer_explicit_reference and code and registration
+    if not explicit_pair and previous.get("national_match_method") == "PPB_REGISTRATION" and code == previous.get("master_catalogue_code"):
         code = ""
         review["master_catalogue_code"] = ""
     references = Medicine.all_objects.filter(is_global=True, tenant__isnull=True)
@@ -250,14 +253,14 @@ def _resolve_national_reference(review, previous):
 
 
 @transaction.atomic
-def save_review(*, item, actor, review, expected_updated_at):
+def save_review(*, item, actor, review, expected_updated_at, prefer_explicit_reference=False):
     locked = _lock_editable_item(item, actor, expected_updated_at)
     today = timezone.localdate()
     if review.get("counted_on") and date.fromisoformat(review["counted_on"]) > today:
         raise ValidationError("A physical count cannot be dated in the future.")
     before = locked.review
     review = dict(review)
-    reference = _resolve_national_reference(review, before)
+    reference = _resolve_national_reference(review, before, prefer_explicit_reference=prefer_explicit_reference)
     if reference is not None and actor.has_capability("catalogue.manage", tenant_id=locked.tenant_id):
         TenantCatalogueService.select_master_product(
             tenant=locked.tenant, master_medicine=reference, actor=actor, preserve_existing=True,

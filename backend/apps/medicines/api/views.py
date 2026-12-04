@@ -438,6 +438,9 @@ class GovernmentCatalogueView(APIView):
         )
 
         queryset = base_queryset
+        exact_code = request.query_params.get("exact_code", "").strip()
+        if exact_code:
+            queryset = queryset.filter(code=exact_code)
         query = request.query_params.get("q", "").strip()[:200]
         if query:
             queryset = queryset.filter(

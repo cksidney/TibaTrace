@@ -377,12 +377,44 @@
   outline-offset: 1px;
 }
 
-.add-item-ppb > small {
-  display: block;
-  margin-top: 5px;
+.national-medicine-identifiers {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: 14px 16px;
+}
+
+.national-medicine-details {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line, #cbd5e1);
+  border-radius: 8px;
+  background: var(--teal-50);
+  font-size: .875rem;
+}
+
+.national-medicine-details dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 8px 16px;
+  margin: 0;
+}
+
+.national-medicine-details dt {
   color: var(--muted);
   font-size: .75rem;
-  line-height: 1.4;
+}
+
+.national-medicine-details dd {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.national-medicine-details > button {
+  justify-self: start;
 }
 
 .add-item-next {
