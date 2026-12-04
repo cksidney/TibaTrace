@@ -7264,8 +7264,7 @@ td .digest {
   padding-bottom: 32px;
 }
 
-.clinical-intake-bar,
-.insurance-intake-bar {
+.clinical-intake-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -7277,32 +7276,18 @@ td .digest {
   background: var(--panel);
 }
 
-.clinical-intake-bar > div,
-.insurance-intake-bar > div {
+.clinical-intake-bar > div {
   display: grid;
   gap: 4px;
 }
 
-.clinical-intake-bar strong,
-.insurance-intake-bar strong { color: var(--ink); font-size: 0.9rem; }
-.insurance-intake-bar small { color: var(--muted); font-size: 0.74rem; }
+.clinical-intake-bar strong { color: var(--ink); font-size: 0.9rem; }
 .clinical-intake-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .clinical-intake-dialog { width: min(620px, 100%); }
-.claim-intake-dialog { width: min(660px, 100%); }
-.claim-intake-lines { display: grid; gap: 8px; max-height: 220px; overflow: auto; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--canvas); }
-.claim-intake-lines > .eyebrow { margin: 0 0 2px; }
-.claim-intake-line { display: grid; grid-template-columns: minmax(0, 1fr) 128px; align-items: center; gap: 10px; }
-.claim-intake-line > span { display: grid; min-width: 0; gap: 3px; }
-.claim-intake-line strong { overflow: hidden; color: var(--ink); font-size: 0.78rem; text-overflow: ellipsis; white-space: nowrap; }
-.claim-intake-line small { color: var(--muted); font-size: 0.69rem; }
-.claim-intake-line input { width: 100%; min-height: 36px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: var(--panel); font-size: 0.8rem; }
-.claim-intake-footer { display: flex; justify-content: flex-end; padding-top: 12px; }
 
 @media (max-width: 720px) {
-  .clinical-intake-bar,
-  .insurance-intake-bar { align-items: stretch; flex-direction: column; }
+  .clinical-intake-bar { align-items: stretch; flex-direction: column; }
   .clinical-intake-grid { grid-template-columns: 1fr; }
-  .claim-intake-line { grid-template-columns: minmax(0, 1fr) 104px; }
 }
 
 .regulatory-header,
@@ -7747,8 +7732,7 @@ td .digest {
 }
 
 /* Compact centered intake modals and the operational stocktake register. */
-.catalogue-intake-dialog,
-.insurance-coverage-setup-dialog { width: min(860px, 100%); max-height: min(820px, calc(100dvh - 28px)); }
+.catalogue-intake-dialog { width: min(860px, 100%); max-height: min(820px, calc(100dvh - 28px)); }
 .catalogue-intake-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px 11px; }
 .stocktake-dialog { width: min(680px, 100%); max-height: min(760px, calc(100dvh - 28px)); }
 .inventory-location-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
@@ -7774,35 +7758,19 @@ td .digest {
 .stocktake-count-table table { min-width: 680px; }
 .stocktake-session-card > footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 11px; }
 .stocktake-session-card > footer > :is(p, details) { flex-basis: 100%; margin: 0; }
-.stocktake-form-grid,
-.insurance-setup-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px 11px; }
+.stocktake-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px 11px; }
 .stocktake-reference-field { grid-column: 1 / -1; }
 .stocktake-location-picker { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; min-width: 0; padding: 10px; border: 1px solid var(--line); border-radius: 9px; margin: 11px 0 0; }
 .stocktake-location-picker legend { padding: 0 5px; color: var(--ink); font-size: 0.73rem; font-weight: 750; }
 .stocktake-location-picker label { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 7px; min-width: 0; color: var(--ink); font-size: 0.72rem; }
 .stocktake-location-picker input { width: 14px; height: 14px; margin: 0; }
 .stocktake-location-picker small { color: var(--muted); font-size: 0.64rem; }
-.insurance-setup-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.insurance-mapping-editor { display: grid; gap: 8px; margin-top: 13px; }
-.insurance-mapping-editor > div:first-child { display: grid; gap: 3px; }
-.insurance-mapping-editor > div:first-child strong { color: var(--ink); font-size: 0.78rem; }
-.insurance-mapping-editor > div:first-child small { color: var(--muted); font-size: 0.69rem; }
-.insurance-mapping-row { display: grid; grid-template-columns: 1.25fr 0.85fr 1fr 30px; align-items: end; gap: 8px; padding: 9px; border: 1px solid var(--line-soft); border-radius: 9px; background: var(--canvas); }
-.insurance-mapping-row .business-field { min-width: 0; }
-.insurance-mapping-row .icon-button { width: 30px; height: 36px; }
-.insurance-add-mapping { justify-self: start; }
-.insurance-intake-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 @media (max-width: 720px) {
   .stocktake-heading { align-items: stretch; flex-direction: column; }
   .stocktake-form-grid,
-  .insurance-setup-grid,
   .catalogue-intake-grid { grid-template-columns: 1fr; }
   .stocktake-location-picker { grid-template-columns: 1fr; }
-  .insurance-mapping-row { grid-template-columns: minmax(0, 1fr) 30px; }
-  .insurance-mapping-row .business-field { grid-column: 1; }
-  .insurance-mapping-row .icon-button { grid-column: 2; grid-row: 1; }
-  .insurance-intake-actions { align-items: stretch; flex-direction: column; }
   .stocktake-session-card > footer { align-items: stretch; flex-direction: column; }
 }
 
