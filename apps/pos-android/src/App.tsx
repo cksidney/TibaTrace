@@ -25,7 +25,7 @@ import {
   surface,
   text,
 } from '@dawatrace/shared/design-system/index.js';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -48,6 +48,8 @@ import { SecureOfflineStore } from './offline/secureStore';
 import { CollectionScreen, CounsellingScreen } from './screens/CounsellingScreen';
 import { ClinicalReviewScreen } from './screens/ClinicalReviewScreen';
 import { DispensingScreen } from './screens/DispensingScreen';
+import { useSingleSubmission } from './components/tibatrace/useSingleSubmission';
+import { PrescriptionIntakeScreen } from './screens/PrescriptionIntakeScreen';
 import { PaymentScreen } from './screens/PaymentScreen';
 import { PrintCentreScreen } from './screens/PrintCentreScreen';
 import { RegisterCentreScreen } from './screens/RegisterCentreScreen';
@@ -55,7 +57,7 @@ import { RetailScreen } from './screens/RetailScreen';
 import { SyncCentreScreen } from './screens/SyncCentreScreen';
 import { ActivationScreen } from './screens/ActivationScreen';
 
-type WorkspaceScreen = 'queue' | 'episode' | 'clinical-review' | 'payment' | 'counselling' | 'collection' | 'retail' | 'register' | 'print' | 'sync';
+type WorkspaceScreen = 'intake' | 'queue' | 'episode' | 'clinical-review' | 'payment' | 'counselling' | 'collection' | 'retail' | 'register' | 'print' | 'sync';
 
 interface ClinicalScreeningOutcome {
   readonly summary: AndroidClinicalSummary;
@@ -155,6 +157,8 @@ function PosWorkspace({ onLogout }: { readonly onLogout: () => Promise<void> }) 
   const [clinical, setClinical] = useState<AndroidClinicalSummary>(UNSCREENED);
   const [clinicalResult, setClinicalResult] = useState<ScreeningResult | null>(null);
   const [screen, setScreen] = useState<WorkspaceScreen>('queue');
+  const [intakeVisited, setIntakeVisited] = useState(false);
+  const apiFetch = useMemo(() => runtime.session.fetch.bind(runtime.session), []);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [deviceId, setDeviceId] = useState('');
@@ -317,7 +321,13 @@ function PosWorkspace({ onLogout }: { readonly onLogout: () => Promise<void> }) 
 
       <View style={styles.screenArea}>
         {screen === 'queue' ? (
-          <QueueScreen queue={queue} busy={busy} onRefresh={loadQueue} onSelect={selectEpisode} />
+          <QueueScreen queue={queue} busy={busy} intakeReady={Boolean(deviceId)} onRefresh={loadQueue} onSelect={selectEpisode}
+            onOpenIntake={() => { setIntakeVisited(true); setNotice(''); setScreen('intake'); }} />
+        ) : null}
+        {intakeVisited ? (
+          <View style={screen === 'intake' ? styles.screenArea : { display: 'none' }}>
+            <PrescriptionIntakeScreen apiFetch={apiFetch} deviceId={deviceId} onBack={() => setScreen('queue')} onEpisodeOpened={selectEpisode} />
+          </View>
         ) : null}
         {screen === 'episode' ? (
           <DispensingScreen
@@ -457,7 +467,7 @@ function PosWorkspace({ onLogout }: { readonly onLogout: () => Promise<void> }) 
                 device_id: deviceId,
                 idempotency_key: idempotencyKey,
               };
-            void runJournalled(
+            return runJournalled(
               {
                 id: attempt(),
                 type: 'PAYMENT',
@@ -502,7 +512,7 @@ function PosWorkspace({ onLogout }: { readonly onLogout: () => Promise<void> }) 
                 collector_relationship: relationship,
                 idempotency_key: idempotencyKey,
               };
-            void runJournalled(
+            return runJournalled(
               {
                 id: attempt(),
                 type: 'COLLECTION',
@@ -622,7 +632,7 @@ function WorkstationLockModal({
               }}
               style={[styles.primary, (busy || !username.trim() || !password) && styles.primaryDisabled]}
             >
-              <Text style={styles.primaryLabel}>{busy ? 'Verifying…' : 'Unlock device'}</Text>
+              <Text style={[styles.primaryLabel, (busy || !username.trim() || !password) && styles.primaryLabelDisabled]}>{busy ? 'Verifying…' : 'Unlock device'}</Text>
             </Pressable>
             <Pressable accessibilityRole="button" disabled={busy} onPress={() => void onSignOut()} style={styles.secondary}>
               <Text style={styles.secondaryLabel}>Sign out instead</Text>
@@ -639,11 +649,15 @@ function QueueScreen({
   busy,
   onRefresh,
   onSelect,
+  intakeReady,
+  onOpenIntake,
 }: {
   readonly queue: readonly DispensingEpisodeDTO[];
   readonly busy: boolean;
   readonly onRefresh: () => Promise<void>;
   readonly onSelect: (id: string) => Promise<void>;
+  readonly intakeReady: boolean;
+  readonly onOpenIntake: () => void;
 }) {
   return (
     <ScrollView style={styles.screenArea} contentContainerStyle={[styles.queue, readableColumn]}>
@@ -656,6 +670,10 @@ function QueueScreen({
           <Text style={styles.secondaryLabel}>Refresh</Text>
         </Pressable>
       </View>
+      <Pressable accessibilityRole="button" accessibilityState={{ disabled: !intakeReady }} disabled={!intakeReady}
+        onPress={onOpenIntake} style={[styles.primary, !intakeReady && styles.primaryDisabled]}>
+        <Text style={[styles.primaryLabel, !intakeReady && styles.primaryLabelDisabled]}>Prescription intake</Text>
+      </Pressable>
       {queue.map((item) => (
         <Pressable
           key={item.id}
@@ -714,73 +732,74 @@ function LoginScreen({
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [otpCode, setOtpCode] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [showCode, setShowCode] = useState(false);
   const [error, setError] = useState(initialError);
+  const passwordInput = useRef<TextInput>(null);
+  const codeInput = useRef<TextInput>(null);
+  const { submit, submitting } = useSingleSubmission();
+  const enabled = !submitting && Boolean(username.trim() && password && (!showCode || otpCode.trim()));
+
+  function signIn() {
+    if (!enabled) return;
+    void submit(async () => {
+      setError('');
+      try {
+        await onLogin(username.trim(), password, otpCode.trim() || undefined);
+      } catch (cause) {
+        const message = describe(cause);
+        setError(message);
+        if (/authenticator|recovery code|verification code|otp/i.test(message)) {
+          setShowCode(true);
+        } else {
+          setPassword('');
+        }
+        setOtpCode('');
+      }
+    });
+  }
 
   return (
-    <ScrollView contentContainerStyle={styles.login}>
-      <View style={styles.loginHero}>
-        <TibaTraceBrand />
-        <Text style={styles.loginEyebrow}>TRACE. TRUST. HEALTH.</Text>
-        <Text style={styles.loginTitle}>Safe pharmacy operations, wherever care happens.</Text>
-        <Text style={styles.loginIntro}>
-          Review prescriptions, protect clinical decisions and complete every
-          handover from one secure mobile workspace.
-        </Text>
-      </View>
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.login}>
       <View style={styles.loginCard}>
-        <Text style={styles.loginCardEyebrow}>PROTECTED WORKSPACE</Text>
-        <Text style={styles.title}>Sign in to Android POS</Text>
-        <Text style={styles.muted}>Use your assigned TibaTrace operator account.</Text>
+        <TibaTraceBrand />
+        <View style={styles.loginHeading}>
+          <Text accessibilityRole="header" style={styles.title}>Sign in to POS</Text>
+          <Text style={styles.muted}>Use your TibaTrace operator account.</Text>
+        </View>
         {error ? (
-          <View accessibilityLiveRegion="assertive" style={styles.notice}>
+          <View accessibilityLiveRegion="assertive" style={styles.loginNotice}>
             <Text style={styles.noticeText}>{error}</Text>
           </View>
         ) : null}
-        <Text style={styles.label}>Email or username</Text>
-        <TextInput
-          accessibilityLabel="Email or username"
-          autoCapitalize="none"
-          autoCorrect={false}
-          autoComplete="username"
-          returnKeyType="next"
-          value={username}
-          onChangeText={setUsername}
-          style={styles.input}
-        />
-        <Text style={styles.label}>Password</Text>
-        <TextInput
-          accessibilityLabel="Password"
-          autoCapitalize="none"
-          autoCorrect={false}
-          autoComplete="current-password"
-          returnKeyType="done"
-          secureTextEntry
-          value={password}
-          onChangeText={setPassword}
-          style={styles.input}
-        />
-        <Text style={styles.label}>Authenticator / recovery code (if enabled)</Text>
-        <TextInput accessibilityLabel="Authenticator or recovery code" autoCapitalize="none" autoCorrect={false} value={otpCode} onChangeText={setOtpCode} maxLength={80} style={styles.input} />
-        <Pressable
-          accessibilityRole="button"
-          disabled={busy || !username.trim() || !password}
-          onPress={() => {
-            setBusy(true);
-            setError('');
-            void onLogin(username.trim(), password, otpCode)
-              .catch((cause: unknown) => setError(describe(cause)))
-              .finally(() => { setBusy(false); setPassword(''); setOtpCode(''); });
-          }}
-          style={[styles.primary, (busy || !username.trim() || !password) && styles.primaryDisabled]}
-        >
-          <Text style={styles.primaryLabel}>{busy ? 'Signing in…' : 'Sign in securely'}</Text>
+        <View style={styles.loginField}>
+          <Text style={styles.label}>Email or username</Text>
+          <TextInput accessibilityLabel="Email or username" autoCapitalize="none" autoCorrect={false}
+            autoComplete="username" returnKeyType="next" editable={!submitting} value={username}
+            onChangeText={setUsername} onSubmitEditing={() => passwordInput.current?.focus()} style={styles.input} />
+        </View>
+        <View style={styles.loginField}>
+          <Text style={styles.label}>Password</Text>
+          <TextInput ref={passwordInput} accessibilityLabel="Password" autoCapitalize="none" autoCorrect={false}
+            autoComplete="current-password" returnKeyType={showCode ? 'next' : 'go'} secureTextEntry
+            editable={!submitting} value={password} onChangeText={setPassword} style={styles.input}
+            onSubmitEditing={() => { if (showCode) codeInput.current?.focus(); else signIn(); }} />
+        </View>
+        {showCode ? <View style={styles.loginField}>
+          <Text style={styles.label}>Authenticator or recovery code</Text>
+          <TextInput ref={codeInput} accessibilityLabel="Authenticator or recovery code" autoCapitalize="none"
+            autoCorrect={false} value={otpCode} editable={!submitting} onChangeText={setOtpCode}
+            returnKeyType="go" onSubmitEditing={signIn} maxLength={80} style={styles.input} />
+        </View> : null}
+        <Pressable accessibilityRole="button" accessibilityState={{ disabled: !enabled, busy: submitting }}
+          disabled={!enabled} onPress={signIn} style={[styles.primary, !enabled && styles.primaryDisabled]}>
+          <Text style={[styles.primaryLabel, !enabled && styles.primaryLabelDisabled]}>{submitting ? 'Signing in…' : 'Sign in'}</Text>
         </Pressable>
-        <Text style={styles.securityNote}>
-          Access is encrypted, audited and restricted to authorised pharmacy staff.
-        </Text>
-        <Text style={styles.version}>Version {runtime.version}</Text>
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded: showCode }} disabled={submitting}
+          onPress={() => { setShowCode(!showCode); setOtpCode(''); }} style={styles.loginCode}>
+          <Text style={styles.loginCodeLabel}>{showCode ? 'Hide verification code' : 'Use a verification code'}</Text>
+        </Pressable>
       </View>
+      <Text style={styles.version}>Version {runtime.version}</Text>
     </ScrollView>
   );
 }
@@ -911,52 +930,15 @@ const styles = StyleSheet.create({
     gap: spacing.xl,
     backgroundColor: surface.page,
   },
-  loginHero: {
-    width: '100%',
-    maxWidth: 520,
-    alignSelf: 'center',
-    gap: spacing.md,
-  },
-  loginEyebrow: {
-    marginTop: spacing.md,
-    color: action.primary,
-    fontSize: fontSize.meta,
-    fontWeight: '700',
-    letterSpacing: 1.2,
-  },
-  loginTitle: {
-    color: text.primary,
-    fontSize: fontSize.screenTitle,
-    fontWeight: '700',
-    lineHeight: 35,
-  },
-  loginIntro: {
-    color: text.secondary,
-    fontSize: fontSize.bodyLarge,
-    lineHeight: 24,
-  },
   loginCard: {
-    width: '100%',
-    maxWidth: 520,
-    alignSelf: 'center',
-    gap: spacing.md,
-    padding: spacing.xl,
-    borderWidth: 1,
-    borderColor: surface.border,
-    borderRadius: 18,
-    backgroundColor: surface.raised,
-    elevation: 3,
-    shadowColor: surface.inverse,
-    shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.12,
-    shadowRadius: 24,
+    width: '100%', maxWidth: 440, alignSelf: 'center', gap: spacing.md, padding: spacing.lg,
+    borderWidth: 1, borderColor: surface.border, borderRadius: 16, backgroundColor: surface.raised,
   },
-  loginCardEyebrow: {
-    color: action.primary,
-    fontSize: fontSize.meta,
-    fontWeight: '700',
-    letterSpacing: 1,
-  },
+  loginHeading: { gap: spacing.xs, marginVertical: spacing.xs },
+  loginField: { gap: spacing.xs },
+  loginNotice: { padding: spacing.sm, borderRadius: 8, backgroundColor: statusPalette.BLOCKING.surface },
+  loginCode: { minHeight: controlSize.touchTarget, alignItems: 'center', justifyContent: 'center' },
+  loginCodeLabel: { color: action.primary, fontSize: fontSize.body, fontWeight: '600' },
   label: { color: text.secondary, fontSize: fontSize.caption, textTransform: 'uppercase' },
   input: {
     minHeight: 48,
@@ -978,7 +960,7 @@ const styles = StyleSheet.create({
   },
   primaryDisabled: { backgroundColor: surface.sunken },
   primaryLabel: { color: action.primaryForeground, fontSize: fontSize.bodyLarge, fontWeight: '700' },
-  securityNote: { color: text.tertiary, fontSize: fontSize.meta, lineHeight: 18, textAlign: 'center' },
+  primaryLabelDisabled: { color: text.secondary },
   secondary: {
     minHeight: 40,
     justifyContent: 'center',
@@ -989,7 +971,7 @@ const styles = StyleSheet.create({
   },
   secondaryLabel: { color: text.primary, fontSize: fontSize.caption, fontWeight: '600' },
   loading: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md },
-  version: { marginTop: spacing.lg, color: text.tertiary, textAlign: 'center' },
+  version: { color: text.secondary, textAlign: 'center', fontSize: fontSize.caption },
   lockScreen: { flex: 1, backgroundColor: surface.inverse },
   lockScroll: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.lg },
   lockCard: { width: '100%', maxWidth: 440, gap: spacing.md, padding: spacing.xl, borderRadius: 16, backgroundColor: surface.raised },

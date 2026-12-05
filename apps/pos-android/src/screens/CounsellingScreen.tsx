@@ -13,6 +13,7 @@ import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 
 import { readableColumn } from '../components/tibatrace/layout';
+import { useSingleSubmission } from '../components/tibatrace/useSingleSubmission';
 import { TibaTraceBrand } from '../components/tibatrace/TibaTraceBrand';
 
 /**
@@ -56,7 +57,7 @@ export function CounsellingScreen({
   const complete = counsellingStatus === 'COMPLETED';
 
   return (
-    <ScrollView style={styles.scroll} contentContainerStyle={[styles.root, readableColumn]}>
+    <ScrollView style={styles.scroll} contentContainerStyle={[styles.root, readableColumn]} keyboardShouldPersistTaps="handled">
       <TibaTraceBrand />
       <View style={styles.header}>
         <Text style={styles.heading}>Counselling</Text>
@@ -140,12 +141,14 @@ export function CollectionScreen({
   readonly collectedAt: string | null;
   readonly collectorName: string;
   readonly busy: boolean;
-  readonly onConfirm: (name: string, idNumber: string, relationship: string) => void;
+  readonly onConfirm: (name: string, idNumber: string, relationship: string) => Promise<void>;
 }) {
   const [name, setName] = useState('');
   const [idNumber, setIdNumber] = useState('');
-  const [submitted, setSubmitted] = useState(false);
-  const enabled = canConfirm && !busy && !submitted && name.trim().length > 0;
+  const [relationship, setRelationship] = useState('');
+  const { submit, submitting } = useSingleSubmission();
+  const working = busy || submitting;
+  const enabled = canConfirm && !working && name.trim().length > 0;
 
   if (collectedAt) {
     return (
@@ -160,7 +163,7 @@ export function CollectionScreen({
   }
 
   return (
-    <ScrollView style={styles.scroll} contentContainerStyle={[styles.root, readableColumn]}>
+    <ScrollView style={styles.scroll} contentContainerStyle={[styles.root, readableColumn]} keyboardShouldPersistTaps="handled">
       <TibaTraceBrand />
       <Text style={styles.heading}>Collection</Text>
 
@@ -183,6 +186,7 @@ export function CollectionScreen({
 
       <Text style={styles.label}>Collector name</Text>
       <TextInput
+        editable={!working}
         value={name}
         onChangeText={setName}
         accessibilityLabel="Collector name"
@@ -191,9 +195,22 @@ export function CollectionScreen({
 
       <Text style={styles.label}>Identity number</Text>
       <TextInput
+        editable={!working}
         value={idNumber}
         onChangeText={setIdNumber}
         accessibilityLabel="Collector identity number"
+        style={styles.input}
+      />
+
+      <Text style={styles.label}>Relationship to patient</Text>
+      <TextInput
+        editable={!working}
+        value={relationship}
+        onChangeText={setRelationship}
+        accessibilityLabel="Collector relationship"
+        placeholder="Leave blank when collected by the patient"
+        placeholderTextColor={text.secondary}
+        maxLength={128}
         style={styles.input}
       />
 
@@ -201,15 +218,11 @@ export function CollectionScreen({
         accessibilityRole="button"
         accessibilityState={{ disabled: !enabled }}
         disabled={!enabled}
-        onPress={() => {
-          // Latches so a second tap cannot post the supply twice.
-          setSubmitted(true);
-          onConfirm(name.trim(), idNumber.trim(), 'SELF');
-        }}
+        onPress={() => void submit(() => onConfirm(name.trim(), idNumber.trim(), relationship.trim() || 'SELF'))}
         style={[styles.primary, !enabled && styles.primaryDisabled]}
       >
         <Text style={[styles.primaryLabel, !enabled && styles.primaryLabelDisabled]}>
-          {busy ? 'Confirming…' : 'Confirm collection'}
+          {working ? 'Confirming…' : 'Confirm collection'}
         </Text>
       </Pressable>
 

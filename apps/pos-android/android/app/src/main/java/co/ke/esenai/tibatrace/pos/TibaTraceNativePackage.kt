@@ -10,7 +10,11 @@ class TibaTraceNativePackage : ReactPackage {
   override fun createNativeModules(
       reactContext: ReactApplicationContext
   ): List<NativeModule> =
-      listOf(SecureStoreModule(reactContext), TibaTraceConfigModule(reactContext))
+      listOf(
+          SecureStoreModule(reactContext),
+          TibaTraceConfigModule(reactContext),
+          TibaTraceSourceFileModule(reactContext),
+      )
 
   override fun createViewManagers(
       reactContext: ReactApplicationContext

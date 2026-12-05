@@ -9,13 +9,14 @@ import {
 } from '@dawatrace/shared/design-system/index.js';
 import type { PaymentState, PaymentTenderType } from '@dawatrace/shared/dispensing/index.js';
 import { TENDER_OPTIONS, paymentPermitsSupply } from '@dawatrace/shared/dispensing/index.js';
-import { formatDecimal, formatMoney } from '@dawatrace/shared/money.js';
+import { formatMoney } from '@dawatrace/shared/money.js';
 import { useState } from 'react';
 
 import { readableColumn } from '../components/tibatrace/layout';
 import { liveRegionFor } from '../components/tibatrace/liveRegion';
 import { ClinicalSummaryCard } from '../components/tibatrace/ClinicalSummaryCard';
 import type { AndroidClinicalSummary } from '../components/tibatrace/ClinicalSummaryCard';
+import { useSingleSubmission } from '../components/tibatrace/useSingleSubmission';
 import { TibaTraceBrand } from '../components/tibatrace/TibaTraceBrand';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
@@ -47,27 +48,28 @@ export function PaymentScreen({
   readonly blockedReason: string;
   readonly busy: boolean;
   readonly clinical: AndroidClinicalSummary;
-  readonly onTakePayment: (tender: PaymentTenderType, amount: string, reference: string) => void;
+  readonly onTakePayment: (tender: PaymentTenderType, amount: string, reference: string) => Promise<void>;
 }) {
   const [tender, setTender] = useState<PaymentTenderType | 'SPLIT'>('CASH');
-  const [amount, setAmount] = useState(amountDue ?? '');
   const [reference, setReference] = useState('');
-  const [submitted, setSubmitted] = useState(false);
-
+  const { submit, submitting } = useSingleSubmission();
   const priced = amountDue !== null && amountSettled !== null;
-  const remaining = priced ? Number(amountDue) - Number(amountSettled) : null;
+  const remaining = priced ? Math.round((Number(amountDue) - Number(amountSettled)) * 100) / 100 : null;
+  const [amount, setAmount] = useState(remaining !== null && remaining > 0 ? remaining.toFixed(2) : '');
+  const amountValid = /^\d{1,13}(?:\.\d{1,2})?$/.test(amount.trim()) && Number(amount) > 0;
+  const working = busy || submitting;
   const selected = TENDER_OPTIONS.find((option) => option.type === tender);
   const cardReferenceRequired = tender === 'CARD';
   const enabled =
     priced &&
     canTakePayment &&
-    !busy &&
-    !submitted &&
+    !working &&
+    amountValid &&
     (selected?.available ?? false) &&
     (!cardReferenceRequired || reference.trim().length > 0);
 
   return (
-    <ScrollView style={styles.scroll} contentContainerStyle={[styles.root, readableColumn]}>
+    <ScrollView style={styles.scroll} contentContainerStyle={[styles.root, readableColumn]} keyboardShouldPersistTaps="handled">
       <TibaTraceBrand />
       <Text style={styles.heading}>Payment</Text>
       <ClinicalSummaryCard summary={clinical} />
@@ -77,7 +79,7 @@ export function PaymentScreen({
         <Amount label="Settled" value={amountSettled == null ? '—' : formatMoney(amountSettled)} />
         <Amount
           label="Remaining"
-          value={remaining === null ? '—' : formatDecimal(remaining, 2)}
+          value={remaining === null ? '—' : formatMoney(remaining)}
           emphasis={remaining !== null && remaining > 0}
         />
       </View>
@@ -106,9 +108,9 @@ export function PaymentScreen({
           <Pressable
             key={option.type}
             accessibilityRole="button"
-            accessibilityState={{ disabled: !option.available, selected: tender === option.type }}
+            accessibilityState={{ disabled: working || !option.available, selected: tender === option.type }}
             accessibilityHint={option.blocker}
-            disabled={!option.available}
+            disabled={working || !option.available}
             onPress={() => setTender(option.type)}
             style={[
               styles.tender,
@@ -131,15 +133,19 @@ export function PaymentScreen({
       <TextInput
         value={amount}
         onChangeText={setAmount}
+        editable={!working}
         keyboardType="decimal-pad"
         accessibilityLabel="Payment amount"
         style={styles.input}
       />
 
+      {amount.trim() && !amountValid ? <Notice status="ACTION_REQUIRED" message="Enter a positive amount with up to two decimal places." /> : null}
+
       {cardReferenceRequired ? (
         <>
           <Text style={styles.label}>Card approval reference</Text>
           <TextInput
+            editable={!working}
             value={reference}
             onChangeText={setReference}
             autoCapitalize="characters"
@@ -160,15 +166,11 @@ export function PaymentScreen({
         accessibilityRole="button"
         accessibilityState={{ disabled: !enabled }}
         disabled={!enabled}
-        onPress={() => {
-          // Latches so a second tap cannot become a second charge.
-          setSubmitted(true);
-          onTakePayment(tender as PaymentTenderType, amount, reference.trim());
-        }}
+        onPress={() => void submit(() => onTakePayment(tender as PaymentTenderType, amount.trim(), reference.trim()))}
         style={[styles.primary, !enabled && styles.primaryDisabled]}
       >
         <Text style={[styles.primaryLabel, !enabled && styles.primaryLabelDisabled]}>
-          {busy ? 'Confirming payment…' : 'Take payment'}
+          {working ? 'Confirming payment…' : 'Take payment'}
         </Text>
       </Pressable>
 
