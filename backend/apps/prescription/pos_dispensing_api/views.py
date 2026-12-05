@@ -12,6 +12,7 @@ from apps.prescription.models import (
     PosDeviceHealthRecord,
     PosShiftRecord,
 )
+from apps.prescription.payment_models import PaymentSettlement
 from apps.prescription.pos_dispensing_api.serializers import (
     ActionReconciliationRequestSerializer,
     BatchVerificationRequestSerializer,
@@ -50,6 +51,7 @@ from apps.prescription.pos_permissions import (
 )
 from apps.prescription.pos_printing_models import PosPrintJob
 from apps.prescription.pos_printing_services import PosPrintJobService
+from apps.workflows.models import DomainEvent
 
 
 class PosDispensingViewSet(RequireAlignedPosClientMixin, viewsets.ReadOnlyModelViewSet):
@@ -75,6 +77,32 @@ class PosDispensingViewSet(RequireAlignedPosClientMixin, viewsets.ReadOnlyModelV
             tenant_id = get_current_tenant_id()
             return scope_to_actor_branches(DispensingEpisode.all_objects.filter(tenant_id=tenant_id), self.request)
         return scope_to_actor_branches(DispensingEpisode.all_objects.filter(tenant=tenant), self.request)
+
+    @action(detail=True, methods=["get"])
+    def timeline(self, request, pk=None):
+        episode = self.get_object()
+        event_types = {
+            "DispensingPrepared": "MEDICINE_PREPARED",
+            "DispensingChecked": "FINAL_CHECK_COMPLETED",
+            "MedicineSupplied": "MEDICINE_SUPPLIED",
+        }
+
+        def milestone(identifier, kind, at):
+            return {"id": str(identifier), "type": kind, "occurredAt": at.isoformat(), "actor": "", "summary": ""}
+
+        entries = [milestone(episode.pk, "PRESCRIPTION_LOADED", episode.initiated_at)]
+        events = DomainEvent.all_objects.filter(
+            tenant_id=episode.tenant_id, aggregate_type="Prescription", aggregate_id=episode.prescription_id,
+            payload__dispensing_episode=str(episode.pk), event_type__in=event_types,
+        ).order_by("created_at", "id")
+        entries.extend(milestone(event.pk, event_types[event.event_type], event.created_at) for event in events)
+        settlements = PaymentSettlement.all_objects.filter(
+            tenant_id=episode.tenant_id, payment_tender__payment_intent__dispensing_episode=episode,
+        ).order_by("settled_at", "id")
+        entries.extend(milestone(settlement.pk, "PAYMENT_SETTLED", settlement.settled_at) for settlement in settlements)
+        if episode.collected_at:
+            entries.append(milestone(f"{episode.pk}:collection", "MEDICINE_COLLECTED", episode.collected_at))
+        return Response(sorted(entries, key=lambda entry: (entry["occurredAt"], entry["id"])))
 
     @action(detail=True, methods=["post"])
     def reserve(self, request, pk=None):

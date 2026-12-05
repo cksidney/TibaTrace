@@ -80,6 +80,7 @@ def test_explicit_branch_assignment_scopes_queue_and_detail(domain):
     api = client(user)
     assert api.get("/api/pos/dispensing/episodes/queue/").json() == []
     assert api.get(f"/api/pos/dispensing/episodes/{domain['episode'].pk}/").status_code == 404
+    assert api.get(f"/api/pos/dispensing/episodes/{domain['episode'].pk}/timeline/").status_code == 404
 
 
 def test_native_prepare_and_check_use_canonical_independent_services(domain):
@@ -208,3 +209,9 @@ def test_paid_final_check_makes_payment_reachable_and_cash_settlement_then_colle
     }, format="json")
     assert collection.status_code == 200, collection.data
     assert MedicineSupply.all_objects.filter(episode=episode).count() == 1
+    history = client(domain["cashier"]).get(f"{path}timeline/")
+    assert history.status_code == 200, history.data
+    assert [entry["type"] for entry in history.data] == [
+        "PRESCRIPTION_LOADED", "FINAL_CHECK_COMPLETED", "PAYMENT_SETTLED", "MEDICINE_SUPPLIED", "MEDICINE_COLLECTED",
+    ]
+    assert all(not entry["actor"] and not entry["summary"] for entry in history.data)

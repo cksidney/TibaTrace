@@ -594,7 +594,7 @@ function PosWorkspace({ onLogout }: { readonly onLogout: () => Promise<void> }) 
       </View>
 
       {episode && ['episode', 'clinical-review', 'payment', 'counselling', 'collection'].includes(screen) ? (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.navigation} style={styles.navigationBar}>
+        <View style={[styles.navigationBar, styles.navigation]} accessibilityLabel="Dispensing steps">
           <NavButton label="Episode" disabled={busy} onPress={() => setScreen('episode')} />
           <NavButton label="Clinical" disabled={busy || !clinicalResult} onPress={() => setScreen('clinical-review')} />
           <NavButton
@@ -606,7 +606,7 @@ function PosWorkspace({ onLogout }: { readonly onLogout: () => Promise<void> }) 
           />
           <NavButton label="Counselling" disabled={busy} onPress={() => setScreen('counselling')} />
           <NavButton label="Collection" disabled={busy} onPress={() => setScreen('collection')} />
-        </ScrollView>
+        </View>
       ) : null}
       <WorkstationLockModal
         visible={locked}
@@ -961,8 +961,8 @@ const styles = StyleSheet.create({
     borderTopColor: surface.border,
     backgroundColor: surface.raised,
   },
-  navigation: { minHeight: 54, flexDirection: 'row', flexGrow: 1 },
-  navButton: { flexGrow: 1, minWidth: 66, alignItems: 'center', justifyContent: 'center', padding: spacing.xs },
+  navigation: { flexDirection: 'row', flexWrap: 'wrap', flexShrink: 0 },
+  navButton: { flexGrow: 1, minWidth: 66, minHeight: 54, alignItems: 'center', justifyContent: 'center', padding: spacing.xs },
   navLabel: { color: action.primary, fontSize: fontSize.caption, fontWeight: '600' },
   navDisabled: { color: text.tertiary },
   login: {
