@@ -60,6 +60,7 @@ class RxLineSerializer(serializers.Serializer):
     sku = serializers.UUIDField()
     quantity = serializers.DecimalField(max_digits=15, decimal_places=3, min_value=Decimal("0.001"))
     directions = serializers.CharField(max_length=2000)
+    route = serializers.CharField(max_length=80, required=False)
 
 
 class RxIntakeSerializer(serializers.Serializer):
@@ -103,6 +104,7 @@ class IntakeProgressSerializer(serializers.Serializer):
     operation = serializers.ChoiceField(choices=["validate", "review", "verify", "open_episode"])
     outcome = serializers.ChoiceField(choices=PharmacistClinicalReview.OUTCOME_CHOICES, required=False)
     notes = serializers.CharField(max_length=4000, allow_blank=True, default="")
+    confirm_paper_signature = serializers.BooleanField(default=False)
     store = serializers.UUIDField(required=False)
     order = serializers.UUIDField(required=False)
 
@@ -146,7 +148,10 @@ class PosPrescriptionIntakeViewSet(RequireAlignedPosClientMixin, viewsets.ViewSe
                   "verification_state": rx.pharmacist_verification_state}
         if detail:
             result.update({"documents": source_documents(rx),
-                "items": [{"medicine": row.medication_name, "quantity": str(row.quantity), "unit": row.unit, "directions": row.dosage_instruction}
+                "may_confirm_paper_signature": (rx.source_channel == "PAPER" and not rx.is_controlled_medicine and not rx.original_document_id
+                    and (rx.metadata or {}).get("original_available") is True),
+                "items": [{"medicine": row.medication_name, "quantity": str(row.quantity), "unit": row.unit,
+                           "directions": row.dosage_instruction, "route": row.route}
                           for row in PrescriptionItem.all_objects.filter(tenant_id=rx.tenant_id, prescription=rx)],
                 "legal_findings": [{"code": row.finding_code, "message": row.message} for row in PrescriptionValidationFinding.all_objects.filter(tenant_id=rx.tenant_id, prescription=rx)],
                 "clinical_findings": list(ClinicalFinding.all_objects.filter(tenant_id=rx.tenant_id, prescription=rx).values(
@@ -181,7 +186,8 @@ class PosPrescriptionIntakeViewSet(RequireAlignedPosClientMixin, viewsets.ViewSe
         term = str(request.query_params.get("q", "")).strip()[:100]
         patients = Patient.all_objects.filter(tenant=tenant, is_active=True, is_deceased=False)
         practitioners = Practitioner.all_objects.filter(tenant=tenant, status="ACTIVE")
-        products = CommercialSKU.all_objects.filter(tenant=tenant, status="ACTIVE")
+        products = CommercialSKU.all_objects.filter(tenant=tenant, status="ACTIVE", product_kind="MEDICINE",
+                                                    is_dispensable=True, manufactured_product__isnull=False)
         if term:
             patients = patients.filter(Q(first_name__icontains=term) | Q(last_name__icontains=term) | Q(patient_number__icontains=term))
             practitioners = practitioners.filter(Q(first_name__icontains=term) | Q(last_name__icontains=term) | Q(registration_number__icontains=term))
@@ -271,7 +277,8 @@ class PosPrescriptionIntakeViewSet(RequireAlignedPosClientMixin, viewsets.ViewSe
         command = submitted.validated_data
         operation = command["operation"]
         if operation == "validate":
-            _domain(lambda: PrescriptionValidationService.validate(prescription=rx, actor=request.user))
+            _domain(lambda: PrescriptionValidationService.validate(prescription=rx, actor=request.user,
+                        confirm_paper_signature=command["confirm_paper_signature"]))
         elif operation == "review":
             outcome = command.get("outcome")
             if outcome:

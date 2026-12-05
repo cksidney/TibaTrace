@@ -121,7 +121,8 @@ class PosPrescriptionIntakeService:
                     raise ValidationError("Every prescribed product must be an active governed SKU in this tenant.")
                 items.append({"prescribed_sku": sku, "medication_name": sku.display_name,
                               "quantity": row["quantity"], "unit": sku.package_definition.unit_of_measure,
-                              "dosage_instruction": row["directions"], "is_controlled": _is_controlled(sku)})
+                              "dosage_instruction": row["directions"], "route": row.get("route", ""),
+                              "is_controlled": _is_controlled(sku)})
             number = command["prescription_number"]
             source_reference = source_key if provider_code else number
             if Prescription.all_objects.filter(tenant=tenant, prescription_number=number).exists() or Prescription.all_objects.filter(

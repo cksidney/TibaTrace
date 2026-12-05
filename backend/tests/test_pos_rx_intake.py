@@ -309,3 +309,52 @@ def test_malformed_review_commands_are_rejected_without_advancing_rx(intake, inv
     assert result.status_code == 400
     rx = Prescription.all_objects.get(pk=created.data["id"])
     assert rx.clinical_review_state == "NOT_STARTED" and rx.pharmacist_verification_state == "NOT_VERIFIED"
+
+
+def test_paper_pos_intake_preserves_route_and_requires_explicit_signature_review(intake):
+    from apps.medicines.models import ActiveSubstance, IngredientComposition
+
+    tenant = intake["tenant"]
+    intake["prescriber"].verification_state = "VERIFIED"
+    intake["prescriber"].licence_status = "VALID"
+    intake["prescriber"].save()
+    ingredient, _ = ActiveSubstance.all_objects.get_or_create(
+        tenant=tenant,
+        code="RX-TEST-SUBSTANCE",
+        defaults={"canonical_name": "Test active substance", "display_name": "Test active substance"},
+    )
+    IngredientComposition.objects.create(
+        clinical_product=intake["sku"].manufactured_product.clinical_product,
+        active_substance=ingredient, numerator_value=Decimal("500"), numerator_unit="mg",
+    )
+    command = copy.deepcopy(intake["command"])
+    command["attachments"] = []
+    command["items"][0]["route"] = "Oral"
+    received = post(intake, command=command)
+    assert received.status_code == 201, received.data
+    assert received.data["items"][0]["route"] == "Oral"
+    assert received.data["may_confirm_paper_signature"] is True
+    endpoint = f"{BASE}{received.data['id']}/progress/"
+    validation = {"device_id": command["device_id"], "operation": "validate"}
+    without_signature = post(intake, endpoint, validation)
+    assert without_signature.status_code == 200, without_signature.data
+    assert without_signature.data["legal_state"] == "FAILED"
+    assert "SIGNATURE_EVIDENCE_MISSING" in {finding["code"] for finding in without_signature.data["legal_findings"]}
+
+    confirmed = post(intake, endpoint, {**validation, "confirm_paper_signature": True})
+    assert confirmed.status_code == 200, confirmed.data
+    assert confirmed.data["legal_state"] == "PASSED"
+    rx = Prescription.all_objects.get(pk=received.data["id"])
+    assert rx.metadata["signature_evidence"] == "PHYSICAL_ORIGINAL_INSPECTED"
+    assert rx.metadata["physical_signature_reviewed_by"] == str(rx.created_by_id)
+    assert rx.pharmacist_verification_state == "NOT_VERIFIED"
+
+
+def test_paper_signature_shortcut_cannot_be_used_for_uploaded_original(intake):
+    received = post(intake)
+    assert received.status_code == 201, received.data
+    assert not received.data["may_confirm_paper_signature"]
+    confirmed = post(intake, f"{BASE}{received.data['id']}/progress/", {
+        "device_id": intake["command"]["device_id"], "operation": "validate", "confirm_paper_signature": True,
+    })
+    assert confirmed.status_code == 400, confirmed.data

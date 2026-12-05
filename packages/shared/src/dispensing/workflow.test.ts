@@ -166,6 +166,27 @@ describe('unknown outcomes', () => {
     expect(gate.blockedReason).toContain('Refresh');
   });
 
+  it('keeps payment unresolved after a gateway failure', async () => {
+    const { client, workflow } = workflowWith(episode({ status: 'READY_FOR_PAYMENT', payment_state: 'PENDING' }));
+    await workflow.load('ep-1');
+    vi.spyOn(client, 'processPayment').mockRejectedValue(new PosApiError('SERVICE_UNAVAILABLE', 'Gateway timeout.', 504));
+    const outcome = await workflow.takePayment({
+      tender_type: 'CASH', paid_amount: '100.00', device_id: 'device-1', idempotency_key: 'pay-1',
+    });
+    expect(outcome.kind).toBe('unknown');
+    expect(workflow.gate().canTakePayment).toBe(false);
+  });
+
+  it('keeps collection unresolved if the write succeeded and the refresh was refused', async () => {
+    const { client, workflow } = workflowWith(episode());
+    await workflow.load('ep-1');
+    vi.spyOn(client, 'confirmCollection').mockResolvedValue({} as Awaited<ReturnType<PosDispensingClient['confirmCollection']>>);
+    vi.spyOn(client, 'getEpisode').mockRejectedValue(new PosApiError('FORBIDDEN', 'Read refused.', 403));
+    const outcome = await workflow.confirmCollection({ collector_name: 'Test Collector', idempotency_key: 'collect-1' });
+    expect(outcome.kind).toBe('unknown');
+    expect(workflow.gate().canConfirmCollection).toBe(false);
+  });
+
   it('clears the latch only after a successful refresh', async () => {
     const { client, workflow } = workflowWith(episode({ status: 'READY_FOR_PAYMENT' }));
     await workflow.load('ep-1');

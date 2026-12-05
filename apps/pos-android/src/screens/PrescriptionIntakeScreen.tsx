@@ -32,13 +32,14 @@ type SourceDocument = Omit<Attachment, 'content_base64'> & { id: string; malware
 type Prescription = {
   id: string; reference: string; patient_name: string; patient_number: string; prescriber_name: string;
   prescription_date: string; status: string; legal_state: string; clinical_state: string; verification_state: string;
-  items?: { medicine: string; quantity: string; unit: string; directions: string }[];
+  may_confirm_paper_signature?: boolean;
+  items?: { medicine: string; quantity: string; unit: string; directions: string; route?: string }[];
   documents?: SourceDocument[];
   legal_findings?: { code: string; message: string }[];
   clinical_findings?: { id: string; severity: string; explanation: string; resolution_status: string }[];
 };
 type Picker = { title: string; kind?: SearchKind; choices: Choice[]; select: (choice: Choice) => void };
-type Line = { id: number; sku?: Choice; quantity: string; directions: string };
+type Line = { id: number; sku?: Choice; quantity: string; directions: string; route: string };
 type IntakeCommand = { path: string; key: string; fields: Record<string, unknown> };
 type Mode = 'inbox' | 'receive' | 'detail';
 
@@ -61,7 +62,7 @@ function newKey() {
   return `android-rx-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
-function nextLine(id: number): Line { return { id, quantity: '', directions: '' }; }
+function nextLine(id: number): Line { return { id, quantity: '', directions: '', route: '' }; }
 
 export function PrescriptionIntakeScreen({ apiFetch, deviceId, onBack, onEpisodeOpened }: {
   readonly apiFetch: typeof fetch;
@@ -90,6 +91,7 @@ export function PrescriptionIntakeScreen({ apiFetch, deviceId, onBack, onEpisode
   const nextLineId = useRef(1);
   const [outcome, setOutcome] = useState<Choice | null>(null);
   const [rationale, setRationale] = useState('');
+  const [signatureChecked, setSignatureChecked] = useState(false);
   const [store, setStore] = useState<Choice | null>(null);
   const [order, setOrder] = useState<Choice | null>(null);
   const [uncertain, setUncertain] = useState<IntakeCommand | null>(null);
@@ -140,6 +142,7 @@ export function PrescriptionIntakeScreen({ apiFetch, deviceId, onBack, onEpisode
     setPreview(null);
     setOutcome(null);
     setRationale('');
+    setSignatureChecked(false);
     setStore(null);
     setOrder(null);
     setMode('detail');
@@ -200,7 +203,7 @@ export function PrescriptionIntakeScreen({ apiFetch, deviceId, onBack, onEpisode
   const attachments = files.map(({ name, content_type, content_base64 }) => ({ name, content_type, content_base64 }));
   const manualValid = Boolean(patient && prescriber && type && /^\d{4}-\d{2}-\d{2}$/.test(date) &&
     (original || files.length) && lines.every(line => line.sku && /^\d{1,12}(?:\.\d{1,3})?$/.test(line.quantity.trim()) &&
-      Number(line.quantity) > 0 && line.directions.trim()));
+      Number(line.quantity) > 0 && line.route.trim() && line.directions.trim()));
   const mayReceive = Boolean(options?.capabilities.receive && reference.trim() && (source || manualValid));
 
   function submitIntake() {
@@ -211,7 +214,7 @@ export function PrescriptionIntakeScreen({ apiFetch, deviceId, onBack, onEpisode
       fields: source ? { provider: source.id, reference: reference.trim(), attachments } : {
         patient: patient?.id, practitioner: prescriber?.id, prescription_number: reference.trim(), prescription_date: date,
         prescription_type: type?.id, notes: notes.trim(), original_available: original, attachments,
-        items: lines.map(line => ({ sku: line.sku?.id, quantity: line.quantity.trim(), directions: line.directions.trim() })),
+        items: lines.map(line => ({ sku: line.sku?.id, quantity: line.quantity.trim(), directions: line.directions.trim(), route: line.route.trim() })),
       },
     };
     run(() => send(command));
@@ -305,6 +308,8 @@ export function PrescriptionIntakeScreen({ apiFetch, deviceId, onBack, onEpisode
               onPress={() => chooseSearch('Medicine and pack', 'products', sku => updateLine(line.id, { sku }))} />
             <Field label="Authorised quantity" value={line.quantity} onChangeText={quantity => updateLine(line.id, { quantity })}
               keyboardType="decimal-pad" editable={!formDisabled} maxLength={16} />
+            <Field label="Route as prescribed" value={line.route} editable={!formDisabled} maxLength={80}
+              onChangeText={route => updateLine(line.id, { route })} />
             <Field label="Directions as prescribed" value={line.directions} multiline editable={!formDisabled} maxLength={2000}
               onChangeText={directions => updateLine(line.id, { directions })} />
             {lines.length > 1 ? <Button label="Remove medicine" disabled={formDisabled}
@@ -341,7 +346,7 @@ export function PrescriptionIntakeScreen({ apiFetch, deviceId, onBack, onEpisode
           <Text style={styles.muted}>Legal {wording(selected.legal_state)} · Clinical {wording(selected.clinical_state)} · Pharmacist {wording(selected.verification_state)}</Text>
           {selected.items?.map((item, index) => <View key={index} style={styles.divider}>
             <Text style={styles.value}>{item.medicine} · {item.quantity} {item.unit}</Text>
-            <Text style={styles.muted}>{item.directions}</Text>
+            <Text style={styles.muted}>{item.route ? `${item.route} · ` : ''}{item.directions}</Text>
           </View>)}
         </View>
         {selected.documents?.length ? <View style={styles.card}>
@@ -361,7 +366,15 @@ export function PrescriptionIntakeScreen({ apiFetch, deviceId, onBack, onEpisode
         </Text>)}
         <View style={styles.card}>
           <Text style={styles.sectionTitle}>{verified ? 'Open dispensing episode' : 'Review and verification'}</Text>
-          {!verified && cap?.validate && !legalPassed ? <Button label="Run legal validation" disabled={submitting} onPress={() => advance('validate')} /> : null}
+          {!verified && cap?.validate && !legalPassed ? <>
+            {selected.may_confirm_paper_signature ? <View style={styles.switchRow}>
+              <Text style={styles.headingArea}>I inspected the original and confirmed the prescriber’s signature</Text>
+              <Switch accessibilityLabel="Confirmed original prescriber signature" value={signatureChecked}
+                disabled={submitting} onValueChange={setSignatureChecked} />
+            </View> : null}
+            <Button label="Run legal validation" disabled={submitting || (!!selected.may_confirm_paper_signature && !signatureChecked)}
+              onPress={() => advance('validate', { confirm_paper_signature: signatureChecked })} />
+          </> : null}
           {!verified && cap?.review && legalPassed && selected.clinical_state === 'NOT_STARTED' ?
             <Button label="Start clinical review" disabled={submitting} onPress={() => advance('review')} /> : null}
           {!verified && cap?.review && legalPassed && selected.clinical_state !== 'NOT_STARTED' && selected.clinical_state !== 'COMPLETED' ? <>

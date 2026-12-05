@@ -96,7 +96,7 @@ export function DispensingScreen({
         allergyStatus={episode.allergies.length > 0 ? 'KNOWN_ALLERGY' : 'UNKNOWN'}
       />
 
-      <ScrollView contentContainerStyle={[styles.scroll, readableColumn]}>
+      <ScrollView contentContainerStyle={[styles.scroll, readableColumn]} keyboardShouldPersistTaps="handled">
         {/* The clinical summary sits directly below the banner: on a handheld
             the blocker must be readable without scrolling. */}
         <ClinicalSummaryCard

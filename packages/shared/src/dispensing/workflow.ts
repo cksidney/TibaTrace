@@ -130,10 +130,8 @@ export class DispensingWorkflow {
   async takePayment(request: PaymentProcessRequest): Promise<ActionOutcome> {
     return this.run(async () => {
       await this.client.processPayment(this.requireEpisode().id, request);
-      // Deliberately re-read rather than trusting the action response: the
-      // episode's canonical state is a server projection.
-      return this.refreshOrThrow();
-    });
+      return this.refreshAfterSettlement();
+    }, true);
   }
 
   async recordCounselling(request: CounsellingRecordRequest): Promise<ActionOutcome> {
@@ -146,8 +144,8 @@ export class DispensingWorkflow {
   async confirmCollection(request: CollectionConfirmRequest): Promise<ActionOutcome> {
     return this.run(async () => {
       await this.client.confirmCollection(this.requireEpisode().id, request);
-      return this.refreshOrThrow();
-    });
+      return this.refreshAfterSettlement();
+    }, true);
   }
 
   async transition(newStatus: string, notes = ''): Promise<ActionOutcome> {
@@ -171,13 +169,23 @@ export class DispensingWorkflow {
     return episode;
   }
 
-  private async run(action: () => Promise<DispensingEpisodeDTO>): Promise<ActionOutcome> {
+  private async refreshAfterSettlement(): Promise<DispensingEpisodeDTO> {
+    try {
+      return await this.refreshOrThrow();
+    } catch (error) {
+      throw new PosApiError('NETWORK_UNAVAILABLE',
+        'The server accepted the action, but the updated episode could not be confirmed. Reconcile before continuing.',
+        0, error);
+    }
+  }
+
+  private async run(action: () => Promise<DispensingEpisodeDTO>, consequential = false): Promise<ActionOutcome> {
     try {
       const episode = await action();
       return { kind: 'ok', episode };
     } catch (error) {
       if (error instanceof PosApiError) {
-        if (error.code === 'NETWORK_UNAVAILABLE') {
+        if (error.code === 'NETWORK_UNAVAILABLE' || (consequential && (error.status >= 500 || error.status === 408))) {
           // Latch it: the write may have landed. The gate stays shut until a
           // successful refresh proves otherwise.
           this.unknownOutcome = true;

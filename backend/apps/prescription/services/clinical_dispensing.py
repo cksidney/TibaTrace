@@ -488,7 +488,7 @@ class PrescriptionValidationService:
 
     @classmethod
     @transaction.atomic
-    def validate(cls, *, prescription, actor):
+    def validate(cls, *, prescription, actor, confirm_paper_signature=False):
         _require_capability(
             actor,
             prescription.tenant_id,
@@ -498,6 +498,17 @@ class PrescriptionValidationService:
             "patient",
             "practitioner",
         ).get(id=prescription.id, tenant_id=prescription.tenant_id)
+        if confirm_paper_signature:
+            metadata = prescription.metadata or {}
+            if (prescription.source_channel != "PAPER" or prescription.is_controlled_medicine
+                    or prescription.original_document_id or metadata.get("original_available") is not True):
+                raise ValidationError("Paper signature attestation requires a non-controlled prescription and its physical original.")
+            prescription.metadata = {
+                **metadata,
+                "signature_evidence": "PHYSICAL_ORIGINAL_INSPECTED",
+                "physical_signature_reviewed_at": timezone.now().isoformat(),
+                "physical_signature_reviewed_by": str(actor.pk),
+            }
         findings = []
         patient = prescription.patient
         if not patient.is_active or patient.is_deceased:
@@ -705,6 +716,7 @@ class PrescriptionValidationService:
             prescription=prescription,
             reason="; ".join(finding["finding_code"] for finding in findings),
             finding_count=len(findings),
+            physical_signature_confirmed=confirm_paper_signature,
         )
         if blocking:
             _open_work_item(

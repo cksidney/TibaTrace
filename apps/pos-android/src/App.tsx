@@ -14,6 +14,8 @@ import type {
   DispensingEpisodeDTO,
   GateState,
   PaymentTenderType,
+  PaymentProcessRequest,
+  CollectionConfirmRequest,
   JournalAction,
 } from '@dawatrace/shared/dispensing/index.js';
 import {
@@ -25,6 +27,7 @@ import {
   surface,
   text,
 } from '@dawatrace/shared/design-system/index.js';
+import { formatMoney } from '@dawatrace/shared/money.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -220,6 +223,7 @@ function PosWorkspace({ onLogout }: { readonly onLogout: () => Promise<void> }) 
         setJournalBlocked(journal ? !journal.canProceed(loaded.id) : false);
         setScreen('episode');
         setNotice('');
+        if (!loaded.lines.length && !loaded.authorized_items?.some(item => item.sku_id)) return;
         const outcome = await screenClinically(loaded, deviceId || (await runtime.deviceId()));
         setClinical(outcome.summary);
         setClinicalResult(outcome.result);
@@ -286,21 +290,39 @@ function PosWorkspace({ onLogout }: { readonly onLogout: () => Promise<void> }) 
       }
     });
 
+  const pending = episode ? journal?.entries.find(entry =>
+    entry.episodeId === episode.id && entry.state === 'PENDING' && (entry.type === 'PAYMENT' || entry.type === 'COLLECTION'),
+  ) : undefined;
+  const pendingPayment = pending?.type === 'PAYMENT';
+  const pendingOwner = pending?.payload['operator_id'];
+  const pendingInWorkspace = Boolean(pending && ['episode', 'payment', 'collection'].includes(screen));
+  const canResume = Boolean(!busy && pending &&
+    (!pendingOwner || pendingOwner === runtime.session.current?.userId) &&
+    (pendingPayment ? effectiveGate.canTakePayment : effectiveGate.canConfirmCollection));
+
+  async function resumeOriginal() {
+    if (!pending || !canResume) return;
+    const { operator_id: _operator, ...request } = pending.payload;
+    await runJournalled(pending, () => pendingPayment
+      ? workflow.takePayment(request as unknown as PaymentProcessRequest)
+      : workflow.confirmCollection(request as unknown as CollectionConfirmRequest));
+  }
+
   return (
     <View style={styles.workspace}>
       <View style={styles.topBar}>
         <View style={styles.topBarRow}>
           <TibaTraceBrand />
           <View style={styles.operatorActions}>
-            <Pressable accessibilityRole="button" onPress={() => setLocked(true)} style={styles.secondary}><Text style={styles.secondaryLabel}>Lock</Text></Pressable>
-            <Pressable accessibilityRole="button" onPress={() => void onLogout()} style={styles.secondary}><Text style={styles.secondaryLabel}>Sign out</Text></Pressable>
+            <Pressable accessibilityRole="button" disabled={busy} onPress={() => setLocked(true)} style={styles.secondary}><Text style={styles.secondaryLabel}>Lock</Text></Pressable>
+            <Pressable accessibilityRole="button" disabled={busy} onPress={() => void onLogout()} style={styles.secondary}><Text style={styles.secondaryLabel}>Sign out</Text></Pressable>
           </View>
         </View>
         <View style={styles.workspaces} accessibilityLabel="POS workspaces">
           {([{ id: 'queue', label: 'Clinical' }, { id: 'retail', label: 'Retail' }, { id: 'register', label: 'Register' },
             { id: 'print', label: 'Print' }, { id: 'sync', label: 'Sync' }] as const).map(({ id, label }) => {
             const selected = screen === id || (id === 'queue' && !['retail', 'register', 'print', 'sync'].includes(screen));
-            return <Pressable key={id} accessibilityRole="button" accessibilityState={{ selected }} onPress={() => setScreen(id)}
+            return <Pressable key={id} accessibilityRole="button" accessibilityState={{ selected, disabled: busy }} disabled={busy} onPress={() => setScreen(id)}
               style={[styles.workspaceButton, selected && styles.workspaceButtonSelected]}>
               <Text style={[styles.workspaceLabel, selected && styles.workspaceLabelSelected]}>{label}</Text>
             </Pressable>;
@@ -309,7 +331,7 @@ function PosWorkspace({ onLogout }: { readonly onLogout: () => Promise<void> }) 
       </View>
       <OperationalStatusStrip
         apiBaseUrl={runtime.apiBaseUrl}
-        apiFetch={runtime.session.fetch.bind(runtime.session) as typeof fetch}
+        apiFetch={apiFetch}
         deviceId={deviceId}
       />
       {notice ? (
@@ -329,7 +351,22 @@ function PosWorkspace({ onLogout }: { readonly onLogout: () => Promise<void> }) 
             <PrescriptionIntakeScreen apiFetch={apiFetch} deviceId={deviceId} onBack={() => setScreen('queue')} onEpisodeOpened={selectEpisode} />
           </View>
         ) : null}
-        {screen === 'episode' ? (
+        {pendingInWorkspace && pending ? (
+          <View style={styles.recovery}>
+            <Text accessibilityRole="header" style={styles.title}>Resume original {pendingPayment ? 'payment' : 'collection'}</Text>
+            <Text style={styles.muted}>{pendingPayment
+              ? `${pending.payload['tender_type']} · ${formatMoney(String(pending.payload['paid_amount']))}`
+              : `Collector · ${pending.payload['collector_name']}`}</Text>
+            <Text style={styles.muted}>{pendingOwner && pendingOwner !== runtime.session.current?.userId
+              ? 'The operator who recorded this action must sign in to resume it.'
+              : 'Confirm these details before resending the saved action with its original reference.'}</Text>
+            <Pressable accessibilityRole="button" accessibilityState={{ disabled: !canResume }} disabled={!canResume}
+              onPress={() => void resumeOriginal()} style={[styles.primary, !canResume && styles.primaryDisabled]}>
+              <Text style={[styles.primaryLabel, !canResume && styles.primaryLabelDisabled]}>{busy ? 'Resuming…' : 'Retry saved action'}</Text>
+            </Pressable>
+          </View>
+        ) : null}
+        {screen === 'episode' && !pendingInWorkspace ? (
           <DispensingScreen
             key={episode?.id ?? 'unselected'}
             episode={episode}
@@ -340,7 +377,7 @@ function PosWorkspace({ onLogout }: { readonly onLogout: () => Promise<void> }) 
             onOpenPayment={() => setScreen('payment')}
             onConfirmCollection={() => setScreen('collection')}
             onReviewFinding={() => setScreen('clinical-review')}
-            apiFetch={runtime.session.fetch.bind(runtime.session) as typeof fetch}
+            apiFetch={apiFetch}
             onTransition={() => {
               if (episode) void selectEpisode(episode.id);
             }}
@@ -444,7 +481,7 @@ function PosWorkspace({ onLogout }: { readonly onLogout: () => Promise<void> }) 
             }}
           />
         ) : null}
-        {screen === 'payment' && episode ? (
+        {screen === 'payment' && episode && !pendingInWorkspace ? (
           <PaymentScreen
           key={`${episode.id}-${episode.payment_state}`}
           paymentState={episode.payment_state}
@@ -473,7 +510,7 @@ function PosWorkspace({ onLogout }: { readonly onLogout: () => Promise<void> }) 
                 type: 'PAYMENT',
                 episodeId: episode.id,
                 idempotencyKey,
-                payload: request,
+                payload: { ...request, operator_id: runtime.session.current?.userId },
               },
               () => workflow.takePayment(request),
             );
@@ -490,7 +527,7 @@ function PosWorkspace({ onLogout }: { readonly onLogout: () => Promise<void> }) 
           }
           />
         ) : null}
-        {screen === 'collection' && episode ? (
+        {screen === 'collection' && episode && !pendingInWorkspace ? (
           <CollectionScreen
           key={`${episode.id}-${episode.collected_at ?? ''}`}
           canConfirm={effectiveGate.canConfirmCollection}
@@ -518,7 +555,7 @@ function PosWorkspace({ onLogout }: { readonly onLogout: () => Promise<void> }) 
                 type: 'COLLECTION',
                 episodeId: episode.id,
                 idempotencyKey,
-                payload: request,
+                payload: { ...request, operator_id: runtime.session.current?.userId },
               },
               () => workflow.confirmCollection(request),
             );
@@ -528,27 +565,27 @@ function PosWorkspace({ onLogout }: { readonly onLogout: () => Promise<void> }) 
         {screen === 'retail' ? (
           <RetailScreen
             apiBaseUrl={runtime.apiBaseUrl}
-            apiFetch={runtime.session.fetch.bind(runtime.session) as typeof fetch}
+            apiFetch={apiFetch}
             deviceId={deviceId}
           />
         ) : null}
         {screen === 'register' ? (
           <RegisterCentreScreen
             apiBaseUrl={runtime.apiBaseUrl}
-            apiFetch={runtime.session.fetch.bind(runtime.session) as typeof fetch}
+            apiFetch={apiFetch}
             deviceId={deviceId}
           />
         ) : null}
         {screen === 'print' ? (
           <PrintCentreScreen
-            apiFetch={runtime.session.fetch.bind(runtime.session) as typeof fetch}
+            apiFetch={apiFetch}
             apiBaseUrl={runtime.apiBaseUrl}
             deviceId={deviceId}
           />
         ) : null}
         {screen === 'sync' ? (
           <SyncCentreScreen
-            apiFetch={runtime.session.fetch.bind(runtime.session) as typeof fetch}
+            apiFetch={apiFetch}
             deviceId={deviceId}
             journal={journal}
             onOpenPrint={() => setScreen('print')}
@@ -558,18 +595,17 @@ function PosWorkspace({ onLogout }: { readonly onLogout: () => Promise<void> }) 
 
       {episode && ['episode', 'clinical-review', 'payment', 'counselling', 'collection'].includes(screen) ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.navigation} style={styles.navigationBar}>
-          <NavButton label="Episode" onPress={() => setScreen('episode')} />
-          <NavButton label="Clinical" disabled={!clinicalResult} onPress={() => setScreen('clinical-review')} />
+          <NavButton label="Episode" disabled={busy} onPress={() => setScreen('episode')} />
+          <NavButton label="Clinical" disabled={busy || !clinicalResult} onPress={() => setScreen('clinical-review')} />
           <NavButton
             label="Payment"
             disabled={
-              !effectiveGate.canTakePayment &&
-              episode?.payment_state !== 'PARTIALLY_PAID'
+              busy || (!effectiveGate.canTakePayment && !['PARTIALLY_PAID', 'PAID'].includes(episode.payment_state))
             }
             onPress={() => setScreen('payment')}
           />
-          <NavButton label="Counselling" onPress={() => setScreen('counselling')} />
-          <NavButton label="Collection" onPress={() => setScreen('collection')} />
+          <NavButton label="Counselling" disabled={busy} onPress={() => setScreen('counselling')} />
+          <NavButton label="Collection" disabled={busy} onPress={() => setScreen('collection')} />
         </ScrollView>
       ) : null}
       <WorkstationLockModal
@@ -678,6 +714,7 @@ function QueueScreen({
         <Pressable
           key={item.id}
           accessibilityRole="button"
+          disabled={busy}
           onPress={() => void onSelect(item.id)}
           style={styles.queueItem}
         >
@@ -827,11 +864,15 @@ async function screenClinically(
       patient_id: episode.patient,
       prescription_id: episode.prescription,
       dispensing_episode_id: episode.id,
-      basket_lines: episode.lines.map((line) => ({
+      basket_lines: episode.lines.length ? episode.lines.map((line) => ({
         line_id: line.id,
         sku_id: line.supplied_sku || line.prescribed_sku,
         quantity: Number(line.quantity_authorized),
         dose_instructions: line.dosage_label_instructions,
+      })) : (episode.authorized_items ?? []).filter(item => item.sku_id).map(item => ({
+        sku_id: item.sku_id,
+        quantity: Number(item.quantity_remaining),
+        prescription_item_id: item.id,
       })),
     }),
   });
@@ -868,6 +909,7 @@ const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: surface.page },
   workspace: { flex: 1, backgroundColor: surface.page },
   screenArea: { flex: 1 },
+  recovery: { padding: spacing.lg, gap: spacing.md },
   topBar: {
     minHeight: 64,
     paddingHorizontal: spacing.lg,
@@ -919,8 +961,8 @@ const styles = StyleSheet.create({
     borderTopColor: surface.border,
     backgroundColor: surface.raised,
   },
-  navigation: { minHeight: 58, flexDirection: 'row' },
-  navButton: { minWidth: 82, alignItems: 'center', justifyContent: 'center', padding: spacing.xs },
+  navigation: { minHeight: 54, flexDirection: 'row', flexGrow: 1 },
+  navButton: { flexGrow: 1, minWidth: 66, alignItems: 'center', justifyContent: 'center', padding: spacing.xs },
   navLabel: { color: action.primary, fontSize: fontSize.caption, fontWeight: '600' },
   navDisabled: { color: text.tertiary },
   login: {
