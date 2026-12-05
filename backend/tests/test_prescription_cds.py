@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 from django.core.exceptions import ValidationError
+from django.utils import timezone
 
 from apps.cds.models import (
     ActiveIngredient,
@@ -50,6 +51,19 @@ def test_tenant_knowledge_release_precedes_newer_global_release(clinical_setup):
     )
     selected = ClinicalDecisionSupportService._release(clinical_setup["tenant"].id)
     assert selected.id == tenant_release.id
+
+
+def test_knowledge_release_becomes_effective_at_local_midnight(clinical_setup, monkeypatch):
+    instant = datetime(2026, 12, 5, 21, 30, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: instant)
+    release = _release(clinical_setup)
+    release.effective_date = date(2026, 12, 6)
+    release.save(update_fields=["effective_date"])
+
+    with timezone.override("Africa/Nairobi"):
+        assert ClinicalDecisionSupportService._release(clinical_setup["tenant"].id) == release
+    with timezone.override("UTC"):
+        assert ClinicalDecisionSupportService._release(clinical_setup["tenant"].id) is None
 
 
 def _prescription(setup, *, two_items=False):

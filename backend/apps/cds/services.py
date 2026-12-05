@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
 from decimal import Decimal
 
 from django.db import transaction
@@ -345,7 +344,7 @@ class ClinicalDecisionSupportService:
         now = timezone.now()
         queryset = ClinicalKnowledgeRelease.all_objects.filter(
             is_active=True,
-            effective_date__lte=date.today(),
+            effective_date__lte=timezone.localdate(now),
         ).filter(Q(expires_at__isnull=True) | Q(expires_at__gt=now))
         ordering = ("-effective_date", "-created_at")
         return (
