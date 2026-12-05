@@ -76,7 +76,12 @@ def test_real_supply_builds_fhir_and_readback_requires_all_records(world, clinic
         validate_bundle(altered, context)
 
 
-def test_prescription_intake_reconciles_prior_national_fills(world, clinical_domain):
+@pytest.mark.parametrize("routes, expected_route", [
+    (["Oral", "Oral"], "Oral"),
+    (["Oral", "Topical"], None),
+    (["Oral", None], None),
+])
+def test_prescription_intake_reconciles_prior_national_fills(world, clinical_domain, routes, expected_route):
     # Use an actual governed SKU; no source-provided local identifier is trusted.
     d = clinical_domain
     d["sku"].status = "ACTIVE"
@@ -92,7 +97,10 @@ def test_prescription_intake_reconciles_prior_national_fills(world, clinical_dom
         "subject": {"reference": "Patient/CR-TEST-1"}, "requester": {"reference": "Practitioner/PUID-PRESCRIBER"},
         "medicationCodeableConcept": {"coding": [{"system": "https://example.test/drugs", "code": "PARA500"}]},
         "authoredOn": "2026-10-20", "dispenseRequest": {"quantity": {"value": 30, "unit": "TABLET"}},
-        "dosageInstruction": [{"text": "One tablet as prescribed"}]}
+        "dosageInstruction": [
+            {"text": "Original directions", **({"route": {"text": route}} if route else {})}
+            for route in routes
+        ]}
     fill = {"resourceType": "MedicationDispense", "id": "old-fill-1", "status": "completed", "authorizingPrescription": [{"reference": "MedicationRequest/rx-1"}], "quantity": {"value": 10, "unit": "TABLET"}}
     calls = []
     def response(op, path, payload, **kwargs):
@@ -102,4 +110,5 @@ def test_prescription_intake_reconciles_prior_national_fills(world, clinical_dom
     with patch.object(DhaClient, "call", side_effect=response):
         received = DhaPrescriptionFeed(connection, actor).fetch_prescription(f"{visit.pk}:rx-1")
     assert received["items"][0]["quantity"] == "20"
+    assert received["items"][0].get("route") == expected_route
     assert [c["resources"] for c in calls] == ["MedicationRequest", "MedicationDispense"]

@@ -190,6 +190,7 @@ export function CollectionScreen({
         value={name}
         onChangeText={setName}
         accessibilityLabel="Collector name"
+        maxLength={255}
         style={styles.input}
       />
 
@@ -199,6 +200,7 @@ export function CollectionScreen({
         value={idNumber}
         onChangeText={setIdNumber}
         accessibilityLabel="Collector identity number"
+        maxLength={128}
         style={styles.input}
       />
 

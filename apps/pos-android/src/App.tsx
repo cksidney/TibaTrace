@@ -589,6 +589,12 @@ function PosWorkspace({ onLogout }: { readonly onLogout: () => Promise<void> }) 
             deviceId={deviceId}
             journal={journal}
             onOpenPrint={() => setScreen('print')}
+            onReconciled={async () => {
+              if (!workflow.current) return;
+              const current = await workflow.refresh();
+              syncWorkflow();
+              setJournalBlocked(current ? !(journal?.canProceed(current.id) ?? true) : false);
+            }}
           />
         ) : null}
       </View>

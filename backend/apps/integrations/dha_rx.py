@@ -62,7 +62,11 @@ class DhaPrescriptionFeed:
         # Import of partial/refill prescriptions needs an authoritative outstanding balance.
         if request.get("numberOfRepeatsAllowed", 0) or rx.get("priorPrescription"):
             raise ValidationError("Refill orders require authoritative remaining-fill reconciliation before intake.")
-        directions = "; ".join(row.get("text", "") for row in rx.get("dosageInstruction", []) if row.get("text"))
+        instructions = rx.get("dosageInstruction", [])
+        directions = "; ".join(row["text"] for row in instructions if row.get("text"))
+        routes = {((row.get("route") or {}).get("text") or "").strip() for row in instructions}
+        # A POS line holds one route. Keep ambiguous or missing routes for legal review.
+        route = next(iter(routes)) if len(routes) == 1 else ""
         if not directions or not quantity.get("value") or not quantity.get("unit") or not rx.get("authoredOn"):
             raise ValidationError("The prescription needs quantity, unit, directions and authored date.")
         # Deduct national completed fills before receiving a partially supplied order.
@@ -124,7 +128,8 @@ class DhaPrescriptionFeed:
         audit(self.connection, self.actor, "PRESCRIPTION_FETCHED", visit.pk)
         return {"reference": reference, "patient_reference": context["cr_id"], "prescriber_reference": requester,
             "prescription_date": rx["authoredOn"][:10], "prescription_type": "ACUTE",
-            "items": [{"product_reference": product, "quantity": str(remaining), "directions": directions}]}
+            "items": [{"product_reference": product, "quantity": str(remaining), "directions": directions,
+                       **({"route": route} if route else {})}]}
 
 
 def canonical_source_reference(tenant, branch, provider, reference):

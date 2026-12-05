@@ -32,7 +32,10 @@ export function CheckoutPayments({apiFetch, path, sourceId, deviceId, journal, o
       const data:unknown=await response.json().catch(()=>null);
       const messages=typeof data==='string'?[data]:Array.isArray(data)?data:data&&typeof data==='object'?Object.values(data).flat():[];
       const detail=messages.filter((value):value is string=>typeof value==='string').join(' ');
-      return{kind:response.status>=500?'unknown' as const:'blocked' as const,message:response.status>=500?'Outcome unknown. Check the original payment before collecting again.':response.status===403?'Your account is not authorised for this payment action.':detail||'Payment was refused. Refresh the sale and review its requirements.'};
+      if (response.status === 408 || response.status >= 500) {
+        return {kind:'unknown' as const,message:'Outcome unknown. Check the original payment before collecting again.'};
+      }
+      return {kind:'blocked' as const,message:response.status===403?'Your account is not authorised for this payment action.':detail||'Payment was refused. Refresh the sale and review its requirements.'};
     }
     const data=await response.json() as Checkout;setCheckout(data);
     return{kind:'ok' as const,data};

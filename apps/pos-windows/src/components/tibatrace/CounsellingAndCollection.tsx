@@ -1,7 +1,7 @@
 import { action, fontFamily, fontSize, spacing, surface, text } from '@dawatrace/shared/design-system/index.js';
 import type { CounsellingRecordRequest } from '@dawatrace/shared/dispensing/index.js';
 import { formatInstant } from '@dawatrace/shared/clinical/index.js';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { BlockingReason, StatusBadge } from './StatusBadge.js';
 
@@ -142,12 +142,26 @@ export function CollectionPanel({
   readonly collectedAt: string | null;
   readonly collectorName: string;
   readonly busy: boolean;
-  readonly onConfirm: (name: string, idNumber: string, relationship: string) => void;
+  readonly onConfirm: (name: string, idNumber: string, relationship: string) => Promise<unknown>;
 }) {
   const [name, setName] = useState('');
   const [idNumber, setIdNumber] = useState('');
   const [relationship, setRelationship] = useState('SELF');
-  const [submitted, setSubmitted] = useState(false);
+  const inFlight = useRef(false);
+  const [submitting, setSubmitting] = useState(false);
+  const canSubmit = canConfirm && !busy && !submitting && Boolean(name.trim());
+
+  const confirm = async () => {
+    if (!canSubmit || inFlight.current) return;
+    inFlight.current = true;
+    setSubmitting(true);
+    try {
+      await onConfirm(name.trim(), idNumber.trim(), relationship);
+    } finally {
+      inFlight.current = false;
+      setSubmitting(false);
+    }
+  };
 
   if (collectedAt) {
     return (
@@ -177,8 +191,8 @@ export function CollectionPanel({
       {blockedReason ? <BlockingReason status="BLOCKING" reason={blockedReason} /> : null}
 
       <div style={{ display: 'flex', gap: spacing.md, flexWrap: 'wrap' }}>
-        <Field label="Collector name" value={name} onChange={setName} />
-        <Field label="Identity number" value={idNumber} onChange={setIdNumber} numeric />
+        <Field label="Collector name" value={name} onChange={setName} maxLength={255} />
+        <Field label="Identity number" value={idNumber} onChange={setIdNumber} maxLength={128} numeric />
         <label
           style={{
             display: 'flex',
@@ -216,24 +230,21 @@ export function CollectionPanel({
       <div>
         <button
           type="button"
-          disabled={!canConfirm || busy || submitted || !name.trim()}
-          onClick={() => {
-            setSubmitted(true);
-            onConfirm(name.trim(), idNumber.trim(), relationship);
-          }}
+          disabled={!canSubmit}
+          onClick={() => void confirm()}
           style={{
             padding: '12px 20px',
             borderRadius: 8,
             minHeight: 48,
             border: 'none',
-            background: canConfirm && !busy && !submitted && name.trim() ? action.primary : surface.sunken,
-            color: canConfirm && !busy && !submitted && name.trim() ? action.primaryForeground : text.tertiary,
+            background: canSubmit ? action.primary : surface.sunken,
+            color: canSubmit ? action.primaryForeground : text.tertiary,
             fontSize: fontSize.bodyLarge,
             fontWeight: 600,
-            cursor: canConfirm && !busy && !submitted && name.trim() ? 'pointer' : 'not-allowed',
+            cursor: canSubmit ? 'pointer' : 'not-allowed',
           }}
         >
-          {busy ? 'Confirming…' : 'Confirm collection'}
+          {busy || submitting ? 'Confirming…' : 'Confirm collection'}
         </button>
       </div>
 
@@ -249,11 +260,13 @@ function Field({
   value,
   onChange,
   numeric,
+  maxLength,
 }: {
   readonly label: string;
   readonly value: string;
   readonly onChange: (value: string) => void;
   readonly numeric?: boolean;
+  readonly maxLength: number;
 }) {
   return (
     <label
@@ -270,6 +283,7 @@ function Field({
       {label}
       <input
         value={value}
+        maxLength={maxLength}
         onChange={(event) => onChange(event.target.value)}
         style={{
           boxSizing: 'border-box',

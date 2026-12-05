@@ -151,7 +151,7 @@ def test_tenant_feed_import_maps_identity_and_never_trusts_source_approval(intak
             calls.append(reference)
             return {"reference": reference, "patient_reference": "EXT-PAT", "prescriber_reference": "EXT-DR",
                 "prescription_date": str(timezone.localdate()), "prescription_type": "ACUTE", "status": "VERIFIED",
-                "items": [{"product_reference": "EXT-DRUG", "quantity": "2", "directions": "Original source directions"}]}
+                "items": [{"product_reference": "EXT-DRUG", "quantity": "2", "directions": "Original source directions", "route": "Oral"}]}
     monkeypatch.setitem(FEED_ADAPTERS, "TEST_EMR", Adapter)
     monkeypatch.setenv("TEST_RX_FEED_API_KEY", "test-feed-secret")
     monkeypatch.setenv("TIBATRACE_RX_CONNECTIONS", json.dumps({str(intake["tenant"].pk): {provider: {
@@ -162,6 +162,7 @@ def test_tenant_feed_import_maps_identity_and_never_trusts_source_approval(intak
     result = post(intake, f"{BASE}import/", command)
     assert result.status_code == 201, result.data
     assert result.data["verification_state"] == "NOT_VERIFIED" and result.data["legal_state"] == "PENDING"
+    assert result.data["items"][0]["route"] == "Oral"
     assert "test-feed-secret" not in str(result.data)
     monkeypatch.setenv("TIBATRACE_RX_CONNECTIONS", "{}")
     replay = post(intake, f"{BASE}import/", command)

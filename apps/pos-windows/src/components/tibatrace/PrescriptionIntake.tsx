@@ -15,12 +15,14 @@ interface RxRecord {
   id: string; reference: string; patient_name: string; patient_number: string; prescriber_name: string;
   prescription_date: string; source_channel: string; status: string;
   legal_state: string; clinical_state: string; verification_state: string;
-  items?: { medicine: string; quantity: string; unit: string; directions: string }[];
+  may_confirm_paper_signature?: boolean;
+  items?: { medicine: string; quantity: string; unit: string; directions: string; route?: string }[];
   documents?: { id: string; name: string; content_type: string; size_bytes: number; malware_scan_status?: string }[];
   legal_findings?: { code: string; message: string }[];
   clinical_findings?: { id: string; severity: string; explanation: string; resolution_status: string }[];
 }
-type Line = { sku: string; quantity: string; directions: string };
+type Line = { sku: string; quantity: string; route: string; directions: string };
+const emptyLine: Line = { sku: '', quantity: '', route: '', directions: '' };
 type SavedCommand = { path: string; body: Record<string, unknown> };
 
 export async function encodeRxFile(file: File) {
@@ -41,8 +43,9 @@ export function PrescriptionIntake({ apiFetch, deviceId, active = true, disabled
   const [source, setSource] = useState('PAPER');
   const [rows, setRows] = useState<RxRecord[]>([]); const [selected, setSelected] = useState<RxRecord | null>(null);
   const [values, setValues] = useState<Record<string, string>>({}); const [query, setQuery] = useState('');
-  const [lines, setLines] = useState<Line[]>([{ sku: '', quantity: '', directions: '' }]);
+  const [lines, setLines] = useState<Line[]>([emptyLine]);
   const [files, setFiles] = useState<File[]>([]); const [original, setOriginal] = useState(false);
+  const [signature, setSignature] = useState<{ recordId: string; confirmed: boolean } | null>(null);
   const [busy, setBusy] = useState(false); const [notice, setNotice] = useState('');
   const [uncertain, setUncertain] = useState(false); const [canRetry, setCanRetry] = useState(false);
   const saved = useRef<SavedCommand | null>(null); const commandKey = useRef(crypto.randomUUID());
@@ -113,16 +116,20 @@ export function PrescriptionIntake({ apiFetch, deviceId, active = true, disabled
     canvas.toBlob(blob => { if (blob) addFiles([new File([blob], `prescription-photo-${Date.now()}.jpg`, { type: 'image/jpeg' })]); setCamera(false); }, 'image/jpeg', 0.9);
   };
   const received = (rx: RxRecord) => {
-    setSelected(rx); setMode('inbox'); setUncertain(false); setCanRetry(false); saved.current = null;
-    setFiles([]); setPreview(null); setOriginal(false); setValues({}); setLines([{ sku: '', quantity: '', directions: '' }]);
+    setSelected(rx); setSignature(null); setMode('inbox'); setUncertain(false); setCanRetry(false); saved.current = null;
+    setFiles([]); setPreview(null); setOriginal(false); setValues({}); setLines([emptyLine]);
     commandKey.current = crypto.randomUUID(); setCamera(false); setNotice('Prescription received for review. It has not been approved for dispensing.');
     void refresh().catch(() => setNotice('Prescription saved. Refresh the intake inbox to reload its current state.'));
   };
   const sendOriginal = async (command: SavedCommand) => {
-    try { received(await read<RxRecord>(command.path, command.body)); }
+    try {
+      const record = await read<RxRecord>(command.path, command.body);
+      if (!record?.id) throw Error('An intake receipt could not be confirmed.');
+      received(record);
+    }
     catch (error) {
       const status = (error as { status?: number }).status;
-      if (!status || status >= 500) { setUncertain(true); setCanRetry(false); throw Error('Intake outcome unknown. Check the original intake before submitting another prescription.'); }
+      if (!status || status === 408 || status === 425 || status >= 500) { setUncertain(true); setCanRetry(false); throw Error('Intake outcome unknown. Check the original intake before submitting another prescription.'); }
       saved.current = null; setUncertain(false); throw error;
     }
   };
@@ -130,11 +137,12 @@ export function PrescriptionIntake({ apiFetch, deviceId, active = true, disabled
     event.preventDefault(); void run(async () => {
       if (uncertain) throw Error('Check the original intake first.');
       if (!navigator.onLine) throw Error('Prescription intake requires connectivity. No source document has been sent.');
+      if (source === 'PAPER' && lines.some(line => !line.route.trim())) throw Error('Enter the route as prescribed for each medicine.');
       const attachments = await Promise.all(files.map(encodeRxFile));
       const body = source === 'PAPER' ? { device_id: deviceId, idempotency_key: commandKey.current,
         patient: values['patient'], practitioner: values['practitioner'], prescription_number: values['reference'],
         prescription_date: values['date'], prescription_type: values['type'], notes: values['notes'] ?? '',
-        original_available: original, items: lines, attachments } : {
+        original_available: original, items: lines.map(line => ({ ...line, route: line.route.trim() })), attachments } : {
         device_id: deviceId, idempotency_key: commandKey.current, provider: source, reference: values['reference'], attachments,
       };
       const command = { path: source === 'PAPER' ? BASE : `${BASE}import/`, body }; saved.current = command;
@@ -162,6 +170,9 @@ export function PrescriptionIntake({ apiFetch, deviceId, active = true, disabled
   });
   const selectField = (label: string, name: string, choices: Choice[]) => <label>{label}<select required value={values[name] ?? ''} onChange={event => field(name, event.target.value)}><option value="">Select confirmed record</option>{choices.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label>;
   const cap = options?.capabilities ?? {};
+  const needsSignature = selected?.may_confirm_paper_signature === true && selected.legal_state !== 'PASSED';
+  const confirmedSignature = selected !== null && signature?.recordId === selected.id && signature.confirmed;
+  const hasBlankRoute = lines.some(line => !line.route.trim());
   const sourcePreview = preview && <div className="pos-rx-preview"><strong>{preview.name}</strong>{preview.text !== undefined ? <pre>{preview.text}</pre> : preview.type === 'application/pdf' ? <iframe src={preview.url} title="Original prescription PDF" /> : <img src={preview.url} alt="Original prescription for clinical review" />}<a href={preview.url} download={preview.name}>Save a copy for authorised review</a><button type="button" className="pos-button" onClick={() => setPreview(null)}>Close document</button></div>;
   return <section className="pos-rx-intake" aria-label="Prescription intake">
     <div><span className="pos-eyebrow">Receive & review</span><strong>Prescription intake</strong><p>Paper, photo, scanned PDF or a configured clinical feed.</p></div>
@@ -187,9 +198,11 @@ export function PrescriptionIntake({ apiFetch, deviceId, active = true, disabled
             <div className="pos-rx-wide">{lines.map((line, index) => <div className="pos-rx-line" key={index}>
               <label>Prescribed medicine / pack<select required value={line.sku} onChange={event => setLines(previous => previous.map((row, i) => i === index ? { ...row, sku: event.target.value } : row))}><option value="">Choose exact product</option>{options.products.map(row => <option key={row.id} value={row.id}>{row.name} · {row.unit}</option>)}</select></label>
               <label>Authorised quantity<input type="number" required min="0.001" step="0.001" value={line.quantity} onChange={event => setLines(previous => previous.map((row, i) => i === index ? { ...row, quantity: event.target.value } : row))} /></label>
+              <label>Route as prescribed<input required maxLength={80} value={line.route}
+                onChange={event => setLines(previous => previous.map((row, i) => i === index ? { ...row, route: event.target.value } : row))} /></label>
               <label className="pos-rx-wide">Directions as prescribed<textarea required value={line.directions} onChange={event => setLines(previous => previous.map((row, i) => i === index ? { ...row, directions: event.target.value } : row))} /></label>
               {lines.length > 1 && <button type="button" className="pos-button" onClick={() => setLines(previous => previous.filter((_, i) => i !== index))}>Remove unsaved line</button>}
-            </div>)}<button type="button" className="pos-button" disabled={lines.length >= 50} onClick={() => setLines(previous => [...previous, { sku: '', quantity: '', directions: '' }])}>Add prescribed medicine</button></div>
+            </div>)}<button type="button" className="pos-button" disabled={lines.length >= 50} onClick={() => setLines(previous => [...previous, emptyLine])}>Add prescribed medicine</button></div>
             <label className="pos-rx-wide">Intake notes<textarea value={values['notes'] ?? ''} onChange={event => field('notes', event.target.value)} maxLength={4000} /></label>
           </>}
           <section className="pos-rx-upload pos-rx-wide"><h3>Original prescription evidence</h3><p>Attach a readable scan, photo or PDF. Transcribe and check the prescribed lines; no automatic OCR approval is performed.</p>
@@ -202,7 +215,7 @@ export function PrescriptionIntake({ apiFetch, deviceId, active = true, disabled
             <small>Up to five files · 5 MB per file · 8 MB total. Files are validated and stored under the patient’s tenant.</small>
           </section>
           {source === 'PAPER' && <label className="pos-rx-wide pos-rx-confirm"><input type="checkbox" checked={original} onChange={event => setOriginal(event.target.checked)} /> The genuine original is available for pharmacist review.</label>}
-          <button type="submit" className="pos-start-sale pos-rx-wide" disabled={!navigator.onLine || (source === 'PAPER' && !original && files.length === 0)}>{busy ? 'Receiving…' : source === 'PAPER' ? 'Receive for review' : 'Import for review'}</button>
+          <button type="submit" className="pos-start-sale pos-rx-wide" disabled={!navigator.onLine || (source === 'PAPER' && (hasBlankRoute || (!original && files.length === 0)))}>{busy ? 'Receiving…' : source === 'PAPER' ? 'Receive for review' : 'Import for review'}</button>
         </fieldset></form>
         {uncertain && <div className="pos-payment-notice" role="alert"><p>The original intake needs reconciliation. Keep this command unchanged.</p><button type="button" className="pos-button" disabled={busy} onClick={checkOriginal}>Check original intake</button>{canRetry && <button type="button" className="pos-button" disabled={busy} onClick={() => void run(async () => { if (saved.current) await sendOriginal(saved.current); })}>Retry original intake</button>}</div>}
         {options.feeds.filter(feed => !feed.available).map(feed => <p className="pos-payment-help" key={feed.code}>{feed.code.replace(/_/g, ' ')}: {feed.message}</p>)}
@@ -210,16 +223,23 @@ export function PrescriptionIntake({ apiFetch, deviceId, active = true, disabled
         <div className="pos-rx-search"><input aria-label="Search received prescriptions" value={query} onChange={event => setQuery(event.target.value)} placeholder="RX reference or patient" /><button className="pos-button" disabled={busy} onClick={() => void run(() => refresh(query))}>Search inbox</button></div>
         {selected ? <section className="pos-rx-review"><button className="pos-button" disabled={busy} onClick={() => { setSelected(null); setPreview(null); }}>Back to inbox</button><h3>{selected.reference}</h3><p><b>{selected.patient_name}</b> · {selected.patient_number} · {selected.prescriber_name}</p>
           <div className="pos-rx-states"><span>Legal: {selected.legal_state}</span><span>Clinical: {selected.clinical_state}</span><span>Pharmacist: {selected.verification_state}</span></div>
-          {selected.items?.map((item, index) => <article key={index}><b>{item.medicine} · {item.quantity} {item.unit}</b><p>{item.directions}</p></article>)}
+          {selected.items?.map((item, index) => <article key={index}><b>{item.medicine} · {item.quantity} {item.unit}</b><p>{item.route ? item.route + ' · ' : ''}{item.directions}</p></article>)}
           <h4>Source documents</h4>{selected.documents?.length ? selected.documents.map(doc => <button key={doc.id} type="button" className="pos-button" disabled={busy || !cap['read_documents']} onClick={() => openDocument(doc.id)}>{doc.name}{doc.malware_scan_status === 'NOT_SCANNED' ? ' · Not malware scanned' : doc.malware_scan_status === 'NOT_APPLICABLE' ? ' · Intake record' : ''}</button>) : <p>The original is held for physical review; no attachment was uploaded.</p>}
           {sourcePreview}
           {selected.legal_findings?.map((finding, index) => <p className="pos-payment-notice" key={index}>{finding.code}: {finding.message}</p>)}
           {selected.clinical_findings?.map(finding => <p className="pos-payment-notice" key={finding.id}>{finding.severity} · {finding.explanation} · {finding.resolution_status}</p>)}
-          <div className="pos-rx-actions"><button type="button" className="pos-button" disabled={busy || !cap['validate'] || selected.verification_state === 'VERIFIED'} onClick={() => progress('validate')}>Run legal validation</button><button type="button" className="pos-button" disabled={busy || !cap['review'] || selected.legal_state !== 'PASSED' || selected.verification_state === 'VERIFIED'} onClick={() => progress('review')}>Start clinical review</button></div>
+          {needsSignature && cap['validate'] && <label className="pos-rx-confirm">
+            <input type="checkbox" checked={confirmedSignature} disabled={busy}
+              onChange={event => setSignature({ recordId: selected.id, confirmed: event.target.checked })} />
+            I inspected the original and confirmed the prescriber’s signature.
+          </label>}
+          <div className="pos-rx-actions"><button type="button" className="pos-button"
+            disabled={busy || !cap['validate'] || selected.verification_state === 'VERIFIED' || (needsSignature && !confirmedSignature)}
+            onClick={() => progress('validate', { confirm_paper_signature: needsSignature && confirmedSignature })}>Run legal validation</button><button type="button" className="pos-button" disabled={busy || !cap['review'] || selected.legal_state !== 'PASSED' || selected.verification_state === 'VERIFIED'} onClick={() => progress('review')}>Start clinical review</button></div>
           {cap['review'] && selected.legal_state === 'PASSED' && selected.clinical_state !== 'NOT_STARTED' && selected.verification_state !== 'VERIFIED' && <form className="pos-rx-fields" onSubmit={event => { event.preventDefault(); progress('review', { outcome: values['outcome'], notes: values['review_notes'] }); }}><label>Pharmacist review outcome<select required value={values['outcome'] ?? ''} onChange={event => field('outcome', event.target.value)}><option value="">Select clinical decision</option>{['APPROVED','APPROVED_WITH_COUNSELLING','INTERVENTION_REQUIRED','PRESCRIBER_CONTACT_REQUIRED','PATIENT_CONTACT_REQUIRED','REJECTED','ON_HOLD'].map(outcome => <option key={outcome} value={outcome}>{outcome.replace(/_/g, ' ')}</option>)}</select></label><label>Clinical rationale<textarea required value={values['review_notes'] ?? ''} onChange={event => field('review_notes', event.target.value)} /></label><button className="pos-button" disabled={busy}>Record review outcome</button><p>Unresolved clinical findings must be addressed in the governed pharmacist workbench before approval.</p></form>}
           <button type="button" className="pos-start-sale" disabled={busy || !cap['verify'] || selected.legal_state !== 'PASSED' || selected.clinical_state !== 'COMPLETED' || selected.verification_state === 'VERIFIED'} onClick={() => progress('verify', { notes: values['review_notes'] ?? '' })}>Pharmacist: verify prescription</button>
           {selected.verification_state === 'VERIFIED' && <form className="pos-rx-fields" onSubmit={event => { event.preventDefault(); progress('open_episode', { store: values['store'], order: values['order'] }); }}>{selectField('Dispensing store', 'store', options?.stores ?? [])}{selectField('Approved priced order', 'order', options?.orders.map(order => ({ id: order.id, name: `${order.order_number} · ${order.total}` })) ?? [])}<p className="pos-rx-wide">Confirm this order covers the prescribed products and quantities. Opening an episode does not collect payment or release stock.</p><button className="pos-start-sale" disabled={busy || !cap['open_episode']}>Open dispensing episode</button></form>}
-        </section> : <div className="pos-rx-inbox">{rows.length ? rows.map(row => <button className="pos-rx-inbox-row" disabled={busy} key={row.id} onClick={() => void run(async () => { setSelected(await read<RxRecord>(`${BASE}${row.id}/?device_id=${encodeURIComponent(deviceId)}`)); setValues({}); })}><span><b>{row.patient_name}</b><small>{row.reference} · {row.prescription_date} · {row.source_channel}</small></span><span>{row.status.replace(/_/g, ' ')} <PosIcon name="arrow" size={16} /></span></button>) : <p>No prescriptions found in this branch. Receive a prescription or refine the search.</p>}</div>}
+        </section> : <div className="pos-rx-inbox">{rows.length ? rows.map(row => <button className="pos-rx-inbox-row" disabled={busy} key={row.id} onClick={() => void run(async () => { setSelected(await read<RxRecord>(`${BASE}${row.id}/?device_id=${encodeURIComponent(deviceId)}`)); setSignature(null); setValues({}); })}><span><b>{row.patient_name}</b><small>{row.reference} · {row.prescription_date} · {row.source_channel}</small></span><span>{row.status.replace(/_/g, ' ')} <PosIcon name="arrow" size={16} /></span></button>) : <p>No prescriptions found in this branch. Receive a prescription or refine the search.</p>}</div>}
       </>}
     </section></div>}
   </section>;

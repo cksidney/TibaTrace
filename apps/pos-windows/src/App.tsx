@@ -119,8 +119,9 @@ export function OperationsConsole({
   const [workspace, setWorkspace] = useState<
     'clinical' | 'retail' | 'register' | 'print' | 'sync' | 'activation'
   >(session.activationValid ? 'clinical' : 'activation');
-  const { state, refreshQueue, select, refresh, confirmCollection, recordCounselling, journal } =
-    usePosWorkflow('/api/pos/dispensing', apiFetch, runtime.offline, session.deviceId);
+  const { state, refreshQueue, select, refresh, confirmCollection, recordCounselling, journal,
+    pendingAction, canResumePending, resumePending } =
+    usePosWorkflow('/api/pos/dispensing', apiFetch, runtime.offline, session.deviceId, session.userId);
   // Was `useState<ClinicalSummary | null>(null)` with no setter, so the rail
   // rendered "No clinical result" for every episode and the screening endpoint
   // had no caller anywhere in the repository.
@@ -423,7 +424,7 @@ export function OperationsConsole({
       ) : workspace === 'print' ? (
         <PrintCentre apiFetch={apiFetch} deviceId={session.deviceId} />
       ) : workspace === 'sync' ? (
-        <SyncCentre apiFetch={apiFetch} deviceId={session.deviceId} journal={journal} onOpenPrint={() => setWorkspace('print')} />
+        <SyncCentre apiFetch={apiFetch} deviceId={session.deviceId} journal={journal} onReconciled={state.selected ? refresh : undefined} onOpenPrint={() => setWorkspace('print')} />
       ) : workspace === 'activation' ? (
         <PosActivationConsole
           apiFetch={apiFetch}
@@ -517,14 +518,28 @@ export function OperationsConsole({
                 activeStep={activeStep}
                 onStepChange={setActiveStep}
                 linesCount={state.selected.lines.length}
-                preparedCount={state.selected.lines.filter((l) => l.status === 'PREPARED').length}
+                preparedCount={state.selected.lines.filter(line => Number(line.quantity_prepared) > 0).length}
                 paymentState={state.selected.payment_state}
                 isCollected={Boolean(state.selected.collected_at)}
               />
 
+              {pendingAction && (
+                <section className="pos-payment-notice" aria-label="Saved action">
+                  <h2>Resume original {pendingAction.type === 'PAYMENT' ? 'payment' : 'collection'}</h2>
+                  <p>{pendingAction.type === 'PAYMENT'
+                    ? `Recorded amount: ${String(pendingAction.payload['paid_amount'] ?? '')}`
+                    : `Collector: ${String(pendingAction.payload['collector_name'] ?? '')}`}</p>
+                  <p>{pendingAction.payload['operator_id'] && pendingAction.payload['operator_id'] !== session.userId
+                    ? 'The operator who recorded this action must sign in to resume it.'
+                    : 'Check the saved details before resending this action with its original reference.'}</p>
+                  <button type="button" className="pos-button" disabled={!canResumePending || consoleBusy}
+                    onClick={() => void resumePending()}>{state.busy ? 'Resuming…' : 'Retry saved action'}</button>
+                </section>
+              )}
+
               {activeStep === 'items' ? (
                 <div style={{ display: 'grid', gap: spacing.lg }}>
-                  <ClinicalPreparation key={state.selected.id} episode={state.selected} apiFetch={apiFetch} onChanged={() => void refresh()} />
+                  <ClinicalPreparation key={state.selected.id} episode={state.selected} apiFetch={apiFetch} onChanged={refresh} />
                   <PrescriptionWorkspace
                     lines={state.selected.lines}
                     apiFetch={apiFetch}
@@ -573,10 +588,10 @@ export function OperationsConsole({
                 </div>
               ) : activeStep === 'payment' ? (
                 <section id="payment-workspace" style={{ display: 'grid', gap: spacing.lg }}>
-                  <CheckoutPayments key={state.selected.id} apiFetch={apiFetch}
+                  {!pendingAction && <CheckoutPayments key={state.selected.id} apiFetch={apiFetch}
                     path={`/api/pos/dispensing/episodes/${state.selected.id}/checkout/`}
                     sourceId={state.selected.id} deviceId={session.deviceId} journal={journal}
-                    onChanged={refresh} onBusyChange={setCheckoutBusy} />
+                    onChanged={refresh} onBusyChange={setCheckoutBusy} />}
                   {paymentPermitsSupply(state.selected.payment_state) ? (
                     <div
                       style={{
@@ -625,16 +640,14 @@ export function OperationsConsole({
                     onRecord={(request) => void recordCounselling(request)}
                   />
                   <section id="collection-workspace">
-                    <CollectionPanel
+                    {!pendingAction && <CollectionPanel
                       canConfirm={state.gate.canConfirmCollection}
                       blockedReason={state.gate.canConfirmCollection ? '' : state.gate.blockedReason}
                       collectedAt={state.selected.collected_at ?? null}
                       collectorName={state.selected.collector_name}
                       busy={consoleBusy}
-                      onConfirm={(name, id, relationship) =>
-                        void confirmCollection(name, id, relationship)
-                      }
-                    />
+                      onConfirm={confirmCollection}
+                    />}
                   </section>
                 </div>
               ) : (

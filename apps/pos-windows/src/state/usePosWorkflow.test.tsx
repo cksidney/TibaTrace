@@ -1,7 +1,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PosDispensingClient, type DispensingEpisodeDTO, type PaymentProcessResponse } from '@dawatrace/shared/dispensing/index.js';
+import { PosApiError, PosDispensingClient, type CollectionConfirmResponse, type DispensingEpisodeDTO, type OfflineAction, type PaymentProcessResponse } from '@dawatrace/shared/dispensing/index.js';
 
 import { usePosWorkflow } from './usePosWorkflow.js';
 
@@ -60,6 +60,53 @@ describe('returning from a dispensing episode', () => {
     expect(current.state.selected).toBeNull();
     expect(current.state.gate.canTakePayment).toBe(false);
     expect(current.state.gate.canConfirmCollection).toBe(false);
+  });
+
+  it('resumes a missing collection with its original key, payload, and operator', async () => {
+    let entries: readonly OfflineAction[] = [];
+    const offline = {
+      read: async () => entries,
+      write: async (value: readonly OfflineAction[]) => { entries = value; },
+      clear: async () => { entries = []; },
+    };
+    function Harness({ operator }: { operator: string }) {
+      current = usePosWorkflow('/api/pos/dispensing', fetch, offline, 'till', operator);
+      return null;
+    }
+
+    const paid = { ...pendingEpisode, status: 'PAID', payment_state: 'PAID' } as DispensingEpisodeDTO;
+    const collected = { ...paid, collected_at: '2026-12-05T15:00:00Z' };
+    vi.spyOn(PosDispensingClient.prototype, 'getEpisode').mockResolvedValue(paid);
+    const post = vi.spyOn(PosDispensingClient.prototype, 'confirmCollection')
+      .mockRejectedValueOnce(new PosApiError('NETWORK_UNAVAILABLE', 'Network interrupted', 0))
+      .mockResolvedValue({ status: 'COLLECTED' } as CollectionConfirmResponse);
+
+    await act(async () => root.render(<Harness operator="pharmacist-1" />));
+    await act(async () => { await current.select('episode-1'); });
+    await act(async () => { await current.confirmCollection('Demo collector', '', 'SELF'); });
+    expect(entries[0]?.state).toBe('NEEDS_RECONCILIATION');
+    expect(current.state.gate.canConfirmCollection).toBe(false);
+    const original = post.mock.calls[0]?.[1];
+
+    await act(async () => {
+      await current.journal!.reconcile(entries[0]!.id, false);
+      await current.refresh();
+      root.render(<Harness operator="pharmacist-2" />);
+    });
+    expect(current.pendingAction?.idempotencyKey).toBe(original?.idempotency_key);
+    expect(current.canResumePending).toBe(false);
+    await act(async () => { await current.resumePending(); });
+    expect(post).toHaveBeenCalledTimes(1);
+
+    await act(async () => root.render(<Harness operator="pharmacist-1" />));
+    expect(current.canResumePending).toBe(true);
+    vi.mocked(PosDispensingClient.prototype.getEpisode).mockResolvedValue(collected);
+    await act(async () => { await current.resumePending(); });
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(post.mock.calls[1]?.[1]).toEqual(original);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.state).toBe('CONFIRMED');
+    expect(current.pendingAction).toBeUndefined();
   });
 
   it('does not switch episodes while an authoritative read is pending', async () => {

@@ -3,20 +3,30 @@ import { clinicalCommand, FINAL_CHECK_ITEMS, reservationQuantityValid } from '@d
 import type { DispensingEpisodeDTO } from '@dawatrace/shared/dispensing/index.js';
 
 export function ClinicalPreparation({ episode, apiFetch, onChanged }: {
-  episode: DispensingEpisodeDTO; apiFetch: typeof fetch; onChanged: () => void;
+  episode: DispensingEpisodeDTO; apiFetch: typeof fetch; onChanged: () => Promise<void>;
 }) {
   const [quantities, setQuantities] = useState<Record<string, string>>({});
   const [checks, setChecks] = useState<Record<string, boolean>>({});
   const [notes, setNotes] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
   const keys = useRef<Record<string, string>>({});
   const items = episode.authorized_items ?? [];
   const run = async (command: string, body: unknown) => {
-    setBusy(true); setError('');
-    try { await clinicalCommand(apiFetch, episode.id, command, body); onChanged(); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
-    finally { setBusy(false); }
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      await clinicalCommand(apiFetch, episode.id, command, body);
+      await onChanged();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
   };
   const reserve = (id: string, quantity: string) => {
     const keyId = `${episode.id}:${id}`;
@@ -55,6 +65,6 @@ export function ClinicalPreparation({ episode, apiFetch, onChanged }: {
       <button disabled={busy || !episode.clinical_details_visible || !FINAL_CHECK_ITEMS.every(([key]) => checks[key])}
         onClick={() => void run('check', { checklist: checks, notes })}>Record independent final check</button>
     </>}
-    <button disabled={busy} onClick={onChanged}>Refresh authoritative episode</button>
+    <button disabled={busy} onClick={() => void onChanged()}>Refresh authoritative episode</button>
   </section>;
 }

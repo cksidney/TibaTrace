@@ -44,3 +44,18 @@ it('keeps a fully allocated provider request out of the amount available for ano
   expect(container.textContent).not.toContain('Confirm payment');
   expect(button('Check provider status').disabled).toBe(false);
 });
+
+
+it('requires reconciliation after a checkout timeout response', async () => {
+  const j = await journal();
+  const path = '/api/pos/retail/transactions/sale-1/checkout/';
+  const fetcher = vi.fn<typeof fetch>(async (_url, init) => init?.method === 'POST'
+    ? new Response('{}', { status: 408 })
+    : new Response(JSON.stringify(snapshot)));
+  await act(async () => root.render(<CheckoutPayments apiFetch={fetcher} path={path}
+    sourceId="sale-1" deviceId="till-1" journal={j} onChanged={async () => {}} />));
+  await act(async () => button('Confirm payment').click());
+  expect(j.entries[0]?.state).toBe('NEEDS_RECONCILIATION');
+  expect(button('Confirm payment').disabled).toBe(true);
+  expect(button('Check original payment')).toBeTruthy();
+});

@@ -81,6 +81,7 @@ class FeedLineSerializer(serializers.Serializer):
     product_reference = serializers.CharField(max_length=160)
     quantity = serializers.DecimalField(max_digits=15, decimal_places=3, min_value=Decimal("0.001"))
     directions = serializers.CharField(max_length=2000)
+    route = serializers.CharField(max_length=80, required=False, allow_blank=True)
 
 
 class FeedPrescriptionSerializer(serializers.Serializer):
@@ -260,7 +261,15 @@ class PosPrescriptionIntakeViewSet(RequireAlignedPosClientMixin, viewsets.ViewSe
             "patient": mapped("patient_map", data["patient_reference"]), "practitioner": mapped("prescriber_map", data["prescriber_reference"]),
             "prescription_number": f"RX-{provider[:3]}-{hashlib.sha256((str(tenant.pk) + source_reference).encode()).hexdigest()[:16].upper()}",
             "prescription_date": data["prescription_date"], "prescription_type": data["prescription_type"], "original_available": True,
-            "items": [{"sku": mapped("product_map", row["product_reference"]), "quantity": row["quantity"], "directions": row["directions"]} for row in data["items"]],
+            "items": [
+                {
+                    "sku": mapped("product_map", row["product_reference"]),
+                    "quantity": row["quantity"],
+                    "directions": row["directions"],
+                    **({"route": row["route"]} if row.get("route") else {}),
+                }
+                for row in data["items"]
+            ],
             "attachments": submitted.validated_data["attachments"], "notes": ""}
         checked = RxIntakeSerializer(data=command)
         checked.is_valid(raise_exception=True)

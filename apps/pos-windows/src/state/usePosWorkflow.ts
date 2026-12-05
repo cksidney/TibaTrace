@@ -7,10 +7,12 @@ import {
 } from '@dawatrace/shared/dispensing/index.js';
 import type {
   ActionOutcome,
+  CollectionConfirmRequest,
   CounsellingRecordRequest,
   DispensingEpisodeDTO,
   GateState,
   OfflineStore,
+  PaymentProcessRequest,
 } from '@dawatrace/shared/dispensing/index.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -35,6 +37,7 @@ export function usePosWorkflow(
   fetcher: typeof fetch = fetch,
   offlineStore?: OfflineStore,
   deviceId = '',
+  operatorId = '',
 ) {
   const client = useMemo(
     () => new PosDispensingClient(baseUrl, '', 15000, { fetcher }),
@@ -65,12 +68,16 @@ export function usePosWorkflow(
     if (!journal) return;
     void journal
       .initialise()
-      .then(() => setJournalReady(true))
+      .then(() => {
+        setJournalReady(true);
+        const current = workflow.current;
+        setJournalBlocked(current ? !journal.canProceed(current.id) : false);
+      })
       .catch((error: unknown) => {
         setNotice(describe(error));
         setJournalReady(false);
       });
-  }, [journal]);
+  }, [journal, workflow]);
 
   const sync = useCallback(() => {
     setSelected(workflow.current);
@@ -146,8 +153,8 @@ export function usePosWorkflow(
       setBusy(true);
       try {
         const outcome = await action();
+        if (outcome.kind !== 'unknown') attemptId.current = crypto.randomUUID();
         if (outcome.kind === 'ok') {
-          attemptId.current = crypto.randomUUID();
           setNotice(null);
         } else {
           setNotice({ kind: outcome.kind === 'unknown' ? 'unknown' : 'blocked', message: outcome.message });
@@ -222,14 +229,14 @@ export function usePosWorkflow(
                 type: 'COLLECTION',
                 episodeId: episode.id,
                 idempotencyKey,
-                payload: request,
+                payload: { ...request, operator_id: operatorId },
               },
               () => workflow.confirmCollection(request),
             )
           : workflow.confirmCollection(request),
       );
     },
-    [workflow, run, journal],
+    [workflow, run, journal, operatorId],
   );
 
   const recordCounselling = useCallback(
@@ -257,8 +264,29 @@ export function usePosWorkflow(
         }
       : gate;
 
+  // Checkout payment commands have their own resume control in CheckoutPayments.
+  const pendingAction = selected ? journal?.entries.find(entry =>
+    entry.episodeId === selected.id && entry.state === 'PENDING' &&
+    !entry.payload['checkout_path'] && (entry.type === 'PAYMENT' || entry.type === 'COLLECTION'),
+  ) : undefined;
+  const pendingOwner = pendingAction?.payload['operator_id'];
+  const canResumePending = Boolean(pendingAction && !busy &&
+    (!pendingOwner || pendingOwner === operatorId) &&
+    (pendingAction.type === 'PAYMENT' ? effectiveGate.canTakePayment : effectiveGate.canConfirmCollection));
+
+  const resumePending = async () => {
+    if (!journal || !pendingAction || !canResumePending) return null;
+    const { operator_id: _operator, ...request } = pendingAction.payload;
+    return run(() => journal.run(pendingAction, () => pendingAction.type === 'PAYMENT'
+      ? workflow.takePayment(request as unknown as PaymentProcessRequest)
+      : workflow.confirmCollection(request as unknown as CollectionConfirmRequest)));
+  };
+
   return {
     client,
+    pendingAction,
+    canResumePending,
+    resumePending,
     state: { queue, selected, gate: effectiveGate, busy, notice } satisfies PosState,
     refreshQueue,
     select,

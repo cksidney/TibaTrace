@@ -18,11 +18,12 @@ interface ReconciliationResult { readonly applied: boolean; readonly authoritati
 
 const androidVersion = createAndroidPosRuntime().version;
 
-export function SyncCentreScreen({ apiFetch, deviceId, journal, onOpenPrint }: {
+export function SyncCentreScreen({ apiFetch, deviceId, journal, onOpenPrint, onReconciled }: {
   readonly apiFetch: typeof fetch;
   readonly deviceId: string;
   readonly journal: DurableActionJournal | null;
   readonly onOpenPrint: () => void;
+  readonly onReconciled?: () => Promise<void>;
 }) {
   const [entries, setEntries] = useState<readonly OfflineAction[]>(journal?.entries ?? []);
   const [runtime, setRuntime] = useState<RuntimeStatus | null>(null);
@@ -90,6 +91,7 @@ export function SyncCentreScreen({ apiFetch, deviceId, journal, onOpenPrint }: {
       setEntries(journal.entries);
       setNotice(result.applied ? `Server confirmed the original action (${result.authoritative_reference}).` : 'Server found no original action. The journal keeps it pending; only its original workflow may submit it again.');
       setEntryToReconcile(null);
+      await onReconciled?.();
     } catch (cause) {
       setError(describe(cause));
     } finally { setBusy(false); }

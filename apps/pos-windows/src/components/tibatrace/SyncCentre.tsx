@@ -33,11 +33,12 @@ function localClientVersion(): string {
   return window.tibatrace?.version ?? '0.0.0';
 }
 
-export function SyncCentre({ apiFetch, deviceId, journal, onOpenPrint, initialSnapshot, autoRefresh = true }: {
+export function SyncCentre({ apiFetch, deviceId, journal, onOpenPrint, onReconciled, initialSnapshot, autoRefresh = true }: {
   readonly apiFetch: typeof fetch;
   readonly deviceId: string;
   readonly journal: DurableActionJournal | null;
   readonly onOpenPrint: () => void;
+  readonly onReconciled?: (() => Promise<void>) | undefined;
   /** Used only by deterministic visual scenarios; production always refreshes. */
   readonly initialSnapshot?: SyncCentreVisualSnapshot;
   readonly autoRefresh?: boolean;
@@ -126,6 +127,7 @@ export function SyncCentre({ apiFetch, deviceId, journal, onOpenPrint, initialSn
         setEntries(journal.entries);
         setNotice(applied ? 'The original checkout command is recorded. Refresh the sale to see settlement status.' : 'No original command was found. Return to the sale and retry the saved command with its original key.');
         setEntryToReconcile(null);
+        await onReconciled?.();
         return;
       }
       const response = await request(`/api/pos/dispensing/episodes/${entryToReconcile.episodeId}/reconcile-action/`, {
@@ -140,6 +142,7 @@ export function SyncCentre({ apiFetch, deviceId, journal, onOpenPrint, initialSn
         ? `Server confirmed the original action (${result.authoritative_reference}).`
         : 'Server found no original action. The journal keeps it pending; only its original workflow may submit it again.');
       setEntryToReconcile(null);
+      await onReconciled?.();
     } catch (cause) {
       setError(describe(cause));
     } finally {

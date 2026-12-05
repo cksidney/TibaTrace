@@ -22,7 +22,7 @@ function button(label: string) {
   return result;
 }
 function field(label: string) {
-  const result = [...container.querySelectorAll('label')].find(item => item.firstChild?.textContent === label)?.querySelector('input,select,textarea');
+  const result = [...container.querySelectorAll('label')].find(item => item.textContent?.trim() === label || item.firstChild?.textContent === label)?.querySelector('input,select,textarea');
   if (!result) throw Error(`Missing field ${label}`);
   return result as HTMLInputElement;
 }
@@ -48,7 +48,7 @@ async function prepare() {
   act(() => {
     change('Original RX reference', 'PAPER-001'); change('Patient', 'patient-1'); change('Prescriber', 'doctor-1');
     change('Prescription date', '2026-10-18'); change('Prescription type', 'ACUTE');
-    change('Prescribed medicine / pack', 'sku-1'); change('Authorised quantity', '2'); change('Directions as prescribed', 'One tablet twice daily');
+    change('Prescribed medicine / pack', 'sku-1'); change('Authorised quantity', '2'); change('Route as prescribed', 'Oral'); change('Directions as prescribed', 'One tablet twice daily');
     (container.querySelector('input[type="checkbox"]') as HTMLInputElement).click();
   });
 }
@@ -64,7 +64,7 @@ it('receives typed source details and preserves all clinical review gates', asyn
   await mount(api); await prepare(); await submit();
   const write = api.mock.calls.find(([input, init]) => input === base && init?.method === 'POST');
   const command = JSON.parse(String(write?.[1]?.body));
-  expect(command).toMatchObject({ device_id: 'device-1', patient: 'patient-1', practitioner: 'doctor-1', prescription_number: 'PAPER-001', original_available: true, items: [{ sku: 'sku-1', quantity: '2', directions: 'One tablet twice daily' }] });
+  expect(command).toMatchObject({ device_id: 'device-1', patient: 'patient-1', practitioner: 'doctor-1', prescription_number: 'PAPER-001', original_available: true, items: [{ sku: 'sku-1', quantity: '2', route: 'Oral', directions: 'One tablet twice daily' }] });
   expect(command.idempotency_key).toBeTruthy();
   expect(container.textContent).toContain('It has not been approved for dispensing');
   expect(button('Pharmacist: verify prescription').disabled).toBe(true);
@@ -169,4 +169,33 @@ it('previews a PDF with an explicit PDF MIME and rejects active HTML disguised b
   act(() => input.dispatchEvent(new Event('change', { bubbles: true })));
   expect(container.textContent).toContain('Choose JPEG, PNG or PDF source files');
   expect(container.textContent).not.toContain('Preview fake.pdf');
+});
+
+it('requires a route on every transcribed medicine before sending the prescription', async () => {
+  const api = fetcher(async () => response(rx, 201));
+  await mount(api);
+  await prepare();
+  act(() => change('Route as prescribed', '   '));
+  expect(button('Receive for review').disabled).toBe(true);
+  await submit();
+  expect(api.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+});
+
+it('requires a separate pharmacist attestation when the server requests a paper signature check', async () => {
+  const paper = { ...rx, may_confirm_paper_signature: true };
+  const api = fetcher(async path => path === base
+    ? response(paper, 201)
+    : response({ ...paper, legal_state: 'PASSED' }));
+  await mount(api);
+  await prepare();
+  await submit();
+  expect(button('Run legal validation').disabled).toBe(true);
+  const signature = field('I inspected the original and confirmed the prescriber’s signature.');
+  act(() => signature.click());
+  await act(async () => button('Run legal validation').click());
+  const validation = api.mock.calls.find(([path]) => String(path).endsWith('/progress/'));
+  expect(JSON.parse(String(validation?.[1]?.body))).toMatchObject({
+    operation: 'validate', confirm_paper_signature: true,
+  });
+  expect(container.textContent).toContain('Legal: PASSED');
 });

@@ -11,15 +11,16 @@ must have that branch assigned and the appropriate prescription capabilities.
 2. Select an existing confirmed patient and prescriber. Search records when
    needed; patient and practitioner registration remains in HQ.
 3. Enter the original RX reference, date and actual prescription type.
-4. Select each exact governed medicine/pack, authorised quantity and original
-   directions. Quantities support three decimal places, matching RX records.
+4. Select each exact governed medicine and selling pack. Enter the authorised
+   quantity, route and directions from the original. Quantities support three decimal places, matching RX records.
 5. Upload a scan, photo or PDF, preview the selected source, or use **Take prescription photo**. A document
    scanner can save a JPEG/PNG/PDF for upload. Direct scanner-driver acquisition
    and OCR transcription are not included. Alternatively, confirm the genuine
    physical original is available for pharmacist review.
-6. Select **Receive for review**. Open the received record to inspect its source
-   documents, run legal validation, start clinical screening, record the review
-   outcome and obtain pharmacist verification under the existing clinical rules.
+6. Select **Receive for review**. Inspect the source. For an eligible physical
+   original, the pharmacist confirms the prescriber’s signature on the review
+   screen. Run legal validation, record the clinical review outcome and complete
+   pharmacist verification.
 7. After verification, select an active dispensing store and an approved priced
    order prepared in HQ. The order must have approved prescribed products in
    matching units, positive priced lines and quantities within remaining RX
@@ -128,10 +129,14 @@ The returned normalized object is:
   "items": [{
     "product_reference": "source-product-reference",
     "quantity": "2.000",
+    "route": "Oral",
     "directions": "Original prescribed directions"
   }]
 }
 ```
+
+Use the administration route supplied by the source. A missing or ambiguous
+route remains subject to legal review.
 
 The returned reference must match the requested reference. Explicit tenant maps
 resolve source identities and products; foreign-tenant, inactive or missing
