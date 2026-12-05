@@ -5,3 +5,5 @@ Android POS 1.1.3 (build 10) adds prescription intake, an inbox and legal and cl
 The POS preserves the original payment or collection request and its key when the outcome is uncertain. Reconcile it through Sync Centre before retrying. A definite refusal allows a corrected submission. The sign-in form keeps the verification code accessible beside the account credentials.
 
 The server release uses the existing database schema. DHA and EMR feeds, payment-provider integrations and malware scan settings follow the tenant's existing configuration.
+
+The HQ sidebar opens when the mouse enters the left edge and closes when the pointer leaves. Keyboard and touch users can open it from the header.

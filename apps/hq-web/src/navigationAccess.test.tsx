@@ -71,6 +71,35 @@ describe('HQ navigation boundary', () => {
     expect(sidebarLinks()).toEqual(['#overview', '#inventory', '#reports', '#access']);
   });
 
+  it('opens the hover drawer only for a mouse and closes when the pointer leaves', async () => {
+    await render();
+    const sidebar = container.querySelector<HTMLElement>('#hq-sidebar')!;
+    const edge = container.querySelector<HTMLElement>('.sidebar-hover-edge')!;
+    const trigger = container.querySelector<HTMLButtonElement>('[aria-controls="hq-sidebar"]')!;
+    const pointer = (type: string, pointerType: string, relatedTarget?: EventTarget) =>
+      Object.assign(new MouseEvent(type, { bubbles: true, relatedTarget: relatedTarget ?? null }), { pointerType });
+    expect(sidebar.hasAttribute('inert')).toBe(true);
+    act(() => edge.dispatchEvent(pointer('pointerover', 'touch')));
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    act(() => edge.dispatchEvent(pointer('pointerover', 'mouse')));
+    expect(sidebar.hasAttribute('inert')).toBe(false);
+    act(() => edge.dispatchEvent(pointer('pointerout', 'mouse', trigger)));
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(sidebar.hasAttribute('inert')).toBe(true);
+  });
+
+  it('focuses the opened drawer and restores the trigger on Escape', async () => {
+    await render();
+    const trigger = container.querySelector<HTMLButtonElement>('[aria-controls="hq-sidebar"]')!;
+    act(() => { trigger.focus(); trigger.click(); });
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Close navigation');
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+    expect(document.activeElement).toBe(trigger);
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(container.querySelector('#hq-sidebar')?.hasAttribute('inert')).toBe(true);
+  });
+
   it('filters command search and account links by the same grants', async () => {
     await render();
     act(() => container.querySelector<HTMLButtonElement>('.search-trigger')!.click());

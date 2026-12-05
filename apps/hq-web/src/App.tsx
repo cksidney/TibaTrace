@@ -8,7 +8,7 @@ import { formatStockQuantity } from './stockQuantity.js';
 import { downloadInventoryCountTemplate, downloadStocktakeReport, loadStocktakeAccess } from './api.js';
 import { decideStockTransfer } from './api.js';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { FormEvent, ReactNode } from 'react';
+import type { FormEvent, ReactNode, Ref } from 'react';
 
 import {
   matchInventoryItemByBarcode,
@@ -561,7 +561,27 @@ export function Dashboard({
   const [workspaceData, setWorkspaceData] = useState<HQWorkspaceData | null>(null);
   const [workspaceTenantId, setWorkspaceTenantId] = useState(selectedTenantId);
   const [workspaceFailed, setWorkspaceFailed] = useState(false);
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [navOpened, setNavOpened] = useState(false);
+  const [navHovered, setNavHovered] = useState(false);
+  const [navFocused, setNavFocused] = useState(false);
+  const navOpen = navOpened || navHovered || navFocused;
+  const navTriggerRef = useRef<HTMLButtonElement>(null);
+  const sidebarRef = useRef<HTMLElement>(null);
+  const navCloseRef = useRef<HTMLButtonElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
+
+  const closeNavigation = useCallback((destination: 'trigger' | 'main' = 'trigger') => {
+    if (sidebarRef.current?.contains(document.activeElement)) {
+      (destination === 'main' ? mainRef : navTriggerRef).current?.focus({ preventScroll: true });
+    }
+    setNavOpened(false);
+    setNavHovered(false);
+    setNavFocused(false);
+  }, []);
+
+  useEffect(() => {
+    if (navOpened) navCloseRef.current?.focus({ preventScroll: true });
+  }, [navOpened]);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const userMenuAnchorRef = useRef<HTMLDivElement>(null);
@@ -650,14 +670,14 @@ export function Dashboard({
       }
       if (event.key === 'Escape') {
         setCommandOpen(false);
-        setMobileNavOpen(false);
+        closeNavigation();
         setNotificationsOpen(false);
         setUserMenuOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [closeNavigation]);
 
   useEffect(() => {
     if (!userMenuOpen) return;
@@ -692,7 +712,7 @@ export function Dashboard({
     : viewMeta[activeView];
 
   const closeTransientUi = () => {
-    setMobileNavOpen(false);
+    closeNavigation('main');
     setNotificationsOpen(false);
     setUserMenuOpen(false);
   };
@@ -701,12 +721,25 @@ export function Dashboard({
     <IngestionWorkspaceProvider tenantId={overview.tenant_id} tenants={tenantOptions} onSelectTenant={onSelectTenant}>
     <div className="app-shell">
       <a className="skip-link" href="#main-content">Skip to main content</a>
-      {mobileNavOpen ? <button className="nav-scrim" aria-label="Close navigation" onClick={() => setMobileNavOpen(false)} type="button" /> : null}
-      <Sidebar activeView={activeView} mobileOpen={mobileNavOpen} onNavigate={closeTransientUi} overview={overview} />
+      {navOpened ? <div className="nav-scrim" onClick={() => closeNavigation()} aria-hidden="true" /> : null}
+      <div className="sidebar-dock"
+        onPointerLeave={() => setNavHovered(false)}
+        onFocus={(event) => { if (sidebarRef.current?.contains(event.target)) setNavFocused(true); }}
+        onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setNavFocused(false); }}>
+        <div className="sidebar-hover-edge" aria-hidden="true"
+          onPointerEnter={(event) => {
+            if (event.pointerType === 'mouse' && !commandOpen && !document.querySelector('[role="dialog"][aria-modal="true"]')) {
+              setNavHovered(true);
+            }
+          }} />
+        <Sidebar activeView={activeView} open={navOpen} sidebarRef={sidebarRef} closeRef={navCloseRef}
+          onClose={() => closeNavigation()} onNavigate={closeTransientUi} overview={overview} />
+      </div>
 
       <div className="workspace">
         <header className={`topbar${isPlatformAdmin ? ' topbar-platform' : ''}`}>
-          <button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setMobileNavOpen(true)} type="button">
+          <button className="icon-button navigation-trigger" aria-label="Open navigation"
+            aria-expanded={navOpen} aria-controls="hq-sidebar" ref={navTriggerRef} onClick={() => setNavOpened(true)} type="button">
             <Icon name="menu" />
           </button>
           <div className="workspace-identity">
@@ -797,7 +830,7 @@ export function Dashboard({
           </div>
         </header>
 
-        <main id="main-content">
+        <main id="main-content" ref={mainRef} tabIndex={-1}>
           {!['overview', 'executive', 'pricing', 'catalogue', 'inventory', 'cash', 'insurance', 'clinical', 'regulatory'].includes(activeView) ? <section className="page-intro">
             <div>
               <p className="eyebrow">{meta.eyebrow}</p>
@@ -907,20 +940,26 @@ function SystemHealthIndicator() {
 
 function Sidebar({
   activeView,
-  mobileOpen,
+  open,
+  sidebarRef,
+  closeRef,
+  onClose,
   onNavigate,
   overview,
 }: {
   readonly activeView: WorkspaceView;
-  readonly mobileOpen: boolean;
+  readonly open: boolean;
+  readonly sidebarRef: Ref<HTMLElement>;
+  readonly closeRef: Ref<HTMLButtonElement>;
+  readonly onClose: () => void;
   readonly onNavigate: () => void;
   readonly overview: HQOverview;
 }) {
   return (
-    <aside className={mobileOpen ? 'sidebar sidebar-open' : 'sidebar'}>
+    <aside id="hq-sidebar" ref={sidebarRef} inert={!open} aria-hidden={!open} className={open ? 'sidebar sidebar-open' : 'sidebar'}>
       <div className="sidebar-head">
         <Brand />
-        <button className="icon-button sidebar-close" aria-label="Close navigation" onClick={onNavigate} type="button">
+        <button className="icon-button sidebar-close" aria-label="Close navigation" ref={closeRef} onClick={onClose} type="button">
           <Icon name="close" />
         </button>
       </div>
@@ -949,6 +988,7 @@ function Sidebar({
                   aria-current={activeView === item.key ? 'page' : undefined}
                   className={activeView === item.key ? 'nav-link nav-link-active' : 'nav-link'}
                   href={`#${item.key}`}
+                  onMouseDown={(event) => event.preventDefault()}
                   onClick={onNavigate}
                 >
                   <span><Icon name={item.icon} /></span>
