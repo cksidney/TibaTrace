@@ -197,6 +197,10 @@ def test_paid_final_check_makes_payment_reachable_and_cash_settlement_then_colle
     assert client(domain["witness"]).post(f"{path}check/", {"checklist": checklist}, format="json").status_code == 200
     episode.refresh_from_db()
     assert episode.status == "READY_FOR_PAYMENT"
+    quote = client(domain["cashier"]).get(path).json()
+    assert (quote["amount_due"], quote["amount_settled"], quote["amount_remaining"], quote["currency"]) == (
+        "150.00", "0.00", "150.00", "KES",
+    )
     payment = client(domain["cashier"]).post(f"{path}process-payment/", {
         "tender_type": "CASH", "paid_amount": "150.00", "idempotency_key": "canonical-cash",
         "device_id": domain["device_id"],

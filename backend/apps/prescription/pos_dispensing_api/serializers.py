@@ -7,6 +7,7 @@ from apps.prescription.models import (
     PosDeviceHealthRecord,
     PosShiftRecord,
 )
+from apps.prescription.pos_dispensing_services import PosPaymentOrchestrationService
 from apps.prescription.pos_permissions import can_read_clinical_details
 from apps.prescription.pos_printing_models import PosPrintJob
 
@@ -111,11 +112,8 @@ class PosDispensingEpisodeSerializer(serializers.ModelSerializer):
             )
         return payload
 
-    # Money owed and money taken come from the latest PaymentIntent, which is
-    # the authoritative ledger. It must remain visible after settlement too:
-    # querying only active intents made a confirmed payment look unpriced on
-    # the next native-client refresh. The episode's own paid_amount is a
-    # convenience mirror and must never be presented as the amount due.
+    # The intent supplies the ledger amounts once it exists. A checked episode
+    # awaiting its first payment quotes the same order total used by settlement.
     amount_due = serializers.SerializerMethodField()
     amount_settled = serializers.SerializerMethodField()
     amount_remaining = serializers.SerializerMethodField()
@@ -135,21 +133,34 @@ class PosDispensingEpisodeSerializer(serializers.ModelSerializer):
             episode._payment_intent = cached or False
         return cached or None
 
+    @staticmethod
+    def _payment_quote(episode):
+        if episode.status != "READY_FOR_PAYMENT" or episode.payment_state != "PENDING":
+            return None
+        amount = PosPaymentOrchestrationService.amount_due(episode=episode)
+        return amount if amount is not None and amount > 0 else None
+
     def get_amount_due(self, episode):
         intent = self._intent(episode)
-        return format_money(intent.amount_due) if intent else None
+        amount = intent.amount_due if intent else self._payment_quote(episode)
+        return format_money(amount) if amount is not None else None
 
     def get_amount_settled(self, episode):
         intent = self._intent(episode)
-        return format_money(intent.effective_settled) if intent else None
+        if intent:
+            return format_money(intent.effective_settled)
+        return format_money(0) if self._payment_quote(episode) is not None else None
 
     def get_amount_remaining(self, episode):
         intent = self._intent(episode)
-        return format_money(intent.amount_remaining) if intent else None
+        amount = intent.amount_remaining if intent else self._payment_quote(episode)
+        return format_money(amount) if amount is not None else None
 
     def get_currency(self, episode):
         intent = self._intent(episode)
-        return intent.currency if intent else None
+        if intent:
+            return intent.currency
+        return episode.sales_order.currency if self._payment_quote(episode) is not None else None
 
     # ── who is actually at the counter ───────────────────────────────────────
     #
