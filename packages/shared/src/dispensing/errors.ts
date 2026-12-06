@@ -63,7 +63,7 @@ export class PosApiError extends Error {
 
 /** Map an HTTP status and body onto a typed code. Never guesses success. */
 export function classifyError(status: number, body: unknown): PosApiError {
-  const detail = extractDetail(body);
+  const detail = extractDetail(body, status);
   const declared = extractCode(body);
   if (declared) {
     return new PosApiError(declared, detail || declared, status, body);
@@ -121,13 +121,36 @@ function extractCode(body: unknown): PosErrorCode | null {
   return null;
 }
 
-function extractDetail(body: unknown): string {
+function extractDetail(body: unknown, status: number): string {
   if (typeof body === 'string') return body;
   if (!body || typeof body !== 'object') return '';
   const record = body as Record<string, unknown>;
   for (const key of ['error', 'detail', 'message']) {
     const value = record[key];
-    if (typeof value === 'string') return value;
+    if (typeof value === 'string') {
+      return status === 400 && key === 'error' ? unpackValidationMessages(value) : value;
+    }
   }
   return '';
+}
+
+// Older dispensing responses put Django's stringified message list in "error".
+// Decode only complete lists of quoted strings and preserve ordinary error text.
+function unpackValidationMessages(message: string): string {
+  const wrapped = message.trim();
+  if (!wrapped.startsWith('[') || !wrapped.endsWith(']')) return message;
+
+  const content = wrapped.slice(1, -1);
+  const quotedString = /'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/g;
+  const escapes: Record<string, string> = { n: '\n', r: '\r', t: '\t' };
+  const messages: string[] = [];
+  let end = 0;
+  for (const match of content.matchAll(quotedString)) {
+    if (content.slice(end, match.index).trim() !== (messages.length ? ',' : '')) {
+      return message;
+    }
+    messages.push(match[0].slice(1, -1).replace(/\\([\\'"nrt])/g, (_, char: string) => escapes[char] ?? char));
+    end = match.index + match[0].length;
+  }
+  return messages.length && !content.slice(end).trim() ? messages.join(' ') : message;
 }
