@@ -2,69 +2,87 @@
 <p><img src="../brand/tibatrace-logo.jpeg" alt="TibaTrace logo" width="150"> &nbsp; <img src="../brand/esenai-group-logo.png" alt="Esenai Group logo" width="200"></p>
 
 **TibaTrace · Esenai Group Ltd**<br>
-Branding edition: 26 October 2026. Assessment dates, evidence scope and approval decisions below remain controlling.
+Document edition: 2 November 2026. Evidence dates and recorded approval decisions remain controlling.
 <!-- TIBATRACE DOCUMENT BRANDING END -->
 
-# TibaTrace Disaster Recovery Plan — Draft
+# TibaTrace Disaster Recovery Plan
 
-**Status:** Plan draft; RTO/RPO, contacts, and exercise evidence outstanding  
-**Plan owner:** Esenai service owner (to assign)  
-**Last reviewed:** 26 October 2026; production baseline rc71 in Hetzner Nuremberg, Germany. Owner reports a restore exercise, but its record has not been located or verified.
+**Prepared:** 2 November 2026<br>
+**Operator:** Esenai Group Ltd<br>
+**Accountable approval owner:** Sidney Chepkwony<br>
+**Privacy contact:** srobia@esenai.co.ke<br>
+**Evidence baseline:** server 1.0.0-rc75, source `39f3e0651fc21f1e9f017db6e9bbaaf3992640bf`, accepted 26 October 2026. This document review does not establish a fresh live inspection on 2 November.<br>
 
-## 1. Purpose and recovery objective
+**Status:** Procedure prepared for adoption; full production recovery acceptance remains outstanding.
 
-Restore TibaTrace safely after an event that makes the primary host, network, database, object volume, deployment credentials or release pipeline unavailable or untrustworthy. Protect patient safety and record integrity first. Do not restore traffic until security and business owners agree that the recovered service is safe.
+## Objective and authority
 
-**Approved RTO:** `[owner decision required]`  
-**Approved RPO:** `[owner decision required]`  
-Until approved, no guaranteed recovery time or data-loss window is promised.
+Restore safe tenant service after host loss, corruption, ransomware, key loss or
+serious deployment failure. Sidney Chepkwony is the proposed commander and accountable
+service owner. The privacy contact is srobia@esenai.co.ke; name the infrastructure
+operator, alternate commander, evidence custodian and clinical/tenant approver in
+the restricted exercise/change record before use. Establish tested alternate contact
+and key access routes outside the failed VPS.
 
-## 2. Recovery leadership
+The proposed objectives are **RPO 4 hours** and **RTO 8 hours**, subject to owner,
+clinical, capacity and legal approval and an actual exercise. They are not measured
+production performance or a customer guarantee. The synthetic 2.641-second restore
+does not validate them.
 
-| Responsibility | Named primary / alternate |
-|---|---|
-| Incident commander / executive decision | `[name, 24/7 contact]` |
-| Infrastructure and deployment | `[name, contact]` |
-| Database and backup custodian | `[name, contact]` |
-| Security and evidence | `[name, contact]` |
-| DPO/privacy notification | `[name, contact]` |
-| Clinical safety/pharmacy lead | `[name, contact]` |
-| Tenant communications | `[name, contact]` |
-| Hosting/provider support | `[provider account and support route]` |
+## Activation and continuity
 
-## 3. Activation criteria
+The commander declares recovery when normal repair cannot safely meet the agreed
+service objective or integrity is uncertain. Record declaration time, incident,
+affected tenants, last safe recovery point and clinical impact. The responsible
+pharmacist/tenant manager authorizes any paper-continuity process. Do not dispense
+against uncertain stock/patient information or take an unknown payment again as a
+new sale. Log continuity transactions for controlled later reconciliation.
 
-Activate for prolonged outage, lost or corrupted database, unavailable clinical-object volume, ransomware or host compromise, fire/flood/physical loss, failed release with unsafe data state, compromised signing/secrets systems, or a regional network/cloud failure that prevents safe service.
+## Recovery sequence
 
-The incident commander declares the plan, records time/severity, appoints a scribe, sets a secure communication channel and decides whether tenant workflows need to stop or use an approved paper-continuity procedure.
-
-## 4. Recovery strategy
-
-1. **Stabilize and assess:** isolate suspected compromised resources; determine which data and hosts remain trustworthy.
-2. **Provision clean capacity:** use a hardened replacement host/network and approved DNS/TLS procedure. Restrict access to recovery operators.
-3. **Recover data:** follow the Backup and Recovery Policy, restoring the latest verified consistent PostgreSQL and clinical-object set. Verify tenant ownership, hashes and critical workflow ledgers.
-4. **Recover service:** deploy exact trusted backend/HQ digests and compatible migrations. Configure PostgreSQL TLS, Redis isolation, HTTPS, monitoring, backups and malware scanning.
-5. **Validate:** test health, sign-in, tenant access boundaries, clinical/retail workflow integrity, document access, reports, audit events, job queue, restore-time data gaps and payment/stock reconciliation.
-6. **Return to service:** owner, security, database and clinical lead sign off. Communicate current limitations and recovery point to tenants.
-7. **Follow up:** reconcile queued and offline work; assess breach notification; preserve old infrastructure for forensics; complete lessons learned and corrective actions.
-
-## 5. Scenario runbooks
-
-| Scenario | Immediate action | Recovery route |
+| Order | Action | Evidence required before moving on |
 |---|---|---|
-| Host compromise/ransomware | Disconnect/isolate host; revoke deploy and backup credentials; preserve forensic image | Rebuild clean host, rotate secrets safely, restore clean database/object copies, validate before DNS cutover |
-| PostgreSQL loss/corruption | Stop writes if needed; preserve logs and failed storage | Restore to isolated database/PITR point, validate records and migrations, then switch application |
-| Object-volume loss | Disable affected document workflows; do not recreate missing content as empty files | Restore matching attachment copy; verify stored hash/size and document-access audit consistency |
-| Bad software release | Route traffic to prior known-good compatible release; inspect migration reversibility | Roll back application digest; if data was altered, follow controlled point-in-time recovery and business reconciliation |
-| Secret or signing-key compromise | Disable affected credentials/integration; preserve evidence | Reissue keys and tokens, assess encrypted data readability, perform planned re-encryption where needed |
-| Extended regional/network outage | Invoke tenant continuity process and advise users not to assume queued payments/stock are settled | Restore network/service; reconcile delayed events using authoritative source evidence |
+| 1 | Preserve compromised source and isolate unsafe access | Incident authority, collection hashes and containment record |
+| 2 | Provision clean approved capacity and location | Provider/country acceptance, hardened access, storage and capacity checks |
+| 3 | Obtain release, coordinated backup and keys through separate custody | Trusted image digests, authenticated manifest and authorized key-access record |
+| 4 | Restore PostgreSQL, clinical objects and matching key versions | Schema compatibility, counts, object/identifier integrity and wrong-key rejection |
+| 5 | Start services with providers, schedulers and public ingress blocked | Recorded isolation and non-delivery evidence |
+| 6 | Validate clinical, authentication, tenant, inventory, payment and audit workflows | Synthetic controlled scenarios, ledger reconciliation and defect disposition |
+| 7 | Reapply holds, post-backup disposal decisions and session/device revocation | Rights/hold reconciliation and no reintroduction of expired access |
+| 8 | Approve traffic switch and controlled queue/provider recovery | Commander, privacy/security and affected clinical/service-owner signatures |
+| 9 | Monitor, reconcile continuity records and close exercise/incident | Actual RPO/RTO, final balances, communication and corrective actions |
 
-## 6. Dependencies and communications
+Never overwrite a production database with an older snapshot over accepted newer
+transactions without a reviewed reconciliation decision. Retain old key versions
+needed to read accepted data. Rollback to software without enforced MFA requires
+an authentication risk decision once enrollment/enforcement is active.
 
-Maintain current DNS/domain ownership, TLS renewal route, hosting support, image registry access, secret-manager access, database recovery credentials, backup keys, approved release digests, tenant escalation contacts, manual continuity forms and regulator contacts. Store a protected copy of this plan and contact tree outside the primary host.
+## Validation and exercise record
 
-Communications must distinguish known from unknown facts. The DPO/controller applies the breach-notification process and legal time limits; restoration and privacy response run in parallel.
+Use synthetic fixtures where possible and restricted real-backup handling only
+under explicit authorized scope. Capture backup/release identifiers, start and end
+times, storage country, object count/hash reconciliation, tenant boundaries, clinical
+and financial scenarios, key recovery and revoked access. Record provider isolation,
+RPO as the gap to the last safe recoverable point, and RTO from declared disruption
+to accepted safe service. Preserve actual results, defects, remediation and an
+independent witness. The [recovery report](29_RECOVERY_VERIFICATION_REPORT.md)
+records the evidence currently available and provides the full-exercise acceptance form.
 
-## 7. Exercises and maintenance
+## Communications and maintenance
 
-Exercise this plan annually and after material hosting/database changes. At minimum, perform a tabletop for host loss and a technical restore including clinical objects. Record measured RTO/RPO, data integrity, missed dependencies, decisions and corrective actions. No completed DR exercise was evidenced in the source material reviewed for this draft.
+Issue factual service updates through approved tenant contacts, with known impact,
+continuity advice and next update. Run privacy breach assessment in parallel where
+required. Exercise quarterly at component level and annually at full service level
+under the proposed cadence. Review after host/key/schema changes, incidents or a
+failed exercise. Store the approved plan and contact/key recovery routes in a
+separate protected location accessible during primary-host failure.
+
+## Adoption and evidence record
+
+This is a completed proposal for accountable review. It takes effect only when
+Sidney Chepkwony records adoption and the privacy, clinical and technical reviewers
+complete the applicable checks in the [policy adoption record](31_POLICY_ADOPTION_AND_APPROVAL_RECORD.md).
+The effective date is the recorded adoption date; review is annual and after a
+material incident, processing change or regulator instruction. Proposed targets
+are not representations of current service performance. Unverified controls stay
+open in the [submission checklist](27_DHA_ATTACHMENT_COMPLETION_CHECKLIST.md).

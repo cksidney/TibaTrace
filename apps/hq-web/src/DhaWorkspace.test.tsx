@@ -26,6 +26,7 @@ it('shows concrete readiness blockers and keeps activation disabled without cred
 });
 
 it('opens sandbox evidence and shows a scanned pack returned by DHA', async () => {
+  let catalogueData: Record<string, unknown> = { catalog: [{ brandName: 'Sandbox pack', scanCode: '00012345678905' }] };
   const fetcher = vi.fn(async (url: string, options: RequestInit) => {
     let data: unknown = [];
     if (url.endsWith('/connections/')) data = [{ id: 'connection-one', branch: 'branch-one', branch_name: 'UAT pharmacy',
@@ -40,7 +41,7 @@ it('opens sandbox evidence and shows a scanned pack returned by DHA', async () =
     };
     if (url.endsWith('/product-catalogue/')) {
       expect(JSON.parse(String(options.body))).toMatchObject({ kind: 'catalog', filters: { scan_code: '00012345678905', page: 1 } });
-      data = { state: 'CONFIRMED', response: { Data: { items: [{ brandName: 'Sandbox pack', scanCode: '00012345678905' }] } } };
+      data = { state: 'CONFIRMED', response: { IsSuccess: true, Data: catalogueData } };
     }
     return new Response(JSON.stringify(data), { status: 200 });
   });
@@ -59,5 +60,17 @@ it('opens sandbox evidence and shows a scanned pack returned by DHA', async () =
     field.dispatchEvent(new Event('input', { bubbles: true }));
   });
   await act(async () => { button('Look up')?.click(); });
-  expect(container.querySelector('[aria-label="DHA catalogue results"]')?.textContent).toContain('Sandbox pack');
+  const results = container.querySelector('[aria-label="DHA catalogue results"]');
+  expect(results?.querySelector('article dl')?.textContent).toContain('Sandbox pack');
+  expect(results?.querySelector('[role="status"]')?.textContent).toBe('1 result on this page');
+
+  catalogueData = { catalog: [] };
+  await act(async () => { button('Look up')?.click(); });
+  expect(container.querySelector('[aria-label="DHA catalogue results"] [role="status"]')?.textContent)
+    .toBe('No matching catalogue records on this page.');
+
+  catalogueData = { unexpected: [] };
+  await act(async () => { button('Look up')?.click(); });
+  expect(container.querySelector('[aria-label="DHA catalogue results"] [role="alert"]')?.textContent)
+    .toBe('DHA returned a catalogue format this screen could not read.');
 });

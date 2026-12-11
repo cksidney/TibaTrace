@@ -2,72 +2,85 @@
 <p><img src="../brand/tibatrace-logo.jpeg" alt="TibaTrace logo" width="150"> &nbsp; <img src="../brand/esenai-group-logo.png" alt="Esenai Group logo" width="200"></p>
 
 **TibaTrace · Esenai Group Ltd**<br>
-Branding edition: 26 October 2026. Assessment dates, evidence scope and approval decisions below remain controlling.
+Document edition: 2 November 2026. Evidence dates and recorded approval decisions remain controlling.
 <!-- TIBATRACE DOCUMENT BRANDING END -->
 
-# TibaTrace Access Control Policy — Draft
+# TibaTrace Access Control Policy
 
-**Status:** Draft for service-owner/controller approval  
-**Applies to:** HQ, Windows/Android POS, APIs, database/admin access, backups, CI/CD and provider credentials
+**Prepared:** 2 November 2026<br>
+**Operator:** Esenai Group Ltd<br>
+**Accountable approval owner:** Sidney Chepkwony<br>
+**Privacy contact:** srobia@esenai.co.ke<br>
+**Evidence baseline:** server 1.0.0-rc75, source `39f3e0651fc21f1e9f017db6e9bbaaf3992640bf`, accepted 26 October 2026. This document review does not establish a fresh live inspection on 2 November.<br>
 
-**Production evidence note, 26 October 2026:** the rc71 review did not find in-application privileged MFA. MFA enrollment/recovery/revocation and recurring access/device reviews remain closure items; this draft is not evidence that they are active.
+**Status:** Prepared for adoption; production MFA enforcement and recurring review acceptance remain open.
 
-## 1. Principles
+## Scope and ownership
 
-- Every human has a unique account; every service has a named service identity.
-- Access is deny-by-default, least privilege, time-bounded where practical, and limited to the authorized tenant, branch, device and purpose.
-- UI visibility is only navigation. The API and data layer make the authorization decision.
-- Platform-owner authority is explicit and separate from tenant roles. Wildcard tenant capability does not create platform-owner status.
-- Separate request, approval, execution and reconciliation duties for sensitive clinical, financial, inventory, access and release actions.
-- Access and privilege changes are auditable; high-risk permissions are reviewed routinely.
+Apply to HQ, API/FHIR, native POS, administrators, support, devices, jobs and future
+provider identities. Sidney Chepkwony approves platform privilege and appoints
+custodians. Tenant managers approve named staff access within their tenant/branch;
+pharmacist roles require verified professional authority where applicable. The
+privacy contact reviews sensitive access and exceptions. Capability definitions and
+server checks govern actual permissions; a menu or policy table grants no capability.
 
-## 2. Access lifecycle
+## Role boundaries
 
-### Joiner
-
-1. Manager verifies identity, employment/contract, role and tenant/branch need.
-2. Create named account, assign minimum role/capabilities and required training.
-3. Issue temporary credentials through a secure channel; require password replacement at first sign-in where supported.
-4. For POS, register device and operator identity using approved activation and challenge procedures.
-5. Record requester, approver, grant, scope and date.
-
-### Mover
-
-Reassess and remove old permissions before granting new role scope. Record approval and retain required history. Do not copy another employee's role blindly.
-
-### Leaver or suspension
-
-Disable account and sessions promptly; revoke POS device/session and service credentials; remove group/role assignments; recover devices; transfer records under manager approval; preserve records subject to retention/legal hold. Record completion and verification.
-
-## 3. Role separation
-
-| Role | Normal scope | Prohibited by default |
+| Role | Permitted purpose | Separation requirement |
 |---|---|---|
-| Cashier | Register, retail basket/payment, shift and receipt tasks for assigned branch | Patient identity reveal, pharmacist decisions, clinical override, tenant/platform access administration |
-| Pharmacist | Prescription review, clinical checks, authorized dispensing/counselling | Platform-wide administration, unrelated tenant access, self-approval where independent reviewer is required |
-| Inventory/receiving | Catalogue/stock receiving, batch, transfer and stocktake tasks | Clinical authorization, payment settlement, platform-owner operations |
-| Tenant manager/admin | Own tenant users, branch/workflow configuration and authorized reports | Other tenant records or platform-owner-only functions |
-| Platform owner | Global operations specifically assigned to the platform-owner identity | Routine tenant clinical access without documented support/operational need |
-| Service identity | Narrow, non-interactive API/job capability | Interactive login, wildcard authority, unscoped tenant reads |
+| Cashier | Assigned register, retail checkout, shift and receipt work | No pharmacist approval or clinical override; supervisor checks for governed refunds/voids |
+| Pharmacist | Authorized clinical screening, verification and dispensing | Required professional authority, clinical rationale and independent checks where configured |
+| Inventory operator | Receipt, batch, movement and count work in assigned location | Approver reviews adjustments, quarantine release and material variance where required |
+| Tenant administrator | Own organization users, branches, devices and settings | Cannot grant platform authority or access another tenant |
+| Platform owner | Explicitly assigned platform operations | No routine tenant clinical browsing; document authorized support purpose and scope |
+| Service identity | Specific scheduled/integration task | Tenant/purpose scope, expiry, noninteractive secret custody and least privilege |
 
-The capability catalogue and workflow-level RBAC matrices are authoritative for exact grants. This table is an illustrative baseline, not an automatic grant list.
+## Joiners movers and leavers
 
-## 4. Privileged access
+Before access, record identity, employment/contract purpose, tenant/branch, required
+role, approving manager, training and confidentiality acknowledgement. Verify
+professional authority separately from account creation. Issue individual accounts
+through the protected onboarding route; use the secure account-password replacement
+flow when required. Register POS devices only to an approved tenant, branch and register.
 
-- Limit platform owners, production shell/SSH, database superusers, backup key holders, CI signing and secret-manager administrators to named individuals.
-- Require MFA on privileged accounts where supported and separate privileged/admin identities from routine accounts.
-- Use approved break-glass access only for emergency, record reason and scope, notify the owner, and review immediately afterward.
-- Review platform owners, tenant managers, sensitive patient-data roles, database and backup access at least quarterly and at each tenant exit.
-- No shared root or personal account credentials. Secrets must not be pasted into repository, chat, or support tickets.
+For role changes, remove obsolete access, reassess conflicts and revoke/reissue
+sessions where needed. Disable leavers at the approved effective termination time;
+revoke devices/tokens and recover local exports. Immediately contain verified lost
+devices or suspected compromise. Record completion and reviewer.
 
-## 5. Authentication and session controls
+## Authentication and recovery
 
-Use the configured HQ session/CSRF flow and native POS token/device flows. Protect passwords, PINs, tokens, session cookies and recovery channels. Revoke sessions after suspected compromise, role termination or device loss. Authentication rate limits and device/session checks must be maintained by the release process. No in-application privileged MFA was found in the reviewed rc71 production boundary; do not claim it is enabled until its enrollment, challenge, recovery and revocation paths are verified.
+Use the approved HQ session/CSRF or native token/device flow, unique credentials,
+rate limits, lock/logout and protected local storage. rc75 includes TOTP enrollment,
+recovery and session/token enforcement code. In the accepted deployment, enforcement
+was false, keyring unconfigured and no live user enrolled. Activation requires
+approved custodians, supervised enrollment, two-operator lost-device recovery,
+signed compatible native clients and dated positive/negative/replay/session tests.
+Never claim live MFA solely because the code is deployed.
 
-## 6. Monitoring and violations
+Do not send credentials, seeds, recovery codes or tokens through documents/support
+mail. Recovery must verify identity and tenant, invalidate the old recovery path,
+revoke affected sessions and preserve attributable evidence. Emergency access is
+time-limited and purpose-bound, approved by the accountable owner and reviewed
+immediately after use; it must not bypass immutable clinical/financial history.
 
-Review failed sign-in spikes, cross-tenant denials, sensitive identity reveal, privilege changes, unusual exports, device activation/revocation and privileged platform actions. Investigate access outside assigned scope under the Incident Response Plan. Violations may result in access suspension and formal incident response.
+## Review and evidence
 
-## 7. Exceptions and review
+Proposed cadence: monthly privileged-user and service-identity review, quarterly
+all-account/device review, and review on every leaver, incident or material role
+change. Check active owner, tenant/branch scope, professional authority, last need,
+MFA/session/device state, conflicts and expiry. Record removals and independent
+verification. Review sensitive reveals, exports and denied tenant requests daily
+with critical alerting after monitored operating routes are accepted. Keep review
+records under the approved retention policy. Contact-route, review and MFA evidence
+remain separately required before this policy can be represented as operational.
 
-Exceptions require documented purpose, tenant/data scope, expiry, compensating controls, accountable approver and audit event. Never approve an exception that violates applicable law or makes tenant boundaries optional. Review this policy annually and after material access-model changes.
+## Adoption and evidence record
+
+This is a completed proposal for accountable review. It takes effect only when
+Sidney Chepkwony records adoption and the privacy, clinical and technical reviewers
+complete the applicable checks in the [policy adoption record](31_POLICY_ADOPTION_AND_APPROVAL_RECORD.md).
+The effective date is the recorded adoption date; review is annual and after a
+material incident, processing change or regulator instruction. Proposed targets
+are not representations of current service performance. Unverified controls stay
+open in the [submission checklist](27_DHA_ATTACHMENT_COMPLETION_CHECKLIST.md).

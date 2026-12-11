@@ -2,19 +2,19 @@
 <p><img src="../brand/tibatrace-logo.jpeg" alt="TibaTrace logo" width="150"> &nbsp; <img src="../brand/esenai-group-logo.png" alt="Esenai Group logo" width="200"></p>
 
 **TibaTrace · Esenai Group Ltd**<br>
-Branding edition: 26 October 2026. Assessment dates, evidence scope and approval decisions below remain controlling.
+Document edition: 2 November 2026. Evidence dates and recorded approval decisions remain controlling.
 <!-- TIBATRACE DOCUMENT BRANDING END -->
 
 # TibaTrace solution classification — provisional for DHA confirmation
 
-**Updated:** 26 October 2026<br>
-**Production server baseline:** `1.0.0-rc71`, commit `2965194a29311314e8a5772adfeee5af8c14a8f2`<br>
+**Updated:** 2 November 2026<br>
+**Production server baseline:** `1.0.0-rc75`, source `39f3e0651fc21f1e9f017db6e9bbaaf3992640bf` (accepted 26 October 2026)<br>
 **Decision authority:** Kenya Digital Health Agency (DHA)<br>
 **Status:** Internal description only; no DHA category determination is attached. The system DPIA remains **NOT APPROVED**.
 
 ## Product description for category discussion
 
-TibaTrace is a multi-tenant pharmacy operations and clinical dispensing platform with HQ web, Windows/Android POS, patient and prescription workflows, stock and sales management, and integration scaffolding. It is designed for clinical and pharmacy use. The audited server release is rc71; installed native-client versions were not verified. DHA, HIE, RX and checkout activation paths were disabled in the reviewed production configuration.
+TibaTrace is a multi-tenant pharmacy operations and clinical dispensing platform with HQ web, Windows/Android POS, patient and prescription workflows, stock and sales management, and integration scaffolding. It is designed for clinical and pharmacy use. The last accepted server release is rc75; installed native-client versions were not verified. DHA, HIE, RX and checkout activation paths were disabled in the reviewed production configuration.
 
 ## Questions to resolve with DHA
 

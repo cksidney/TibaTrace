@@ -2,17 +2,20 @@
 <p><img src="../brand/tibatrace-logo.jpeg" alt="TibaTrace logo" width="150"> &nbsp; <img src="../brand/esenai-group-logo.png" alt="Esenai Group logo" width="200"></p>
 
 **TibaTrace · Esenai Group Ltd**<br>
-Branding edition: 26 October 2026. Assessment dates, evidence scope and approval decisions below remain controlling.
+Document edition: 2 November 2026. Evidence dates and recorded approval decisions remain controlling.
 <!-- TIBATRACE DOCUMENT BRANDING END -->
 
-# TibaTrace DHA certification test plan — unexecuted draft
+# TibaTrace DHA Certification Test Plan
 
-**Updated:** 26 October 2026<br>
-**Current production server baseline:** `1.0.0-rc71`, commit `2965194a29311314e8a5772adfeee5af8c14a8f2`<br>
+**Updated:** 2 November 2026<br>
+**Current production server baseline:** `1.0.0-rc75`, source `39f3e0651fc21f1e9f017db6e9bbaaf3992640bf` (accepted 26 October 2026)<br>
 **Test target:** To be set to the exact DHA-approved submission build and client versions before execution<br>
 **Status:** Plan only. No tests in this document are represented as executed or passed by DHA or an independent laboratory. The system DPIA remains **NOT APPROVED**.
 
-The previous scenario set was drafted against rc5, included unverified endpoints/test identities and cannot be used as current certification evidence. Obtain DHA's applicable criteria and system category first. Then map each criterion to a versioned test, environment, expected result, artifact and reviewer. The [DHA guide](https://certification.dha.go.ke/regulatory-guide) and current DHA instructions control the actual submission process.
+Map DHA's actual category and criteria to the exact submission build, versioned
+scenarios, expected results, artifacts and reviewer before execution. The [DHA
+guide](https://certification.dha.go.ke/regulatory-guide) and current application
+instructions govern the actual assessment.
 
 ## Test controls
 
@@ -43,5 +46,6 @@ The previous scenario set was drafted against rc5, included unverified endpoints
 
 For every DHA-confirmed criterion, preserve: criterion ID/source/version; applicability decision; exact system/client versions and configuration; preconditions and synthetic fixture IDs; steps; expected and actual results; pass/fail/blocked; sanitized logs/screenshots/test report; defect/remediation/retest references; tester and independent witness; date; and artifact hash/location. Obtain DHA acceptance where its process requires it.
 
-**Execution outcome:** Not run; no result can be inferred from this plan.<br>
-**Approvals:** Product owner, clinical safety lead, security/privacy reviewer and DHA test authority — pending.
+## Execution constraints
+
+This plan has not been run. Keep clean-scan cases blocked while scanning is deferred; keep national, HIE and provider cases blocked until authorized sandbox credentials and profiles are supplied. Internal engineering results do not establish DHA or laboratory acceptance.

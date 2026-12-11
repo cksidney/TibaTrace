@@ -2,13 +2,13 @@
 <p><img src="../brand/tibatrace-logo.jpeg" alt="TibaTrace logo" width="150"> &nbsp; <img src="../brand/esenai-group-logo.png" alt="Esenai Group logo" width="200"></p>
 
 **TibaTrace · Esenai Group Ltd**<br>
-Branding edition: 26 October 2026. Assessment dates, evidence scope and approval decisions below remain controlling.
+Document edition: 2 November 2026. Evidence dates and recorded approval decisions remain controlling.
 <!-- TIBATRACE DOCUMENT BRANDING END -->
 
 # Encryption Implementation Specification
 
 **Status:** As-built source specification with production evidence gaps<br>
-**Current production evidence:** rc74, `27469e1993d85606001787fb058052fe1cb6b4b6`, 26 October 2026; [deployment acceptance](../../releases/RC74_DEPLOYMENT_2026-10-26.md). The [25 October review](21_DPIA_CURRENT_REVIEW_2026-10-25.md) is the historical rc71 snapshot. See the [rollout guide](23_IDENTIFIER_KEY_REMEDIATION_AND_ROLLOUT.md) for future migrations/rotations.
+**Current production evidence:** accepted rc75, `39f3e0651fc21f1e9f017db6e9bbaaf3992640bf`, 26 October 2026; [deployment acceptance](../../releases/RC75_DEPLOYMENT_2026-10-26.md). Identifier key separation was accepted in rc74. The [25 October review](21_DPIA_CURRENT_REVIEW_2026-10-25.md) is the historical rc71 snapshot. See the [rollout guide](23_IDENTIFIER_KEY_REMEDIATION_AND_ROLLOUT.md) for future migrations/rotations.
 
 ## 1. Current controls
 
@@ -79,3 +79,18 @@ Production requires CLEAN only when the required-scan policy is enabled. The cur
 
 **Security owner approval:** pending<br>
 **Deployment evidence:** TLS and runtime object keyring verified in restricted packet; no stored objects at audit. Host/database at-rest proof, separate key custody, rotation/recovery, scanner operation and complete restore remain pending.
+
+## Current key custody and evidence requirements
+
+The rc75 MFA credential table and AES-GCM keyring support were deployed. Keys,
+enrollment and enforcement were not configured. MFA key custody must be accepted
+before enrollment. The coordinated backup runner and synthetic key/object/database
+recovery were accepted within their limited scope. Host/database storage encryption,
+separate custody and a witnessed production recovery remain unproven. Keep key IDs
+and custodian references in evidence; never put key bytes in this specification.
+
+For each layer record algorithm/provider, protected data, environment, key owner,
+access and rotation/recovery evidence, backup treatment, test result and reviewer.
+TLS success alone does not prove client hostname verification for a database link;
+verify the configured trust/name policy separately. Do not infer provider storage
+encryption from ext4 or application field encryption.

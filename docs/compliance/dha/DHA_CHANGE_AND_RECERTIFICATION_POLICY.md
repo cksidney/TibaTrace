@@ -2,14 +2,14 @@
 <p><img src="../brand/tibatrace-logo.jpeg" alt="TibaTrace logo" width="150"> &nbsp; <img src="../brand/esenai-group-logo.png" alt="Esenai Group logo" width="200"></p>
 
 **TibaTrace · Esenai Group Ltd**<br>
-Branding edition: 26 October 2026. Assessment dates, evidence scope and approval decisions below remain controlling.
+Document edition: 2 November 2026. Evidence dates and recorded approval decisions remain controlling.
 <!-- TIBATRACE DOCUMENT BRANDING END -->
 
 # TibaTrace DHA change and certification-governance policy — draft
 
-**Updated:** 26 October 2026<br>
+**Updated:** 2 November 2026<br>
 **Policy status:** Draft; not adopted or signed<br>
-**Production evidence baseline:** server `1.0.0-rc71`, commit `2965194a29311314e8a5772adfeee5af8c14a8f2`<br>
+**Production evidence baseline:** server `1.0.0-rc75`, source `39f3e0651fc21f1e9f017db6e9bbaaf3992640bf` (accepted 26 October 2026)<br>
 **DHA certificate status:** Owner-declared; reference and conditions not verified in reviewed evidence.
 
 This draft sets internal evidence controls for changes to a system that may be in a DHA-regulated category. It does not state that every change requires recertification or impose a regulatory deadline. DHA's current certificate conditions and written instructions govern; obtain DHA's determination when scope is unclear. The previous rc5 policy and unsupported annual/30-day assertions are withdrawn.
@@ -43,11 +43,13 @@ If this assessment indicates new high-risk processing or a material DPIA change,
 
 ## 4. Review and retention
 
-The policy owner must set an internal review cadence when adopting this policy. Revisit it after a security/privacy incident, significant architecture or purpose change, certificate condition, DHA direction, new facility/interface or material legal change. Keep the change record and authority correspondence under the approved evidence-retention schedule.
+Proposed cadence is annual and on the trigger events below; adopt through the policy approval record. Revisit it after a security/privacy incident, significant architecture or purpose change, certificate condition, DHA direction, new facility/interface or material legal change. Keep the change record and authority correspondence under the approved evidence-retention schedule.
 
-**Policy owner:** Esenai Group Ltd accountable service owner — to assign<br>
+**Policy owner:** Sidney Chepkwony, accountable approval owner<br>
 **Privacy/legal review:** pending<br>
 **Clinical/security review:** pending<br>
 **Approval date/signature:** pending
 
 Check the [DHA regulatory guide](https://certification.dha.go.ke/regulatory-guide) and exact certificate conditions at the time of each submission. This draft is not a DHA change approval or recertification decision.
+
+Approval is recorded in [the adoption record](../system/31_POLICY_ADOPTION_AND_APPROVAL_RECORD.md); this preparation does not sign it.

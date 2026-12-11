@@ -5,7 +5,11 @@
 Branding edition: 26 October 2026. Assessment dates, evidence scope and approval decisions below remain controlling.
 <!-- TIBATRACE DOCUMENT BRANDING END -->
 
+> **Historical version notice (11 December 2026):** This v0.4 assessment remains NOT APPROVED. The DHA clarification revision using the Third Schedule is [document 32](32_DHA_DPIA_THIRD_SCHEDULE_REVISION_2026-12-11.md). Use that revision for the current clarification workflow; it also remains a draft pending verified facts, risk scoring, consultation and authorized approval.
+
 # TibaTrace Data Protection Impact Assessment
+
+> **Historical version notice (11 December 2026):** This v0.4 assessment remains NOT APPROVED. The DHA clarification revision using the Third Schedule is [document 32](32_DHA_DPIA_THIRD_SCHEDULE_REVISION_2026-12-11.md). Use that revision for the current clarification workflow; it also remains a draft pending verified facts, risk scoring, consultation and authorized approval.
 
 **Decision:** NOT APPROVED — verified control gaps and accountable review remain outstanding<br>
 **Version:** 0.4 (review of the deployed system)<br>

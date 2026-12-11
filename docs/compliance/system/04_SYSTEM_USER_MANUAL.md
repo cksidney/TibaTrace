@@ -2,12 +2,12 @@
 <p><img src="../brand/tibatrace-logo.jpeg" alt="TibaTrace logo" width="150"> &nbsp; <img src="../brand/esenai-group-logo.png" alt="Esenai Group logo" width="200"></p>
 
 **TibaTrace · Esenai Group Ltd**<br>
-Branding edition: 26 October 2026. Assessment dates, evidence scope and approval decisions below remain controlling.
+Document edition: 2 November 2026. Evidence dates and recorded approval decisions remain controlling.
 <!-- TIBATRACE DOCUMENT BRANDING END -->
 
 # TibaTrace System User Manual
 
-**Applies to:** operational workflows documented against the product; deployed server baseline rc71 (25 October 2026). Native-client binary versions and physical devices require separate release-inventory verification.<br>
+**Applies to:** operational workflows documented against the product; last accepted server baseline rc75 (26 October 2026). Native-client binary versions and physical devices require separate release-inventory verification.<br>
 **Audience:** platform owners, tenant administrators, pharmacy managers, cashiers, pharmacists, inventory and reporting staff  
 **Companion:** [existing end-to-end guide](../../TIBATRACE_USER_GUIDE.md); that guide is historical. Confirm each workflow against the current tenant configuration and exact installed client before operational use.
 
@@ -122,4 +122,23 @@ Clinical or regulatory uncertainty should be escalated to the responsible pharma
 
 ## 9. Version note
 
-The server rc71 record does not establish which Windows or Android client versions are installed at each site. Check the signed installer catalogue, tenant/device inventory and release acceptance record before distributing this manual as version-specific or installing a newer client.
+The server rc75 record does not establish which Windows or Android client versions are installed at each site. Check the signed installer catalogue, tenant/device inventory and release acceptance record before distributing this manual as version-specific or installing a newer client.
+
+## Prescription intake and deferred scan handling
+
+Use the clinical prescription intake action available to your authorized role.
+Record the correct patient, prescriber/source, prescription date, medicine lines
+and provenance. For supported scan/photo/PDF intake, confirm legibility, patient
+match and source; an attachment does not authorize dispensing without review.
+Unscanned files remain NOT_SCANNED while scanning is deferred. Do not treat a file
+as clean or bypass a clinical gate. Escalate suspicious content through the incident
+route and use only approved managed devices. EMR/DHA feeds remain disabled until
+the tenant's separate authority, endpoint and acceptance are recorded.
+
+## Authentication and integration limits
+
+rc75 supports supervised MFA enrollment and challenge/recovery. It was not enforced
+or enrolled in accepted production; use it only after the administrator's approved
+rollout and installed-client acceptance. Do not infer Daraja, card, VSCU, HIE or
+national exchange activation from visible configuration fields. Confirm unknown
+payment outcomes against the authoritative provider and never duplicate a sale.

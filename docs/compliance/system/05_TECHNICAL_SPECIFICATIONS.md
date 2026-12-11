@@ -2,14 +2,14 @@
 <p><img src="../brand/tibatrace-logo.jpeg" alt="TibaTrace logo" width="150"> &nbsp; <img src="../brand/esenai-group-logo.png" alt="Esenai Group logo" width="200"></p>
 
 **TibaTrace · Esenai Group Ltd**<br>
-Branding edition: 26 October 2026. Assessment dates, evidence scope and approval decisions below remain controlling.
+Document edition: 2 November 2026. Evidence dates and recorded approval decisions remain controlling.
 <!-- TIBATRACE DOCUMENT BRANDING END -->
 
 # TibaTrace Technical Specifications
 
-**Specification basis:** reviewed repository source, 26 October 2026<br>
-**Production server baseline:** `1.0.0-rc71`, commit `2965194a29311314e8a5772adfeee5af8c14a8f2`<br>
-**Status:** Production-specific claims are bounded by the rc71 review. Local source commit `f8ea5cd` is unshipped; native-client versions and tenant configurations require separate confirmation.
+**Specification basis:** 2 November document review of source and 26 October accepted rc75 evidence<br>
+**Production server baseline:** `1.0.0-rc75`, source `39f3e0651fc21f1e9f017db6e9bbaaf3992640bf`<br>
+**Status:** Last accepted server evidence is rc75. Identifier remediation shipped in rc74. Signed installed native-client versions and tenant configurations require separate confirmation; no fresh live audit is claimed.
 
 ## Product surfaces
 
@@ -19,10 +19,10 @@ Branding edition: 26 October 2026. Assessment dates, evidence scope and approval
 | Data store | PostgreSQL (production deployment record uses PostgreSQL 16; Compose development image/config can differ); Django migrations; shared schema with tenant-scoped rows |
 | Cache and jobs | Redis 5.2.0 client; Celery 5.4.0 worker and beat; Redis-backed broker/cache/results |
 | HQ web | React 19.2.8, TypeScript, Vite 8.1.5; session authentication and capability-gated workspaces |
-| Windows POS | Electron 43.2.0, React 19; JWT/native device workflows; Windows DPAPI-protected credential material; signed managed package |
+| Windows POS | Electron 43.2.0, React 19; JWT/native device workflows; Windows DPAPI-protected credential material; managed package requiring exact signed-build acceptance |
 | Android POS | React Native 0.86.0, React 19; Android Keystore-backed token handling; release cleartext traffic disabled |
 | Clinical exchange | FHIR R4 API and profile/conformance code; this does not establish a live external HIE connection |
-| Document service | Tenant-keyed local clinical-object storage in documented Compose; content hash validation; signed short-lived download token; configured malware scanner required in production |
+| Document service | Tenant-keyed local clinical-object storage in documented Compose; content hash validation; signed short-lived download token; required-scan false in accepted production under instructed deferral; truthful NOT_SCANNED provenance |
 | Edge | Caddy reverse proxy with TLS at the documented hosted deployment; verify active configuration and certificate at runtime |
 | Delivery | GitHub Actions, immutable GHCR image digests, release manifest/checksums and provenance evidence |
 
@@ -47,7 +47,7 @@ The database uses shared-schema, row-level tenancy. Tenant context is establishe
 
 ## Availability and release
 
-The audited production deployment uses API, worker, beat and HQ containers, PostgreSQL, Redis, a clinical-object volume and shared Caddy on a Hetzner Nuremberg, Germany VPS. rc71 release evidence covers the deployed server artifacts and verification; it does not establish a contractual availability percentage, approved RTO/RPO, physical client versions, host/database at-rest encryption, or a Kenya serving copy. DHA/RX/checkout exchange remains disabled. Source commit `f8ea5cd` is not included in production.
+The audited production deployment uses API, worker, beat and HQ containers, PostgreSQL, Redis, a clinical-object volume and shared Caddy on a Hetzner Nuremberg, Germany VPS. Accepted rc75 release evidence covers the server artifacts and verification; it does not establish a contractual availability percentage, approved RTO/RPO, physical client versions, host/database at-rest encryption, or a Kenya serving copy. DHA/RX/checkout exchange remains disabled. Identifier remediation from `f8ea5cd` was incorporated and accepted in rc74; rc75 retains it.
 
 ## External integrations
 
@@ -69,3 +69,19 @@ Provider templates are not an integration. DHA/HWR, PPB, SHA/insurer, M-PESA/Dar
 - `docs/architecture/TIBATRACE_TECHNICAL_SYSTEM_DOCUMENTATION.md`
 - `docs/releases/RC52_RELEASE_VERIFICATION_2026-10-16.md`
 - `docs/releases/TIBATRACE_v1.0.0_RC53.md`
+
+## Current controls and activation boundary
+
+rc74 separated versioned identifier encryption/lookup keys with tenant/purpose binding
+and legacy read compatibility. rc75 added protected MFA credential storage, session
+and token enforcement support, signed audit-checkpoint tooling and a coordinated
+authenticated backup runner. Code delivery does not prove live enforcement or
+separate custody. Accepted production has no MFA key/enrollment/enforcement, recurring
+backup timer, external audit destination or retention job. Scanning is deferred;
+DHA/national/RX/checkout integrations remain disabled. Use the independent
+configuration/credential-injection and tenant approval process before activation.
+
+Exact release evidence includes PostgreSQL and SQLite suites, image/container
+scans, SBOM, immutable digests and provenance in rc75 acceptance. API endpoints
+submitted for testing must be verified against the chosen sandbox build and its
+schema; a generic FHIR R4 capability does not establish a specific DHA profile.

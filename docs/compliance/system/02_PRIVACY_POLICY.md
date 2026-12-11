@@ -2,77 +2,120 @@
 <p><img src="../brand/tibatrace-logo.jpeg" alt="TibaTrace logo" width="150"> &nbsp; <img src="../brand/esenai-group-logo.png" alt="Esenai Group logo" width="200"></p>
 
 **TibaTrace · Esenai Group Ltd**<br>
-Branding edition: 26 October 2026. Assessment dates, evidence scope and approval decisions below remain controlling.
+Document edition: 2 November 2026. Evidence dates and recorded approval decisions remain controlling.
 <!-- TIBATRACE DOCUMENT BRANDING END -->
 
-# TibaTrace Privacy Policy — Draft
+# TibaTrace Privacy and Confidentiality Policy
 
-**Status:** Draft for controller/legal review; not approved for publication<br>
-**Effective date:** To be set by the publishing data controller<br>
-**Controller/contact:** Must be completed before publication
+**Prepared:** 2 November 2026<br>
+**Operator:** Esenai Group Ltd<br>
+**Accountable approval owner:** Sidney Chepkwony<br>
+**Privacy contact:** srobia@esenai.co.ke<br>
+**Evidence baseline:** server 1.0.0-rc75, source `39f3e0651fc21f1e9f017db6e9bbaaf3992640bf`, accepted 26 October 2026. This document review does not establish a fresh live inspection on 2 November.<br>
 
-> Do not publish this draft until the named controller, privacy contact, lawful bases, data-sharing recipients, hosting locations, and retention periods have been verified. A tenant may be the controller for patient records while Esenai Group Ltd acts as its processor under contract; the actual relationship must be confirmed for each processing activity.
+**Status:** Prepared for legal review and adoption; publication approval is not recorded.
 
-## Who is responsible
+## Scope and responsibility
 
-For patient-care records entered by a pharmacy or healthcare organization, that organization generally decides why and how the records are used. It is expected to act as data controller. TibaTrace is the software service. Esenai Group Ltd is identified as the vendor in system documentation and may act as a processor when it handles records only on the tenant's instructions. The parties' contracts and actual activities determine the legal roles.
+This policy explains how TibaTrace supports pharmacy and clinical operations and
+how Esenai handles platform information. A tenant generally determines the purposes
+of its patient care and pharmacy records and acts as controller. Esenai acts as
+processor where it follows that tenant's documented instructions. Esenai's own
+account administration, security and service management purposes require a separate
+role and lawful-basis decision. The parties' actual activities and signed agreement
+govern the role; an ODPC processor certificate does not settle every activity.
 
-**Controller:** `[Legal name and address of tenant/controller]`<br>
-**Privacy/DPO contact:** `[Approved email, phone, and postal address]`<br>
-**Service provider:** Esenai Group Ltd, `[registered address and privacy contact to confirm]`
+Esenai's ODPC processor reference is `890-695D-435E`. The incorporation and processor
+certificate copies were reviewed previously; issuer scope and current status must
+be checked at submission. Privacy enquiries go to **srobia@esenai.co.ke**. Sidney
+Chepkwony is the accountable approval owner. A formal DPO appointment and tested
+monitoring of this route remain evidence items.
 
-## Personal information the service may process
+The KRA PIN certificate dated 23 April 2024 records Prime Office Suites, Kindaruma
+Road, P O Box 51899 00100, Nairobi, Kenya. Confirm the current registered/service
+address before publication. Each tenant supplies its identity and privacy route in
+its patient notice; this operator policy does not replace that notice.
 
-Depending on the tenant's enabled workflows, TibaTrace may process:
+## Information and purposes
 
-- patient identity and contact details, identifiers, allergies, conditions, prescriptions, dispensing, encounters, and related clinical documents;
-- practitioner identity, licence/authority claims, verification evidence and organization roles;
-- tenant user accounts, roles, sessions, device credentials and security events;
-- pharmacy branches, product catalogue, batches, stock, purchasing, sales, cash and payment references;
-- customer, supplier, insurer/claim and operational records; and
-- technical data such as request identifiers, timestamps, device/app version, and audit events.
+We support patient identifiers and contact details, prescriptions and attachments,
+allergies and clinical screening, practitioner credentials, dispensing records,
+inventory and recalls, sales and payment references, staff accounts, device/session
+records and attributable audit events. Collect only fields necessary for the
+authorized care, transaction, safety or service purpose. Keep synthetic training
+records separate from patient records.
 
-The tenant should not enter data that is not needed for the stated care, safety, legal, or business purpose. Sensitive patient identifiers are encrypted in the application and shown masked in ordinary views; access to reveal is separately authorized and audited.
+The [processing register](28_PROCESSING_AND_PROVIDER_REGISTER.md) records each
+purpose, responsible party and recipient. Before sensitive processing, the controller
+must identify its lawful basis and health-data condition or other authority, provide
+the applicable notice and issue documented processor instructions. Consent is
+recorded where that purpose requires it; it must not be used as a blanket substitute
+for an appropriate health-data condition. Optional analytics or new disclosures
+require a separate assessment and approval. This policy does not authorize advertising,
+unrelated profiling or use of patient information to train models.
 
-## Why information is used
+## Access and confidentiality
 
-The tenant may use information to provide and document care, verify prescriptions, dispense medicines safely, manage stock and recalls, operate the pharmacy, reconcile transactions, meet legal/regulatory duties, prevent fraud, and protect system access. The controller must identify and document the lawful basis and applicable health-data condition for each purpose. Consent is used only where appropriate and must be specific and voluntary.
+Use named accounts, tenant/branch scope and the minimum necessary capability.
+Identifiers are masked in ordinary views; authorized reveal must be attributable.
+Staff and support personnel must maintain confidentiality, record the purpose for
+support access and keep patient content and secrets out of tickets and ordinary
+email. Local exports and POS devices require the same safeguards as the service.
+Use clinical and financial approval duties independently where the workflow requires it.
 
-The service uses account and technical data to authenticate users, enforce roles and tenant boundaries, protect the platform, investigate incidents, and maintain auditability. Data is not used for unrelated advertising or model training by this policy.
+## Recipients and storage countries
 
-## Who information may be shared with
+The last accepted hosted service is at Hetzner Nuremberg, Germany. The database,
+clinical object volume and inspected release backups were on that VPS. Kenya hosting
+has not been evidenced. Provider legal entities, contracts, support countries,
+backup destinations and localization/transfer safeguards require completion and legal
+review before a compliant hosting claim is made. The [provider register](28_PROCESSING_AND_PROVIDER_REGISTER.md)
+states known facts and outstanding evidence; do not substitute Kenya as the hosting
+country because the operator is Kenyan.
 
-Information is available to authorized users within the same tenant according to their role and purpose. TibaTrace is designed to isolate tenant records. It may be disclosed to service providers or authorities only under the controller's documented instructions, a lawful requirement, or another valid legal basis.
+DHA, HIE, national registries, EMR/RX feeds, integrated checkout and other configured
+external adapters remain disabled in the accepted evidence. Future disclosure needs
+tenant authority, approved recipient/payload, contract, endpoint profile, sandbox
+validation and separate activation. A payment-terminal reference entered manually
+does not establish an integrated card transaction.
 
-National registry, insurer, payment, terminology, or surveillance exchanges must not be assumed active merely because the product has an integration template or specification. The controller should identify the recipient and data fields in its notice before any such connection is enabled.
+## Retention and individual rights
 
-## Where information is stored and transferred
+The owner supplied a seven-year baseline. The [retention policy](16_DATA_RETENTION_AND_DISPOSAL_POLICY.md)
+now proposes explicit record-class triggers, holds, backup expiry and shorter
+operational-log periods for review. These proposals do not authorize disposal until
+the applicable controller and legal/privacy reviewers adopt them.
 
-The documented deployment uses a hosted API, PostgreSQL, Redis, and tenant-keyed clinical document storage, accessed over HTTPS. The audited server country on 25 October 2026 is Germany (Hetzner Nuremberg); the application database target, clinical-object volume and inspected release backups are on that VPS. The owner confirmed Kenya hosting needs arranging. Correct the final notice after the [Kenya deployment acceptance](22_KENYA_HOSTING_ACCEPTANCE_PLAN.md); support countries and all subprocessors still require complete disclosure before publication. Any transfer outside Kenya requires a documented assessment and safeguards under applicable law.
+Send access, correction, restriction, objection, portability or erasure requests to
+the responsible tenant controller or the Esenai privacy contact for routing. Verify
+identity and tenant without collecting excess identity evidence, record the request,
+identify linked records/exports/objects, assess applicable legal retention and holds,
+and respond within the applicable statutory period. Escalate to the privacy lead
+within one working day under the proposed operating procedure. Explain refusal or
+restriction and the right to complain to the ODPC. Never disclose another tenant's
+records or promise deletion where required retention applies.
 
-## Security
+## Children and people requiring assistance
 
-The service implements role/capability checks, tenant-scoped access, audit records, HTTPS production settings, encryption of patient identifiers, and integrity checks for clinical attachments. These technical controls reduce risk but cannot eliminate every risk. Administrators and users must protect credentials and use only their own accounts. See the [Information Security Policy](06_INFORMATION_SECURITY_POLICY.md) and [Encryption Specification](08_ENCRYPTION_IMPLEMENTATION_SPECIFICATION.md).
+The controller must verify capacity, permitted guardian/representative authority,
+best interests and applicable child/health-record safeguards. Restrict disclosure
+to the purpose and record the authority. Do not infer a minor's consent from a
+staff account or an uploaded prescription.
 
-## Retention
+## Security and incidents
 
-The TibaTrace system owner has stated a seven-year retention baseline. The period's start trigger and exceptions must be defined by record class; the controller must confirm that the configured schedule fits its purposes and applicable clinical, pharmacy, financial, employment and other rules. Legal holds may extend retention, and data should be erased, anonymized or returned when no longer required. See the [Data Retention and Disposal Policy](16_DATA_RETENTION_AND_DISPOSAL_POLICY.md). This draft is not publication-ready until the actual schedule and system behavior are verified.
+The service includes HTTPS, tenant/capability checks, patient-identifier encryption,
+protected document storage and audit controls. Host/database encryption, separate
+key custody, operational audit export and MFA enforcement still need evidence or
+activation. Malware scanning remains deferred, and uploaded documents must retain
+their actual `NOT_SCANNED` status under the [exception record](30_MALWARE_SCAN_DEFERRAL_RECORD.md).
+Report suspected exposure to the privacy contact and responsible service owner
+immediately. Apply the [incident plan](07_INCIDENT_RESPONSE_PLAN.md), including
+controller/processor notification roles and recorded legal decisions.
 
-## Your rights and requests
+## Review sources
 
-Subject to applicable law, a person may ask the controller to confirm whether their data is processed, access it, correct inaccurate details, object to or restrict processing, request deletion where applicable, or request portability. Some records may need to be retained or processing may continue where the law permits or requires it. The controller will verify identity, route the request to the correct tenant, record the decision, and respond within applicable legal timelines.
-
-**Submit a request to:** `[Controller privacy contact]`<br>
-If the concern is not resolved, a person may contact the [Office of the Data Protection Commissioner](https://www.odpc.go.ke/).
-
-## Children and representatives
-
-Where children or people who cannot act for themselves use pharmacy services, the controller must apply the legal safeguards for capacity, parental/guardian authority, best interests, and permitted health-care disclosures. This draft does not replace those clinical and legal procedures.
-
-## Changes and complaints
-
-The controller will date and publish material changes to this notice and preserve prior versions. Data-protection complaints may be raised with the controller using the contact above or with the ODPC.
-
-## Governing references
-
-This draft should be reviewed against Kenya's [Data Protection Act, 2019](https://new.kenyalaw.org/akn/ke/act/2019/24/eng@2019-11-15/source), [Data Protection (General) Regulations, 2021](https://www.odpc.go.ke/wp-content/uploads/2024/03/THE-DATA-PROTECTION-GENERAL-REGULATIONS-2021-1.pdf), and applicable digital-health instruments. It is not legal advice.
+Read with the Kenya [Data Protection Act](https://www.odpc.go.ke/wp-content/uploads/2024/02/TheDataProtectionAct__No24of2019.pdf),
+[General Regulations](https://www.odpc.go.ke/wp-content/uploads/2024/03/THE-DATA-PROTECTION-GENERAL-REGULATIONS-2021-1.pdf),
+current DHA guidance, signed processor instructions and the approved controller notice.
+Legal applicability and adoption remain decisions for the responsible reviewers.

@@ -2,7 +2,7 @@
 <p><img src="../brand/tibatrace-logo.jpeg" alt="TibaTrace logo" width="150"> &nbsp; <img src="../brand/esenai-group-logo.png" alt="Esenai Group logo" width="200"></p>
 
 **TibaTrace · Esenai Group Ltd**<br>
-Branding edition: 26 October 2026. Assessment dates, evidence scope and approval decisions below remain controlling.
+Document edition: 2 November 2026. Evidence dates and recorded approval decisions remain controlling.
 <!-- TIBATRACE DOCUMENT BRANDING END -->
 
 # Kenya National Health Terminology Service Compliance Documentation
@@ -49,3 +49,19 @@ Until closure, user-facing screens must identify the code source/version where i
 ## 5. Acceptance evidence
 
 The compliance package should contain the official KNHTS release artifact or API contract; provenance/checksum; licence review; TibaTrace concept crosswalk; FHIR/API test results; sample coded resources; approval minutes; deployment digest; and formal DHA decision where required. Re-assess against the latest guidance before each certification submission.
+
+## Submission scope and acceptance record
+
+Document review 2 November 2026 uses the last accepted rc75 server evidence from
+26 October. This remains a target specification; production national/reporting
+integrations are disabled. No authority-specific endpoint, profile version,
+statutory acceptance or live terminology conformance is fabricated.
+
+For the application, record capability as implemented, simulated, disabled or
+target-only according to evidence. The activation record must contain tenant and
+authority, purpose/basis, official source/profile and version, endpoint/mTLS or
+other authentication, credential reference, field/code mapping, minimization and
+consent rule, valid/invalid/duplicate/retry/correction scenarios, receiver receipt,
+audit/monitoring, downtime pathway, tester and approval date. Resolve reporting
+scope with DHA and the receiving authority; a generated CSV or this specification
+does not prove statutory submission.

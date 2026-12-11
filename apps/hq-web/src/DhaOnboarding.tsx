@@ -113,13 +113,21 @@ type LookupKind = keyof typeof lookupTypes;
 interface LookupResult { state: string; error_code?: string; response?: { Data?: unknown; data?: unknown } }
 interface LookupQuery { kind: LookupKind; filters: Record<string, string | number>; idempotency_key: string }
 
-function lookupRows(value: unknown): RecordValue[] {
+const catalogueResultKeys: Record<LookupKind, string> = {
+  catalog: 'catalog', product: 'products', package: 'packages', 'generic-concept': 'gc',
+  unit: 'units', form: 'forms', route: 'routes',
+};
+const legacyResultKeys = ['items', 'data', 'results', 'records', 'content'];
+
+function lookupRows(kind: LookupKind, value: unknown): RecordValue[] | null {
   const isRecord = (item: unknown): item is RecordValue => !!item && typeof item === 'object' && !Array.isArray(item);
-  if (Array.isArray(value)) return value.filter(isRecord);
-  if (!isRecord(value) || !Object.keys(value).length) return [];
-  const nested = Object.entries(value).find(([key, items]) =>
-    ['items', 'data', 'results', 'records', 'content'].includes(key.toLowerCase()) && Array.isArray(items));
-  return nested ? lookupRows(nested[1]) : [value];
+  if (Array.isArray(value)) return value.every(isRecord) ? value : null;
+  if (!isRecord(value)) return null;
+  const fields = new Map(Object.entries(value).map(([key, contents]) => [key.toLowerCase(), contents]));
+  for (const key of [catalogueResultKeys[kind], ...legacyResultKeys]) {
+    if (fields.has(key)) return lookupRows(kind, fields.get(key));
+  }
+  return null;
 }
 
 const catalogueLabels: Record<string, string> = {
@@ -142,7 +150,8 @@ export function DhaProductLookup({ path, request, onClose }: { path: string; req
   const [previous, setPrevious] = useState<LookupQuery | null>(null);
   const [result, setResult] = useState<LookupResult | null>(null);
   const type = lookupTypes[kind];
-  const rows = lookupRows(result?.response?.Data ?? result?.response?.data);
+  const parsedRows = lookupRows(kind, result?.response?.Data ?? result?.response?.data);
+  const rows = parsedRows ?? [];
   const matchesQuery = previous?.kind === kind && previous.filters[field] === term.trim();
   const page = matchesQuery ? Number(previous.filters.page ?? 1) : 1;
   const pending = Boolean(previous && (!result || ['PENDING', 'IN_FLIGHT', 'RETRY'].includes(result.state)));
@@ -185,7 +194,9 @@ export function DhaProductLookup({ path, request, onClose }: { path: string; req
       {pending ? 'DHA lookup is pending. Use Check lookup to see the latest result.' : `DHA could not confirm the lookup${result.error_code ? ` (${result.error_code.replaceAll('_', ' ').toLowerCase()})` : ''}.`}
     </p>}
     {result?.state === 'CONFIRMED' && <section aria-label="DHA catalogue results">
-      <p role="status">{rows.length ? `${rows.length} ${rows.length === 1 ? 'result' : 'results'} on this page` : 'No matching catalogue records on this page.'}</p>
+      {parsedRows === null
+        ? <p role="alert">DHA returned a catalogue format this screen could not read.</p>
+        : <p role="status">{rows.length ? `${rows.length} ${rows.length === 1 ? 'result' : 'results'} on this page` : 'No matching catalogue records on this page.'}</p>}
       <div className="dha-result-grid">{rows.slice(0, 50).map((row, index) => <article key={index}><dl>
         {Object.entries(row).filter(([, value]) => ['string', 'number', 'boolean'].includes(typeof value)).slice(0, 12)
           .map(([key, value]) => <div key={key}><dt>{showField(key)}</dt><dd>{String(value)}</dd></div>)}
