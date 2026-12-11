@@ -13,6 +13,14 @@ URL, exact allowed hostname, verified Facility Registry code and credential
 The sample [environment file](../../deploy/tibatrace/.env.dha.example) contains no
 working credentials or encryption keys.
 
+For national medicine and pack lookups, enter the assigned **DHA Product
+Catalogue API base** in HQ. AfyaConnect publishes the sandbox facade at
+`https://ilm-dev.dha.go.ke/adapter/facade/hie/api/v1/terminology-service`.
+Approve the exact assigned URL in `TIBATRACE_DHA_PRODUCT_BASES` for its
+environment and include its hostname in both host allow-lists. TibaTrace obtains
+the bearer token from the HIE middleware and sends the lookup to the approved
+facade. Keep the production entries empty until DHA assigns production access.
+
 Map the local user ID to the requesting clinician's verified PUID. Map national
 prescriber IDs to local practitioner UUIDs; map `coding-system|code` to governed
 tenant SKU UUIDs. Unit mappings bind the local quantity unit to its national
@@ -30,6 +38,29 @@ operational tenant or an active branch block activation/traffic. Changing
 configuration increments its revision, disables it and requires validation and
 approval again. The existing platform DHA provider kill switch also blocks these
 connections when suspended, revoked or decommissioned.
+
+### First sandbox UAT
+
+1. Use an isolated installation with DHA-assigned synthetic test records and
+   sandbox credentials. Set `TIBATRACE_DHA_UAT_BRANCHES` to a JSON array of the
+   local test branch UUIDs on that installation. Leave it empty on production.
+2. Create the branch Sandbox connection and choose **Validate connectivity**.
+   Open **Onboarding & evidence** and enter the authorised test reference to
+   start sandbox UAT. The Platform Owner must start the test.
+3. In **Look up products**, scan a test pack and verify its eTCD product,
+   PPB number and selling pack. Then demonstrate DHA prescription intake,
+   pharmacist review, recorded dispensing and the DHA read-back. Include a
+   rejected consent or simulated outage case and show how the exchange journal
+   handles it. Use the assigned facility, claims and FHIR profiles for UAT.
+4. Download the readiness summary and retain the DHA test execution report.
+   The summary contains stages, reference status and exchange counts for
+   the current revision. It excludes record contents and credential values.
+   Record the formal approvals through the separate activation workflow.
+
+The first-run mode only applies to a validated Sandbox connection and never
+sets UAT approval. Removing the branch from the server policy gates further
+test traffic. Tenant and branch permissions, consent, and audit checks still
+apply throughout the test.
 
 ## Security and operations
 
@@ -68,15 +99,22 @@ Use a PostgreSQL deployment for concurrent worker locking.
 ## Endpoint surface
 
 Tenant API base: `/api/nif/dha/`.
+Use the site's `/api/docs/` or `/api/schema/` for request schemas. These HQ
+routes require an authenticated TibaTrace session or token with the named DHA
+capability and the selected tenant context. The sandbox-start route additionally
+requires the Platform Owner role.
 
 | Local route | Behaviour |
 |---|---|
 | `connections/` GET / POST | Tenant connection list and creation |
 | `connections/{id}/` PATCH | Revise configuration and disable the old revision |
 | `connections/{id}/probe/` POST | Owner-only token/facility validation |
+| `connections/{id}/onboarding/` GET | Revision-specific readiness, evidence reference status and aggregate exchange counts |
+| `connections/{id}/start-sandbox-uat/` POST | Owner-only first UAT on an authorised branch, with current revision and test authorisation reference |
 | `connections/{id}/activate/` POST | Owner-only evidence-backed activation |
 | `connections/{id}/suspend/` POST | Immediately gate further traffic |
 | `connections/{id}/catalogue/` GET | Named upstream operations and capabilities |
+| `connections/{id}/product-catalogue/` POST | Read-only DHA product and pack lookup |
 | `connections/{id}/visits/` GET / POST | Create/list operator-owned patient consent contexts |
 | `connections/{id}/commands/` POST | Governed, journalled operation execution |
 | `connections/{id}/exchanges/` GET | Metadata-only exchange queue/history |
@@ -89,6 +127,16 @@ Commands take `operation`, `payload`, `idempotency_key`, optional local `visit`
 UUID and optional `path_values`. The catalogue fixes the HTTP method/path;
 operators cannot submit arbitrary URLs, methods, headers or cross-patient search
 expansions. A retry key cannot be reused for another actor or different command.
+
+`product-catalogue/` accepts `kind`, `filters` and `idempotency_key`.
+Available kinds are `generic-concept`, `product`, `catalog`, `package`,
+`unit`, `form` and `route`. For example, send `kind: "catalog"` with
+`filters: {"scan_code": "<assigned test barcode>"}` to look up a pack.
+For `product`, use `etcd_product_id` or `ppb_registration_code` for an exact
+filter. Lookups use the exchange journal and return the published DHA result
+wrapper after confirmation. Reuse the original key and filters to check a
+pending lookup. Catalogue responses do not create or release tenant items.
+[DHA Product Catalogue reference](https://afyaconnect.dha.go.ke/hie-api/terminologyService)
 
 Implemented operation groups:
 

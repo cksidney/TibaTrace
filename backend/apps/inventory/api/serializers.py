@@ -86,6 +86,15 @@ class StocktakeSessionSerializer(serializers.ModelSerializer):
         ]
 
 
+class StocktakeSessionSummarySerializer(serializers.ModelSerializer):
+    branch_name = serializers.CharField(source="branch.name", read_only=True)
+    count_lines = serializers.IntegerField(read_only=True)
+
+    class Meta:
+        model = StocktakeSession
+        fields = ["id", "branch_name", "scope", "status", "document_number", "created_at", "count_lines"]
+
+
 class StocktakeOpenSerializer(serializers.Serializer):
     branch_id = serializers.UUIDField()
     location_ids = serializers.ListField(child=serializers.UUIDField(), min_length=1, max_length=100)

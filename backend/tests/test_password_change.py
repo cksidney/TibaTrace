@@ -1,4 +1,4 @@
-"""First-login password changes must keep the browser session usable."""
+"""HQ password changes must keep the browser session and POS sign-in usable."""
 
 import pytest
 from django.core.cache import cache
@@ -15,6 +15,7 @@ PASSWORD = "Temporary-Pass-56382!"
 NEW_PASSWORD = "New-Secure-Pass-773921!"
 SESSION_PATH = "/api/identity/session/"
 CHANGE_PATH = "/api/identity/password/change/"
+POS_TOKEN_PATH = "/api/identity/token/"
 
 
 @pytest.fixture(autouse=True)
@@ -91,6 +92,31 @@ def test_first_login_password_change_preserves_session_and_audits(user):
 
     # The rotated token in the response must also work for the next mutation.
     assert client.delete(SESSION_PATH, HTTP_X_CSRFTOKEN=response.json()["csrf_token"]).status_code == 200
+
+
+def test_pos_authenticates_the_exact_password_saved_in_hq():
+    tenant = Tenant.objects.create(name="Till Password Tenant", slug="till-password-tenant")
+    cashier = User.objects.create_user(
+        username="password-change-cashier", password=PASSWORD, tenant=tenant, must_change_password=True,
+    )
+    hq, csrf_token = sign_in(cashier)
+    new_password = f" {NEW_PASSWORD} "
+    changed = hq.post(
+        CHANGE_PATH,
+        {"current_password": PASSWORD, "new_password": new_password},
+        format="json",
+        HTTP_X_CSRFTOKEN=csrf_token,
+    )
+    assert changed.status_code == 200, changed.data
+
+    pos = APIClient()
+    sign_in_data = {"username": cashier.username, "password": new_password}
+    exact = pos.post(POS_TOKEN_PATH, sign_in_data, format="json")
+    assert exact.status_code == 200, exact.data
+    assert exact.data["user_id"] == str(cashier.pk)
+    assert exact.data["must_change_password"] is False
+    missing_spaces = pos.post(POS_TOKEN_PATH, {**sign_in_data, "password": NEW_PASSWORD}, format="json")
+    assert missing_spaces.status_code == 401
 
 
 @pytest.mark.parametrize(

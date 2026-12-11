@@ -1,0 +1,117 @@
+.dha-onboarding-modal {
+  width: min(54rem, 100%);
+}
+
+.dha-onboarding-modal .dha-context,
+.dha-onboarding-modal .dha-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+
+.dha-context span,
+.dha-note {
+  color: var(--muted);
+}
+
+.dha-stage-grid,
+.dha-evidence-grid,
+.dha-result-grid {
+  display: grid;
+  gap: 0.75rem;
+  margin-block: 0.9rem;
+}
+
+.dha-stage-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+}
+
+.dha-evidence-grid,
+.dha-result-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+}
+
+.dha-stage-grid article,
+.dha-evidence-grid section,
+.dha-result-grid article,
+.dha-onboarding-modal .dha-uat-form {
+  min-width: 0;
+  padding: 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: 0.7rem;
+}
+
+.dha-stage-grid article[data-ready="true"] {
+  background: var(--teal-50);
+}
+
+.dha-stage-grid article[data-ready="false"] {
+  background: var(--navy-100);
+}
+
+.dha-onboarding-modal h3 {
+  margin: 0 0 0.35rem;
+  font-size: 1rem;
+}
+
+.dha-stage-grid p,
+.dha-evidence-grid p,
+.dha-uat-form p,
+.dha-onboarding-modal dl {
+  margin: 0;
+}
+
+.dha-onboarding-modal dl div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.6rem;
+  padding-block: 0.3rem;
+  border-bottom: 1px solid var(--line-soft);
+  overflow-wrap: anywhere;
+}
+
+.dha-onboarding-modal dd {
+  margin: 0;
+  font-weight: 600;
+}
+
+.dha-onboarding-modal .dha-blockers {
+  padding-inline-start: 1.4rem;
+}
+
+.dha-onboarding-modal .dha-search-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  align-items: end;
+  gap: 0.65rem;
+}
+
+.dha-search-form button,
+.dha-uat-form button {
+  justify-self: start;
+}
+
+.dha-onboarding-modal > footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: .5rem;
+  margin-top: .8rem;
+  padding-top: .65rem;
+  border-top: 1px solid var(--line-soft);
+}
+
+.dha-result-grid summary {
+  margin-top: 0.5rem;
+  cursor: pointer;
+}
+
+.dha-result-grid pre {
+  max-height: 12rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 0.5rem;
+}

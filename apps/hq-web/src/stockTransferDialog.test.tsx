@@ -31,7 +31,7 @@ describe('stock transfer request dialog', () => {
 
     act(() => {
       root.render(
-        <StockTransfersTab balances={[]} locations={[]} onDialog={onDialog} transfers={[]} />,
+        <StockTransfersTab balances={[]} locations={[]} onDialog={onDialog} tenantId="tenant-test" />,
       );
     });
 

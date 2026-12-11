@@ -9,6 +9,7 @@ import { formatDecimal } from '@dawatrace/shared/money.js';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { dialogStyles } from '../components/tibatrace/dialogStyles';
 import { columnTrack, readableColumn } from '../components/tibatrace/layout';
 
 const DENOMINATIONS = ['1000', '500', '200', '100', '50', '20', '10', '5', '1'] as const;
@@ -276,11 +277,11 @@ function ActionModal({
   const ready = !busy && (action.kind !== 'movement' || (Number(amount) > 0 && reasonCode.trim().length > 0));
 
   return (
-    <View style={styles.modalBackdrop}>
-      <View accessibilityViewIsModal style={styles.modalCard}>
+    <View style={dialogStyles.backdrop}>
+      <View accessibilityViewIsModal style={dialogStyles.card}>
         <Text style={styles.kicker}>Governed register action</Text>
-        <Text style={styles.title}>{actionTitle(action)}</Text>
-        <ScrollView contentContainerStyle={styles.modalScroll}>
+        <Text accessibilityRole="header" style={dialogStyles.title}>{actionTitle(action)}</Text>
+        <ScrollView style={dialogStyles.scroll} contentContainerStyle={dialogStyles.content} keyboardShouldPersistTaps="handled">
           {report ? <ReportSnapshot report={report} /> : null}
           {action.kind === 'open' || action.kind === 'close' ? (
             <>
@@ -325,9 +326,9 @@ function ActionModal({
           {action.kind === 'cancel-handover' ? <Confirmation title="Cancel pending handover" detail="The current operator remains accountable." /> : null}
           {action.kind === 'accept-handover' ? <Confirmation title="Accept till accountability" detail="The outgoing shift closes and a new accountable shift starts for this operator." /> : null}
         </ScrollView>
-        <View style={styles.modalActions}>
-          <Pressable accessibilityRole="button" disabled={busy} onPress={onClose} style={styles.secondary}><Text style={styles.secondaryLabel}>{report ? 'Close' : 'Back'}</Text></Pressable>
-          {!report ? <Pressable accessibilityRole="button" disabled={!ready} onPress={() => void submit()} style={[styles.primary, !ready && styles.disabled]}><Text style={styles.primaryLabel}>{busy ? 'Working…' : confirmLabel(action)}</Text></Pressable> : null}
+        <View style={dialogStyles.actions}>
+          <Pressable accessibilityRole="button" disabled={busy} onPress={onClose} style={[styles.secondary, dialogStyles.button]}><Text style={styles.secondaryLabel}>{report ? 'Close' : 'Back'}</Text></Pressable>
+          {!report ? <Pressable accessibilityRole="button" disabled={!ready} onPress={() => void submit()} style={[styles.primary, dialogStyles.button, !ready && styles.disabled]}><Text style={styles.primaryLabel}>{busy ? 'Working…' : confirmLabel(action)}</Text></Pressable> : null}
         </View>
       </View>
     </View>
@@ -453,10 +454,6 @@ const styles = StyleSheet.create({
   primary: { minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing.md, borderRadius: 8, backgroundColor: action.primary },
   primaryLabel: { color: action.primaryForeground, fontSize: fontSize.caption, fontWeight: '700' },
   disabled: { opacity: 0.5, backgroundColor: surface.sunken },
-  modalBackdrop: { flex: 1, justifyContent: 'center', padding: spacing.lg, backgroundColor: 'rgba(5, 18, 42, 0.56)' },
-  modalCard: { maxHeight: '92%', gap: spacing.md, padding: spacing.xl, borderRadius: 14, backgroundColor: surface.raised },
-  modalScroll: { gap: spacing.md },
-  modalActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: spacing.sm },
   denominationGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   denomination: { ...columnTrack(96), gap: 3 },
   total: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: spacing.md, borderRadius: 8, backgroundColor: surface.inverse },

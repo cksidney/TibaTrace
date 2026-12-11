@@ -3,7 +3,8 @@ import importlib.util,json,re
 from pathlib import Path
 from zipfile import ZipFile
 from lxml import etree as E
-root=Path(__file__).resolve().parents[2];tmp=root/'tmp/document-branding'
+from compliance_pack_settings import TMP
+root=Path(__file__).resolve().parents[2];tmp=TMP
 spec=importlib.util.spec_from_file_location('branding',root/'scripts/docs/build_compliance_pack.py');b=importlib.util.module_from_spec(spec);spec.loader.exec_module(b)
 manifest=json.loads((tmp/'BUILD_MANIFEST.json').read_text());tokens=json.loads((tmp/'tokens.json').read_text())
 lookup={x['source']:x for x in manifest['documents']}
@@ -44,7 +45,7 @@ from pathlib import Path
 from zipfile import ZipFile
 import pdfplumber
 from lxml import etree as E
-root=Path(__file__).resolve().parents[2];tmp=root/'tmp/document-branding'
+root=Path(__file__).resolve().parents[2];tmp=TMP
 manifest=json.loads((tmp/'RENDER_MANIFEST.json').read_text())
 issues=[];pages=[]
 ns={'w':'http://schemas.openxmlformats.org/wordprocessingml/2006/main','wp':'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing'}

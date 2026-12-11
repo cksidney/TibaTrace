@@ -1,4 +1,7 @@
 import { useState } from 'react';
+import { createPortal } from 'react-dom';
+import { IntakeModal } from './IntakeModal.js';
+import { LocalSearchTable } from './SearchableList.js';
 import type { ChangeEvent, ReactNode } from 'react';
 
 import { Icon } from './icons.js';
@@ -28,7 +31,7 @@ interface CsvBulkImportDialogProps<Result extends CsvImportPreview> {
   readonly example: readonly string[];
   readonly filename: string;
   readonly onClose: () => void;
-  readonly onImported: () => Promise<void>;
+  readonly onImported: (result: Result) => Promise<void>;
   readonly preview: (rows: readonly CsvImportRow[]) => Promise<Result>;
   readonly save: (rows: readonly CsvImportRow[]) => Promise<Result>;
   readonly summarise: (result: Result) => ReactNode;
@@ -106,7 +109,7 @@ export function CsvBulkImportDialog<Result extends CsvImportPreview>({
       const applied = await save(rows);
       setResult(applied);
       if (applied.errors.length) return;
-      await onImported();
+      await onImported(applied);
       setSaved(true);
     } catch (error) {
       setRequestError(error instanceof Error ? error.message : 'The import could not be saved.');
@@ -116,16 +119,8 @@ export function CsvBulkImportDialog<Result extends CsvImportPreview>({
   };
 
   const errors = result?.errors ?? [];
-  return (
-    <div className="business-dialog-backdrop" role="presentation">
-      <section aria-labelledby="csv-bulk-import-title" aria-modal="true" className="business-dialog bulk-import-dialog" role="dialog">
-        <header>
-          <div>
-            <p className="eyebrow">Controlled CSV import</p>
-            <h2 id="csv-bulk-import-title">{title}</h2>
-          </div>
-          <button aria-label="Close" disabled={busy !== null} onClick={onClose} type="button"><Icon name="close" /></button>
-        </header>
+  return createPortal(
+    <IntakeModal className="bulk-import-dialog" title={title} busy={busy !== null} onClose={onClose}>
         <p className="business-dialog-confirm"><Icon name="shield" />{description}</p>
         <div className="bulk-import-template">
           <div>
@@ -154,15 +149,10 @@ export function CsvBulkImportDialog<Result extends CsvImportPreview>({
             {errors.length ? (
               <div className="bulk-import-errors" role="alert">
                 <strong>{errors.length} row{errors.length === 1 ? '' : 's'} need correction</strong>
-                <ul>
-                  {errors.slice(0, 12).map((issue, index) => (
-                    <li key={`${issue.row}-${issue.field}-${index}`}>
-                      <b>Row {issue.row}</b> · {issue.field}: {issue.message}
-                      {issue.value ? <code>{issue.value}</code> : null}
-                    </li>
-                  ))}
-                </ul>
-                {errors.length > 12 ? <small>Showing the first 12 errors. Correct the file and preview it again.</small> : null}
+                <LocalSearchTable columns={['CSV row', 'Field', 'Issue']} empty="No validation errors."
+                  label="CSV validation errors" rows={errors} rowKey={(issue) => `${issue.row}:${issue.field}:${issue.message}:${issue.value ?? ''}`}
+                  searchText={(issue) => [issue.row, issue.field, issue.message, issue.value].join(' ')}
+                  renderRow={(issue) => <><td>{issue.row}</td><td>{issue.field}</td><td>{issue.message}{issue.value ? <code>{issue.value}</code> : null}</td></>} />
               </div>
             ) : null}
           </div>
@@ -180,7 +170,6 @@ export function CsvBulkImportDialog<Result extends CsvImportPreview>({
             </>
           ) : null}
         </footer>
-      </section>
-    </div>
+    </IntakeModal>, document.body,
   );
 }

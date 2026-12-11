@@ -11,6 +11,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.core.permissions import CapabilityPermission
 from apps.core.tenant_context import get_current_tenant_id
 from apps.inventory.models import InventoryLocation
 from apps.inventory.services import InventoryReceiptService
@@ -78,6 +79,7 @@ from apps.procurement.services import (
     SupplierReturnService,
     ThreeWayMatchService,
 )
+from apps.procurement.services.three_way_match_service import DuplicateInvoiceMatch
 from apps.tenancy.models import Tenant
 
 
@@ -192,6 +194,14 @@ class BaseProcurementViewSet(viewsets.ReadOnlyModelViewSet):
     """
 
     permission_classes = [permissions.IsAuthenticated]
+    action_capabilities: dict[str, tuple[str, ...]] = {}
+
+    def get_permissions(self):
+        checks = super().get_permissions()
+        self.required_capabilities = self.action_capabilities.get(self.action, ())
+        if self.required_capabilities:
+            checks.append(CapabilityPermission())
+        return checks
 
     def get_queryset(self):
         tenant_id = get_current_tenant_id() or getattr(self.request, "tenant_id", None)
@@ -231,6 +241,7 @@ class BaseProcurementViewSet(viewsets.ReadOnlyModelViewSet):
 
 
 class SupplierViewSet(BaseProcurementViewSet):
+    action_capabilities = {"approve": ("procurement.approve",), "suspend": ("procurement.approve",)}
     model = Supplier
     serializer_class = SupplierSerializer
 
@@ -306,6 +317,7 @@ class SupplierViewSet(BaseProcurementViewSet):
 
 
 class SupplierQualificationViewSet(BaseProcurementViewSet):
+    action_capabilities = {"verify": ("procurement.approve",)}
     model = SupplierQualification
     serializer_class = SupplierQualificationSerializer
 
@@ -315,7 +327,9 @@ class SupplierQualificationViewSet(BaseProcurementViewSet):
         supplier = serializer.validated_data["supplier"]
         if str(supplier.tenant_id) != str(self.current_tenant().pk):
             raise ValidationError({"supplier": "Supplier is outside this tenant."})
-        qualification = serializer.save(tenant=self.current_tenant())
+        qualification = serializer.save(
+            tenant=self.current_tenant(), submitted_by=request.user, submitted_at=timezone.now(),
+        )
         return Response(self.get_serializer(qualification).data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=["post"], url_path="verify")
@@ -348,6 +362,7 @@ class SupplierProductAgreementViewSet(BaseProcurementViewSet):
 
 
 class PurchaseRequisitionViewSet(BaseProcurementViewSet):
+    action_capabilities = {"approve": ("procurement.approve",)}
     model = PurchaseRequisition
     serializer_class = PurchaseRequisitionSerializer
 
@@ -411,6 +426,7 @@ class PurchaseRequisitionViewSet(BaseProcurementViewSet):
 
 
 class PurchaseOrderViewSet(BaseProcurementViewSet):
+    action_capabilities = {"approve": ("procurement.approve",), "send": ("procurement.approve",)}
     model = PurchaseOrder
     serializer_class = PurchaseOrderSerializer
 
@@ -588,6 +604,7 @@ class GoodsReceiptViewSet(BaseProcurementViewSet):
 
 
 class ReceivedBatchViewSet(BaseProcurementViewSet):
+    action_capabilities = {"quality_decision": ("quality.release",), "release": ("quality.release",)}
     model = ReceivedBatch
     serializer_class = ReceivedBatchSerializer
 
@@ -669,6 +686,9 @@ class ReceivingInspectionViewSet(BaseProcurementViewSet):
 
 
 class SupplierReturnViewSet(BaseProcurementViewSet):
+    action_capabilities = {
+        action_name: ("procurement.approve",) for action_name in ("approve", "reject", "close_credit")
+    }
     model = SupplierReturn
     serializer_class = SupplierReturnSerializer
 
@@ -772,6 +792,7 @@ class SupplierReturnViewSet(BaseProcurementViewSet):
 
 
 class ThreeWayMatchViewSet(BaseProcurementViewSet):
+    action_capabilities = {"create": ("procurement.write",)}
     model = ThreeWayMatch
     serializer_class = ThreeWayMatchSerializer
 
@@ -795,6 +816,8 @@ class ThreeWayMatchViewSet(BaseProcurementViewSet):
                 invoice_reference=serializer.validated_data["invoice_reference"],
                 invoice_amount=serializer.validated_data["invoice_amount"],
             )
+        except DuplicateInvoiceMatch as exc:
+            return Response({"detail": exc.messages[0]}, status=status.HTTP_409_CONFLICT)
         except (DjangoValidationError, DjangoPermissionDenied) as exc:
             return _service_error(exc)
         return Response(self.get_serializer(match).data, status=status.HTTP_201_CREATED)
@@ -807,6 +830,8 @@ class RequestForQuotationViewSet(BaseProcurementViewSet):
     awarding is the decision this module exists to govern, and it must not be
     reachable by writing a column.
     """
+
+    action_capabilities = {"award": ("procurement.approve",)}
 
     model = RequestForQuotation
     serializer_class = RequestForQuotationSerializer
@@ -928,6 +953,8 @@ class ReceivingSessionViewSet(BaseProcurementViewSet):
     keyed path cannot: goods that were never on this order, and batches that
     arrive already expired.
     """
+
+    action_capabilities = {"release_quarantine": ("quality.release",)}
 
     model = ReceivingSession
     serializer_class = ReceivingSessionSerializer

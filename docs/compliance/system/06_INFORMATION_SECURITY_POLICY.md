@@ -2,86 +2,114 @@
 <p><img src="../brand/tibatrace-logo.jpeg" alt="TibaTrace logo" width="150"> &nbsp; <img src="../brand/esenai-group-logo.png" alt="Esenai Group logo" width="200"></p>
 
 **TibaTrace · Esenai Group Ltd**<br>
-Branding edition: 26 October 2026. Assessment dates, evidence scope and approval decisions below remain controlling.
+Document edition: 2 November 2026. Evidence dates and recorded approval decisions remain controlling.
 <!-- TIBATRACE DOCUMENT BRANDING END -->
 
-# TibaTrace Information Security Policy — Draft
+# TibaTrace Information Security Policy
 
-**Status:** Draft for adoption by Esenai service owner and tenant controllers; reviewed against rc71 evidence on 26 October 2026<br>
-**Policy owner:** Esenai Group Ltd security lead (name to assign)  
-**Review cadence:** At least annually and after a material incident or architecture change
+**Prepared:** 2 November 2026<br>
+**Operator:** Esenai Group Ltd<br>
+**Accountable approval owner:** Sidney Chepkwony<br>
+**Privacy contact:** srobia@esenai.co.ke<br>
+**Evidence baseline:** server 1.0.0-rc75, source `39f3e0651fc21f1e9f017db6e9bbaaf3992640bf`, accepted 26 October 2026. This document review does not establish a fresh live inspection on 2 November.<br>
 
-## 1. Purpose and scope
+**Status:** Prepared for adoption; operation must be supported by the evidence register.
 
-This policy protects the confidentiality, integrity and availability of TibaTrace information and services, including patient and practitioner information, tenant business records, software, endpoints, credentials, backups and production infrastructure. It applies to Esenai personnel, tenant administrators and users, contractors, and approved subprocessors who access the system.
+## Scope and accountability
 
-The tenant controller remains responsible for its own lawful purposes, staff, endpoint security, user approvals and operational records. Esenai is responsible for the hosted service controls it operates under the service agreement. The contract and data-processing agreement determine specific responsibilities.
+This policy governs the hosted service, HQ, Windows and Android POS, clinical
+objects, staff, support, suppliers, source/build pipeline, backups and approved
+interfaces. Sidney Chepkwony is accountable for service approval, resource decisions
+and appointment of operating custodians. The privacy contact is srobia@esenai.co.ke.
+The responsible pharmacist reviews clinical safety; tenant managers approve local
+users and devices. A specialist operator may execute a task, but must be named in
+its change or incident record. The approval record contains the actual appointments.
 
-## 2. Security principles
+## Information handling
 
-1. Grant the least access needed for a named job; use tenant and branch scope.
-2. Keep platform-owner privileges explicit, limited and separately reviewed.
-3. Protect health data in transit and at rest. Newly stored clinical objects use the versioned application encryption keyring described in the encryption specification; provision, rotate and recover keys under named operational control. Also encrypt the host volume and backups. Do not treat application encryption as a substitute for database/volume/backup protection.
-4. Keep secrets out of source code, tickets, chat, and application data fields. Use the approved secret-management channel.
-5. Record security-relevant and clinical/business actions with actor, tenant, time, object and outcome where supported. Do not put unnecessary health data in logs.
-6. Ship only reviewed, immutable release artifacts with vulnerability and provenance evidence.
-7. Test backups and restore, not just backup-file creation.
-8. Report suspected compromise promptly and preserve evidence.
-9. Disable unconfigured external integrations and fail closed on unverified information.
-10. Retain and dispose of records under an approved schedule and legal hold.
+Treat patient records, prescriptions, identifiers and practitioner evidence as
+restricted health information. Treat credentials, encryption/signing keys and
+recovery codes as restricted secrets. Treat business ledgers, account/device data,
+support records and internal reports as confidential. Publish only material approved
+for public release. Use synthetic information for development, demonstrations and
+routine tests. Restrict exports and keep an inventory of authorized copies.
 
-## 3. Required controls
+## Identity and device controls
 
-### Identity and access
+Use named users, least privilege, tenant and branch boundaries, independent
+clinical/payment approvals and register/device activation. Review privileged access
+monthly and all user/device access quarterly under the proposed cadence. Disable
+leavers at the approved termination time and revoke lost-device access immediately
+after verification. Review suspected account compromise under the incident plan.
+Privileged MFA is required by this proposed policy; rc75 supports it, but enforcement,
+keys and enrollment were not activated in the accepted production evidence. Record
+that gap and complete supervised enrollment/recovery and signed native-client
+acceptance before enforcement. Do not claim MFA is already operational.
 
-- Individual accounts; no shared administrator account.
-- Capability-based access and tenant scoping; deny policies take precedence.
-- Prompt access removal when employment, role, contract or device authorization ends.
-- Periodic review of privileged and sensitive-data access; record owner, date and result.
-- Strong unique passwords and secure device/PIN handling. Require MFA for privileged access wherever available and document compensating controls if not available.
+## Cryptography and infrastructure
 
-### Infrastructure and application
+Use authenticated HTTPS, approved libraries and separate versioned keys by purpose.
+Restrict secret material to the approved runtime channel and designated custodians;
+never place it in source, documents, chat, support tickets or screenshots. Prove
+host/database/object/backup protection separately, preserve legacy read keys until
+approved expiry, and test rotation and isolated recovery before changing production
+keys. Keep key recovery independent of the primary VPS. Harden OS, database and
+network access, maintain time synchronization, restrict administrative entry and
+record patch/configuration changes. Hardware/provider encryption is not established
+by application field encryption alone.
 
-- Production HTTPS, secure cookies and hardened HTTP headers.
-- PostgreSQL TLS, isolated service credentials and restricted network exposure.
-- Redis restricted to the TibaTrace service boundary and protected with credentials.
-- Production secrets held outside the repository and release artifact.
-- Tenant-aware authorization and validation in the API; UI hiding is not an authorization control.
-- Approved malware scanner required for clinical uploads in production.
-- Separate backup access from routine application access; encrypt backups and verify integrity.
+## Secure development and change
 
-### Development and release
+Every release requires exact-source business tests, dependency/image scans, migration
+review, protected backup, immutable image references, checksums, provenance and dated
+acceptance. Reject failed release gates. Triage critical/high findings immediately;
+proposed targets are containment within one day and a verified fix or reviewed
+restriction within seven days, with medium findings reviewed within thirty days.
+Targets require adoption and do not waive clinical safety or regulator requirements.
+Preserve assessment scope and retest evidence. Independent testing must be authorized
+and carried out by a suitably qualified independent assessor.
 
-- Review changes affecting identity, tenancy, health workflows, audit, payment, encryption or retention.
-- Run the release gates required by the release workflow, including tests, dependency/image scanning, checksums and provenance.
-- Use immutable image digests and preserve the previous known-good release for rollback.
-- Do not use real patient or payment data for test fixtures unless explicitly authorized and protected.
-- Log and remediate vulnerabilities by severity and exposure; document accepted risk and expiry.
+## Documents and integrations
 
-### Physical, endpoint and personnel security
+Validate upload size/type, authorization, tenant ownership and integrity. Restrict
+downloads and retain truthful scan provenance. The instructed malware-scan deferral
+continues; the separate exception records exposure, controls, review and acceptance
+criteria. Do not approve that exception by omission or label a deferred object clean.
+Keep national, health, payment and prescription feeds disabled until recipient,
+authority, payload, endpoint, credentials, sandbox results and activation approval
+are recorded per tenant. Configuration scaffolding is not a provider certification.
 
-- Secure server, workstation and till access; apply supported OS updates and endpoint protection.
-- Encrypt managed laptops and removable backup media.
-- Protect printer output and printed labels/receipts from unauthorized collection.
-- Train authorized users on confidentiality, phishing, incident reporting and safe dispensing records.
+## Logging and continuity
 
-## 4. Security events and non-compliance
+Record high-risk actions without excess patient data or secrets. Review critical
+alerts daily under the proposed operating cadence. Protect checkpoints/log delivery
+outside routine administrator control and monitor continuity. Follow the retention,
+backup and disaster recovery documents. Approve achievable RPO/RTO after a witnessed
+production-scope restore. A release backup integrity check is not proof of recovery.
 
-Report suspected credential exposure, cross-tenant access, lost devices, malware, data exfiltration, unauthorized modification, backup failure, or unsafe release to the designated incident contact immediately. Preserve logs and records; do not delete or alter evidence. The incident lead classifies, contains and escalates under the Incident Response Plan.
+## Suppliers people and incidents
 
-## 5. Exceptions and approvals
+Approve contracts, confidentiality obligations, locations, support access and
+subprocessors before access or disclosure. Train staff before granting access and
+annually thereafter. Record attendance and confidentiality acknowledgement. Use the
+incident plan for containment, evidence preservation, controller notification and
+recovery. Review exceptions weekly while open; each needs an owner, expiry/review
+date, reason, compensating controls and recorded residual-risk decision.
 
-An exception must name the risk, affected system/data, compensating controls, accountable owner, expiry date and approval. No exception may waive a legal duty or permit cross-tenant disclosure.
+## Control evidence and review
 
-## 6. Measures and review evidence
+Retain access reviews, training, scans/retests, release approvals, contracts,
+key-custody records, backup/restore results, audit review and incident exercises.
+The rc75 [internal assessment](18_VULNERABILITY_ASSESSMENT_REPORT.md) reports the
+available release evidence and outstanding operating controls. This policy establishes
+requirements for adoption; it does not assert that the requirements have all been met.
 
-Keep current evidence for: access reviews, privileged accounts, security scans, patch actions, release approvals, backup jobs and restore tests, incident exercises, third-party contracts, endpoint status, security training and approved exceptions. The rc71 release record is point-in-time evidence only; it does not replace recurring controls. Privileged MFA, malware scanning, host/database at-rest protection and separate key custody remain open in the reviewed production boundary.
+## Adoption and evidence record
 
-## 7. Approval
-
-| Approver | Name | Signature/date |
-|---|---|---|
-| Esenai executive/service owner | To assign | Pending |
-| Security lead | To assign | Pending |
-| Tenant controller representative | Per tenant | Pending |
-| Data Protection Officer | To name | Pending |
+This is a completed proposal for accountable review. It takes effect only when
+Sidney Chepkwony records adoption and the privacy, clinical and technical reviewers
+complete the applicable checks in the [policy adoption record](31_POLICY_ADOPTION_AND_APPROVAL_RECORD.md).
+The effective date is the recorded adoption date; review is annual and after a
+material incident, processing change or regulator instruction. Proposed targets
+are not representations of current service performance. Unverified controls stay
+open in the [submission checklist](27_DHA_ATTACHMENT_COMPLETION_CHECKLIST.md).

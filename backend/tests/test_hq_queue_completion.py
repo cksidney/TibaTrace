@@ -29,6 +29,9 @@ def test_server_queue_paging_searches_beyond_first_page_and_does_not_leak_roles(
     body = client.get("/api/hq/workspace/", {"business_module":"patients", "business_page":2}).json()
     module = next(item for item in body["business_modules"] if item["key"] == "patients")
     assert (module["count"], module["page"], module["pages"], len(module["records"])) == (55, 2, 3, 25)
+    body = client.get("/api/hq/workspace/", {"business_module": "patients", "business_page": 2, "business_page_size": 8}).json()
+    module = next(item for item in body["business_modules"] if item["key"] == "patients")
+    assert (module["count"], module["page"], module["pages"], len(module["records"])) == (55, 2, 7, 8)
     body = client.get("/api/hq/workspace/", {"business_module":"patients", "business_q":"QUEUE-000"}).json()
     module = next(item for item in body["business_modules"] if item["key"] == "patients")
     assert module["count"] == 1 and module["records"][0]["reference"] == "QUEUE-000"

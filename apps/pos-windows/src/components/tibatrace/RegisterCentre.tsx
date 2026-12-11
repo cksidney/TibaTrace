@@ -364,7 +364,7 @@ function RegisterActionModal({
         ) : null}
 
         {action.kind === 'movement' ? (
-          <div style={formGrid}>
+          <div className="pos-dialog-fields" style={formGrid}>
             <label style={fieldLabel}>Movement type
               <select value={movementKind} onChange={(event) => setMovementKind(event.target.value)} style={input}>
                 {MOVEMENT_KINDS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -406,7 +406,7 @@ function RegisterActionModal({
           <Confirmation title="Accept till accountability" detail="The outgoing shift closes and a new accountable shift starts for the signed-in operator. The register session remains open." />
         ) : null}
 
-        <div style={modalActions}>
+        <div className="pos-dialog-actions" style={modalActions}>
           <button type="button" disabled={busy} onClick={onClose} style={secondaryButton}>{report ? 'Close' : 'Back'}</button>
           {!report ? (
             <button type="button" disabled={!ready} onClick={() => void submit()} style={primaryButton(ready)}>

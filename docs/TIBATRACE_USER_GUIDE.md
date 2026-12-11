@@ -1,10 +1,9 @@
 # TibaTrace — End-to-End Guide
 
-**Applies to:** v1.0.0-rc13 · **Production:** `https://tibatrace.esenai.co.ke`
+**Medicine sale workflow verified on HQ 1.0.0-rc121, 4 December 2026.** [Open TibaTrace HQ](https://tibatrace.esenai.co.ke/)
 
-This is the authoritative guide to TibaTrace. It runs the full length of the
-system: install it, configure it, use it at a pharmacy counter, report on it,
-and keep it running.
+Use this guide to configure TibaTrace, operate a pharmacy counter, and run the
+platform. The medicine sale workflow below follows the current HQ screens.
 
 Read the part that matches your role.
 
@@ -13,6 +12,7 @@ Read the part that matches your role.
 | [1. The system](#1-the-system) | everyone | What the pieces are and how they fit |
 | [2. Install and deploy](#2-install-and-deploy) | operations | First deployment, releases, rollback |
 | [3. Configure](#3-configure) | HQ administrators | Tenants, branches, users, catalogue, pricing |
+| [Enable a medicine for sale](#enable-a-medicine-for-sale) | Catalogue preparers, reviewers and till staff | Match, prepare, price, release and verify a medicine |
 | [4. The dispensing counter](#4-the-dispensing-counter) | pharmacy staff | The POS journey, start to finish |
 | [5. HQ workspaces](#5-hq-workspaces) | HQ operators | All twenty workspaces |
 | [6. Reporting](#6-reporting) | everyone | The catalogue, exports, validation receipts |
@@ -227,16 +227,113 @@ separates three concerns that many systems merge:
 - **Manufactured product** — a specific manufacturer's version of it
 - **Commercial SKU** — the sellable, stockable, priceable unit
 
-A SKU cannot exist without a manufactured product and a package definition. This
-is enforced by non-nullable foreign keys, and it is why **you cannot price an
-item before its catalogue governance is complete**. If pricing rejects a code
-with "select an existing tenant commercial SKU", the answer is to finish the
-catalogue entry, not to work around it.
+For a medicine, the commercial SKU links the manufactured product to the actual
+selling pack. HQ uses that SKU for branch availability, prices and stock. Follow
+the steps below to take an item from catalogue review to the POS.
+
+### Enable a medicine for sale
+
+Work through verified items in batches. A medicine can be sold or dispensed once
+its selling-pack SKU is active for the branch, its price is published and
+effective, and eligible stock is released to the location that serves the till.
+
+For TransElgon Apex, **Trans.Elgon** prepares the catalogue and opening stock.
+**Mercy** reviews the SKU, approves and publishes prices, and independently
+releases eligible stock. Use another authorised quality reviewer if Mercy
+prepared or reviewed that item's opening stock. Select branch **TEAP-001**,
+source **Quarantine** and saleable destination **TEAP Main** for the opening-stock
+workflow at TransElgon's main branch.
+
+#### 1. Find and match the medicine in HQ
+
+1. Select the tenant in HQ and open **Medicine catalogue → Items & opening
+   stock**. Search for the existing item before using **Add item**. On the
+   existing row, choose **Complete details**.
+2. Enter the **National Drug eTCD ID** from the exact **National catalogue**
+   entry and the **PPB registration number** on the actual medicine pack. HQ
+   shows the National Catalogue match when the IDs
+   agree, including the brand, generic medicine, strength, dosage form and
+   manufacturer where recorded. Saving the match fills blank **Brand**,
+   **Formulation** and **Active Ingredient** cells in the item catalogue.
+3. Compare the result with the actual pack. If the IDs disagree, correct the
+   reference or leave the item pending. Check the actual selling unit and pack,
+   acquisition cost, selling price, VAT treatment, tax inclusion, storage and
+   physical count. For example, if the pharmacy sells by tablet, enter both the
+   quantity and price per tablet. An actual pack barcode can be added when
+   available.
+4. Enter each actual batch number, expiry date and quantity. Batch quantities
+   must add up to the confirmed count. Reuse verified information already saved
+   in HQ. If HQ asks for reconfirmation and the count is still accurate, an
+   authorised manager can open **Opening stock progress and count sheets** and
+   choose **Confirm saved opening count** where available.
+   Save the setup details. **Details complete** means the row is ready for the
+   next catalogue or stock step.
+
+#### 2. Prepare and activate the selling-pack SKU
+
+1. Open **Opening stock**. Use **Show → Ready for medicine SKU** to find
+   completed medicine rows that still need a linked SKU. Open **Prepare SKU**
+   and search for an existing active SKU for the exact product and selling pack.
+2. When there is no matching SKU, choose **Create medicine SKU draft**. Use the
+   reserved code shown by HQ. Review the populated catalogue values and select
+   the package definition for the actual selling unit. If the required
+   manufacturer, ingredient or pack option is missing, ask the catalogue
+   administrator to verify that reference record.
+3. Save the draft. The catalogue reviewer opens **Medicine catalogue → Catalogue
+   workflows → Clinical products**, finds the verified draft and chooses
+   **Activate product**. Return to the opening-stock row after activation.
+
+#### 3. Stage stock and publish the price
+
+1. In **Opening stock**, choose **Stage opening setup** for the item. Select the
+   active SKU, correct branch and quarantine location. Confirm the product,
+   selling unit, storage and tax inclusion, then record the evidence and choose
+   **Stage for approval**. A positive opening count goes into quarantine, and
+   the saved selling price goes into a draft.
+2. For several verified items, use **Upload opening stock** and the
+   **Download with pending items** template. Keep the existing item identifiers
+   and version fields. Select **Preview**, correct the flagged rows and use
+   **Save and stage verified items** for the eligible rows. See the
+   [opening-stock file guide](operations/LEGACY_ITEM_INITIAL_SETUP.md#one-file-opening-stock).
+3. The preparer opens **Pricing**, selects the linked retail price book and
+   its draft in **Versions**, reviews **View prices**, then selects **Submit for
+   review**. The independent reviewer selects **Approve version**, then an
+   authorised publisher selects **Publish version**. Confirm that the version
+   is active on the sale date and applies to the branch. For TransElgon, use the
+   **Default Tenant Retail Book** (`DEFAULT-RETAIL`).
+
+#### 4. Release the batches and check the POS
+
+1. The independent quality reviewer opens **Medicine catalogue → Items &
+   opening stock → Opening stock → Release opening stock**. Select the branch,
+   quarantine location and saleable location. Record the inspection evidence
+   and select **Preview**.
+2. Verify the actual batches, expiry dates, quantities and destination. Select
+   the inspected eligible items, confirm the inspection, and choose **Release
+   eligible stock**. For a single item, the row's **Independent release** action
+   leads to **Release verified opening stock**. Confirm the item's status is
+   **Released**. Replenish a confirmed zero count through the normal receiving
+   and quality-release workflow.
+3. Sign in on the enrolled POS for the same branch and open the register from
+   **Register**. For an item eligible for retail, use **Retail**, select the
+   release destination in **Retail store**, and search by SKU or scan the actual
+   pack barcode. For a prescription-only medicine, use **Clinical** and follow
+   the verified prescription workflow. Check the selling unit, effective price
+   and available quantity before completing the transaction.
+
+**If the medicine is missing from POS**, check the stage it reached in HQ.
+
+| What HQ shows | Where to act |
+|---|---|
+| **In progress** or a mismatched eTCD and PPB pair | Open **Complete details** and resolve the listed evidence gaps. |
+| **Details complete**, with a selling-pack SKU needed | Open **Prepare SKU**, then have the catalogue reviewer activate the draft. |
+| **Quarantined** or **Price review** | Check the linked version in **Pricing**. Confirm the price is published and effective, then independently release eligible physical stock. |
+| **Released** and still missing from the till | Check the till's branch and selected store, available stock, effective price and whether the medicine belongs in **Retail** or **Clinical**. |
 
 ### Bulk tenant catalogue and retail prices
 
-To start with your own item list, use **Medicine catalogue → Upload items &
-prepare stock take → Upload item list**. Download the universal CSV template or
+To start with your own item list, use **Medicine catalogue → Items & opening
+stock → Upload item list**. Download the universal CSV template or
 export the existing item sheet as CSV UTF-8. Map its headings to the canonical
 item fields, fill the required code and name, and add the sales unit when it is
 known. Missing units and suspect barcodes are flagged for review and must be
@@ -260,7 +357,7 @@ atomic operation.
 
 Selecting a national product does not make it a sellable SKU. Complete its
 manufacturer, package and tenant commercial-SKU governance first. In
-**Pricing**, choose **Bulk upload price draft**, download the template, and
+**Pricing**, choose **Import CSV**, download the retail price template, and
 provide `sku_code`, `unit_price`, `minimum_allowed_price`, and
 `tax_inclusive`. This upload can only save to the tenant's editable retail
 draft; it never changes a till price directly. Submit, independent approval,
@@ -363,8 +460,11 @@ and can be reprinted — reprints are logged.
 
 ### 4.3 Retail sales
 
-Retail Workspace handles over-the-counter sales that are not against a
-prescription. Same payment and till handling; no clinical gate.
+Use **Retail** for items eligible for over-the-counter sale. Select the store
+holding the released stock, then use **Start new sale** and scan the actual pack
+barcode or search by SKU. Use **Clinical** for prescription-only medicines. See
+[Enable a medicine for sale](#enable-a-medicine-for-sale) if a medicine is missing
+or the price is unavailable.
 
 ### 4.4 Working offline
 

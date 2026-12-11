@@ -557,14 +557,17 @@ export async function loadHQOverview(signal?: AbortSignal): Promise<HQOverview> 
   return (await response.json()) as HQOverview;
 }
 
-export async function loadHQWorkspace(signal?: AbortSignal, business?: { readonly module: string; readonly q: string; readonly page: number }): Promise<HQWorkspaceData> {
+export async function loadHQWorkspace(signal?: AbortSignal, business?: { readonly module: string; readonly q: string; readonly page: number; readonly pageSize?: number | undefined }): Promise<HQWorkspaceData> {
   const request: RequestInit = {
     credentials: 'include',
     headers: { Accept: 'application/json', ...tenantHeaders() },
   };
   if (signal) request.signal = signal;
 
-  const parameters = business ? `?${new URLSearchParams({ business_module: business.module, business_q: business.q, business_page: String(business.page) })}` : '';
+  const parameters = business ? `?${new URLSearchParams({
+    business_module: business.module, business_q: business.q, business_page: String(business.page),
+    ...(business.pageSize === undefined ? {} : { business_page_size: String(business.pageSize) }),
+  })}` : '';
   const response = await fetch(`/api/hq/workspace/${parameters}`, request);
   if (!response.ok) {
     throw new HQApiError(response.status, `HQ workspace request failed with ${response.status}.`);
@@ -773,13 +776,26 @@ export interface LegacySetupReview {
   readonly counted_on?: string | null;
   readonly tax_category?: string;
   readonly master_catalogue_code?: string;
+  readonly ppb_registration_number?: string;
   readonly barcode?: string;
   readonly notes?: string;
   readonly excluded?: boolean;
+  readonly opening_sku_code?: string;
+  readonly opening_storage?: 'AMBIENT' | 'COLD_CHAIN';
+  readonly opening_tax_inclusive?: boolean;
+  readonly opening_branch?: string;
+  readonly opening_quarantine?: string;
   readonly batches?: readonly { readonly batch_number: string; readonly expiry_date: string; readonly quantity: string }[];
 }
 
 export interface LegacySetupItem {
+  readonly catalogue_cells?: readonly string[];
+  readonly count_confirmation?: {
+    readonly counted_on: string;
+    readonly confirmed_at: string;
+    readonly branch: string;
+    readonly branch_id: string;
+  } | null;
   readonly completion?: {
     readonly phase: string;
     readonly sku_id: string;
@@ -797,7 +813,9 @@ export interface LegacySetupItem {
   readonly source_row: number;
   readonly legacy_code: string;
   readonly proposed_sku_code: string;
+  readonly assigned_sku_code?: string;
   readonly source_name: string;
+  readonly display_name?: string;
   readonly source_uom: string;
   readonly source_cost: string;
   readonly source_price: string;
@@ -814,6 +832,8 @@ export interface LegacySetupItem {
   readonly source_stock: { readonly page?: number; readonly file?: string; readonly raw?: Readonly<Record<string, unknown>> };
   readonly source_issues: readonly string[];
   readonly review: LegacySetupReview;
+  readonly national_candidates?: readonly Pick<GovernmentCatalogueMedicine,
+    'code' | 'generic_name' | 'brand_name' | 'dosage_form' | 'strength' | 'manufacturer_name'>[];
   readonly status: string;
   readonly missing_details: readonly string[];
   readonly updated_at: string;
@@ -821,6 +841,7 @@ export interface LegacySetupItem {
 }
 
 export interface LegacySetupPage {
+  readonly catalogue_headings?: readonly string[];
   readonly summary: { readonly total: number; readonly positive_stock: number; readonly negative_stock: number; readonly details_complete: number; readonly excluded: number };
   readonly count: number;
   readonly page: number;
@@ -828,6 +849,8 @@ export interface LegacySetupPage {
   readonly source_date: string | null;
   readonly can_edit: boolean;
   readonly can_lock_catalogue: boolean;
+  readonly can_stage_opening_file?: boolean;
+  readonly can_release_opening_file?: boolean;
   readonly catalogue_lock: {
     readonly is_locked: boolean;
     readonly version: number;
@@ -845,14 +868,28 @@ export interface LegacySetupPage {
   readonly results: readonly LegacySetupItem[];
 }
 
-export async function loadLegacySetup(q: string, stock: string, page: number, signal?: AbortSignal, tenantId = ''): Promise<LegacySetupPage> {
+export async function loadLegacySetup(q: string, stock: string, page: number, signal?: AbortSignal, tenantId = '', pageSize?: number, sort = ''): Promise<LegacySetupPage> {
   const params = new URLSearchParams({ q, stock, page: String(page) });
+  if (pageSize !== undefined) params.set('page_size', String(pageSize));
+  if (sort) params.set('sort', sort);
   const response = await fetch(`/api/medicines/initial-setup/?${params}`, {
     credentials: 'include', headers: { Accept: 'application/json', ...tenantHeaders(tenantId) }, ...(signal ? { signal } : {}),
   });
   if (!response.ok) throw new HQApiError(response.status, `Initial item setup could not be loaded (${response.status}).`);
   return await response.json() as LegacySetupPage;
 }
+
+export const addTenantSetupItem = (payload: {
+  readonly request_id: string;
+  readonly name: string;
+  readonly item_kind: string;
+  readonly sales_unit: string;
+  readonly pack_description: string;
+  readonly barcode: string;
+  readonly ppb_registration_number: string;
+}, csrfToken: string, tenantId = '') => mutateJson<LegacySetupItem>(
+  '/api/medicines/initial-setup/add/', 'POST', payload, csrfToken, tenantId,
+);
 
 export interface TenantItemImportResult {
   readonly dry_run: boolean;
@@ -897,10 +934,63 @@ export async function downloadOpeningStocktakeTemplate(tenantId = '', importId =
 
 export async function downloadStarterItemCatalogue(tenantId = ''): Promise<void> {
   await downloadItemSetupCsv(
-    '/api/medicines/initial-setup/starter-item-template/', tenantId,
-    'tibatrace-starter-items-v1.csv', 'The starter item list could not be downloaded.',
+    '/api/medicines/initial-setup/starter-item-template/?layout=item-master', tenantId,
+    'tibatrace-starter-item-list.csv', 'The starter item list could not be downloaded.',
   );
 }
+
+export async function downloadTenantItemCatalogue(tenantId: string, source: 'tenant' | 'blank'): Promise<void> {
+  await downloadItemSetupCsv(
+    `/api/medicines/initial-setup/item-list/?source=${source}`,
+    tenantId, source === 'blank' ? 'tibatrace-universal-items-template.csv' : 'tibatrace-item-list.csv',
+    'The item list could not be downloaded.',
+  );
+}
+
+export interface OpeningStockResult {
+  readonly preview_token: string;
+  readonly dry_run: boolean;
+  readonly replayed?: boolean;
+  readonly staged?: number;
+  readonly pending?: number;
+  readonly corrections?: number;
+  readonly ready?: number;
+  readonly items: readonly {
+    readonly id?: string;
+    readonly row?: number;
+    readonly code: string;
+    readonly name?: string;
+    readonly status: string;
+    readonly issues: readonly string[];
+    readonly counted_quantity?: string;
+    readonly sales_unit?: string;
+    readonly national_medicine_code?: string;
+    readonly batches?: LegacySetupReview['batches'];
+  }[];
+}
+
+export async function downloadOpeningFileTemplate(tenantId: string, source: 'blank' | 'pending' | 'starter'): Promise<void> {
+  const query = source === 'starter' ? 'source=starter' : `prefill=${source === 'pending'}`;
+  await downloadItemSetupCsv(
+    `/api/medicines/initial-setup/opening-file/template/?${query}`,
+    tenantId, 'tibatrace-opening-stock-upload.csv', 'The opening-stock template could not be downloaded.',
+  );
+}
+
+export const runOpeningStockFile = (
+  mode: 'upload' | 'release', payload: Readonly<Record<string, unknown>>, csrfToken: string, tenantId: string,
+) => mutateJson<OpeningStockResult>(
+  `/api/medicines/initial-setup/opening-file/${mode === 'release' ? 'release/' : ''}`,
+  'POST', payload, csrfToken, tenantId,
+);
+
+export const confirmPreviousOpeningCount = (
+  payload: { readonly branch_id: string; readonly counted_on: string; readonly reason: string },
+  csrfToken: string,
+  tenantId: string,
+) => mutateJson<{ readonly counted_on: string; readonly confirmed: number; readonly skipped: number }>(
+  '/api/medicines/initial-setup/confirm-count/', 'POST', payload, csrfToken, tenantId,
+);
 
 async function downloadItemSetupCsv(path: string, tenantId: string, fallbackFilename: string, errorMessage: string, accept = 'text/csv'): Promise<void> {
   const response = await fetch(path, {
@@ -922,6 +1012,10 @@ async function downloadItemSetupCsv(path: string, tenantId: string, fallbackFile
 export const saveLegacySetupReview = (item: LegacySetupItem, review: LegacySetupReview, csrfToken: string, tenantId = '') =>
   mutateJson<LegacySetupItem>(`/api/medicines/initial-setup/${encodeURIComponent(item.id)}/review/`, 'POST',
     { review, expected_updated_at: item.updated_at }, csrfToken, tenantId);
+
+export const saveLegacySetupDisplayName = (item: LegacySetupItem, displayName: string, csrfToken: string, tenantId = '') =>
+  mutateJson<LegacySetupItem>(`/api/medicines/initial-setup/${encodeURIComponent(item.id)}/display-name/`, 'POST',
+    { display_name: displayName, expected_updated_at: item.updated_at }, csrfToken, tenantId);
 
 export const stageLegacySetup = (item: LegacySetupItem, values: { readonly sku_id?: string | null; readonly branch_id: string; readonly quarantine_location_id: string; readonly product_match_confirmed: boolean; readonly unit_match_confirmed: boolean; readonly storage_requirement: string; readonly tax_inclusive: boolean; readonly reason: string }, csrfToken: string, tenantId = '') =>
   mutateJson<LegacySetupItem>(`/api/medicines/initial-setup/${encodeURIComponent(item.id)}/stage/`, 'POST', { ...values, expected_updated_at: item.updated_at }, csrfToken, tenantId);
@@ -1875,9 +1969,10 @@ export interface CommercialPriceOptions {
   readonly more_skus: boolean; readonly can_edit: boolean; readonly can_approve: boolean; readonly can_publish: boolean;
 }
 export const loadCommercialLists = (tenantId: string, signal?: AbortSignal) => getTenantCollection<CommercialPriceList>('/api/sales/price-lists/', tenantId, signal);
-export const loadCommercialEntries = (tenantId: string, signal?: AbortSignal) => getTenantCollection<CommercialPriceEntry>('/api/sales/price-entries/', tenantId, signal);
-export const loadCommercialPriceOptions = (tenantId: string, query: string, signal?: AbortSignal) =>
-  getTenantJson<CommercialPriceOptions>(`/api/sales/price-lists/workspace-options/?q=${encodeURIComponent(query)}`, tenantId, signal);
+export const loadCommercialEntries = (tenantId: string, query: WorkspacePageQuery, signal?: AbortSignal) =>
+  loadWorkspacePage<CommercialPriceEntry>('/api/sales/price-entries/', tenantId, query, { price_list: query.scope }, signal);
+export const loadCommercialPriceOptions = (tenantId: string, signal?: AbortSignal) =>
+  getTenantJson<CommercialPriceOptions>('/api/sales/price-lists/workspace-options/?include_skus=false', tenantId, signal);
 export const saveCommercialList = (payload: unknown, tenantId: string, csrfToken: string) => mutateJson<CommercialPriceList>('/api/sales/price-lists/', 'POST', payload, csrfToken, tenantId);
 export const saveCommercialEntry = (id: string, payload: unknown, tenantId: string, csrfToken: string) =>
   mutateJson<CommercialPriceEntry>(`/api/sales/price-entries/${id ? `${encodeURIComponent(id)}/` : ''}`, id ? 'PATCH' : 'POST', payload, csrfToken, tenantId);
@@ -1909,17 +2004,28 @@ export interface PriceBookVersion {
   readonly approved_at: string | null;
   readonly published_at: string | null;
   readonly entry_count: number;
+  readonly prepared_by_current_user?: boolean;
 }
 
 export interface PriceBookEntry {
   readonly id: string;
   readonly sku_code: string;
+  readonly sku_name?: string;
+  readonly sales_unit?: string;
   readonly version_number: number;
   readonly unit_price: Money;
   readonly minimum_quantity: string;
   readonly maximum_quantity: string | null;
   readonly minimum_allowed_price: Money | null;
   readonly tax_inclusive: boolean;
+}
+
+export interface PriceBookWorkspaceAccess {
+  readonly can_manage: boolean;
+  readonly can_approve: boolean;
+  readonly can_publish: boolean;
+  readonly can_review_overrides: boolean;
+  readonly branches: readonly { readonly id: string; readonly name: string; readonly code: string }[];
 }
 
 export interface PriceAssignment {
@@ -2015,6 +2121,9 @@ export interface PriceDraftResult {
 export const loadPriceBooks = (tenantId = '', signal?: AbortSignal) =>
   getTenantCollection<PriceBookSummary>('/api/pricing/books/', tenantId, signal);
 
+export const loadPriceBookWorkspaceAccess = (tenantId: string, signal?: AbortSignal) =>
+  getTenantJson<PriceBookWorkspaceAccess>('/api/pricing/books/workspace/', tenantId, signal);
+
 export const loadPriceBookVersions = (bookId = '', tenantId = '', signal?: AbortSignal) =>
   getTenantCollection<PriceBookVersion>(
     bookId ? `/api/pricing/versions/?price_book=${encodeURIComponent(bookId)}` : '/api/pricing/versions/',
@@ -2022,31 +2131,72 @@ export const loadPriceBookVersions = (bookId = '', tenantId = '', signal?: Abort
     signal,
   );
 
-export const loadPriceBookEntries = (versionId = '', tenantId = '', signal?: AbortSignal) =>
-  getTenantCollection<PriceBookEntry>(
-    versionId ? `/api/pricing/entries/?version=${encodeURIComponent(versionId)}` : '/api/pricing/entries/',
-    tenantId,
-    signal,
-  );
+export const WORKSPACE_PAGE_SIZE = 8;
 
-export const loadPriceAssignments = (tenantId = '', signal?: AbortSignal) =>
-  getTenantCollection<PriceAssignment>('/api/pricing/assignments/', tenantId, signal);
+export interface WorkspacePageQuery {
+  readonly page: number;
+  readonly search: string;
+  readonly scope: string;
+}
 
-export const loadAppliedPrices = (tenantId = '', signal?: AbortSignal) =>
-  getTenantCollection<AppliedPriceSnapshot>('/api/pricing/applied/', tenantId, signal);
+export interface WorkspacePage<Row> {
+  readonly rows: readonly Row[];
+  readonly count: number;
+}
 
-export const loadPriceOverrides = (pendingOnly = false, tenantId = '', signal?: AbortSignal) =>
-  getTenantCollection<ManualPriceOverride>(
-    pendingOnly ? '/api/pricing/overrides/?pending=true' : '/api/pricing/overrides/',
-    tenantId,
-    signal,
-  );
+async function loadWorkspacePage<Row>(
+  path: string, tenantId: string, query: WorkspacePageQuery, filters: Record<string, string>, signal?: AbortSignal,
+): Promise<WorkspacePage<Row>> {
+  const params = new URLSearchParams({
+    ...filters, page: String(query.page), page_size: String(WORKSPACE_PAGE_SIZE), search: query.search,
+  });
+  const response = await getTenantJson<Paginated<Row> | readonly Row[]>(`${path}?${params}`, tenantId, signal);
+  if (!('count' in response) && Array.isArray(response)) {
+    const start = (query.page - 1) * WORKSPACE_PAGE_SIZE;
+    return { rows: response.slice(start, start + WORKSPACE_PAGE_SIZE), count: response.length };
+  }
+  const rows = collectionRows(response);
+  return { rows, count: 'count' in response ? response.count ?? rows.length : rows.length };
+}
 
-export const loadPriceLocks = (tenantId = '', signal?: AbortSignal) =>
-  getTenantCollection<PriceLock>('/api/pricing/locks/', tenantId, signal);
+export const loadPriceBookEntries = (tenantId: string, query: WorkspacePageQuery, signal?: AbortSignal) =>
+  loadWorkspacePage<PriceBookEntry>('/api/pricing/entries/', tenantId, query, { version: query.scope }, signal);
+
+export const loadPriceAssignments = (tenantId: string, query: WorkspacePageQuery, signal?: AbortSignal) =>
+  loadWorkspacePage<PriceAssignment>('/api/pricing/assignments/', tenantId, query, {}, signal);
+
+export const loadAppliedPrices = (tenantId: string, query: WorkspacePageQuery, signal?: AbortSignal) =>
+  loadWorkspacePage<AppliedPriceSnapshot>('/api/pricing/applied/', tenantId, query, {}, signal);
+
+export const loadPriceOverrides = (tenantId: string, query: WorkspacePageQuery, signal?: AbortSignal) =>
+  loadWorkspacePage<ManualPriceOverride>('/api/pricing/overrides/', tenantId, query, {}, signal);
+
+export const loadPriceLocks = (tenantId: string, query: WorkspacePageQuery, signal?: AbortSignal) =>
+  loadWorkspacePage<PriceLock>('/api/pricing/locks/', tenantId, query, {}, signal);
 
 export const loadTenantSkus = (tenantId: string, signal?: AbortSignal) =>
   getTenantCollection<HQSku>('/api/medicines/skus/?page_size=100', tenantId, signal);
+
+export const searchTenantSkus = (tenantId: string, search: string, signal?: AbortSignal) =>
+  getTenantCollection<HQSku>(`/api/medicines/skus/?page_size=100&search=${encodeURIComponent(search)}`, tenantId, signal);
+
+export const loadPricingSkuChoices = (tenantId: string, query: WorkspacePageQuery, signal?: AbortSignal) =>
+  loadWorkspacePage<HQSku>('/api/medicines/skus/', tenantId, query, { priceable: query.scope }, signal);
+
+export const loadCatalogueSkuPage = (tenantId: string, query: WorkspacePageQuery, signal?: AbortSignal) =>
+  loadWorkspacePage<HQSku>('/api/medicines/skus/', tenantId, query, { status: query.scope }, signal);
+
+export const loadCatalogueSubstancePage = (tenantId: string, query: WorkspacePageQuery, signal?: AbortSignal) =>
+  loadWorkspacePage<ActiveSubstanceSummary>('/api/medicines/substances/', tenantId, query, {}, signal);
+
+export const loadCatalogueClinicalPage = (tenantId: string, query: WorkspacePageQuery, signal?: AbortSignal) =>
+  loadWorkspacePage<ClinicalProductSummary>('/api/medicines/clinical-products/', tenantId, query, {}, signal);
+
+export const loadCatalogueManufacturedPage = (tenantId: string, query: WorkspacePageQuery, signal?: AbortSignal) =>
+  loadWorkspacePage<ManufacturedProductSummary>('/api/medicines/manufactured-products/', tenantId, query, {}, signal);
+
+export const loadCatalogueManufacturerPage = (tenantId: string, query: WorkspacePageQuery, signal?: AbortSignal) =>
+  loadWorkspacePage<ManufacturerSummary>('/api/medicines/manufacturers/', tenantId, query, {}, signal);
 
 export const saveTenantPriceDraft = (
   payload: {
@@ -2087,11 +2237,13 @@ export const transitionPriceBookVersion = (
   versionId: string,
   action: 'approve' | 'publish' | 'submit',
   csrfToken: string,
+  tenantId = '',
 ) => mutateJson<PriceBookVersion>(
   `/api/pricing/versions/${encodeURIComponent(versionId)}/${action}/`,
   'POST',
   {},
   csrfToken,
+  tenantId,
 );
 
 export const decidePriceOverride = (
@@ -2099,11 +2251,13 @@ export const decidePriceOverride = (
   decision: 'approve' | 'reject',
   csrfToken: string,
   reason = '',
+  tenantId = '',
 ) => mutateJson<ManualPriceOverride>(
   `/api/pricing/overrides/${encodeURIComponent(overrideId)}/${decision}/`,
   'POST',
   decision === 'reject' ? { reason } : {},
   csrfToken,
+  tenantId,
 );
 
 export async function resolvePrice(
@@ -2115,6 +2269,7 @@ export async function resolvePrice(
     readonly currency?: string;
   },
   signal?: AbortSignal,
+  tenantId = '',
 ): Promise<PriceResolutionResult> {
   const searchParams = new URLSearchParams();
   if (params.branch) searchParams.set('branch', params.branch);
@@ -2125,7 +2280,7 @@ export async function resolvePrice(
 
   const request: RequestInit = {
     credentials: 'include',
-    headers: { Accept: 'application/json', ...tenantHeaders() },
+    headers: { Accept: 'application/json', ...tenantHeaders(tenantId) },
   };
   if (signal) request.signal = signal;
 
@@ -2601,6 +2756,8 @@ export interface CatalogueIntakeInput {
   readonly package_definition_id: string;
   readonly default_barcode: string;
   readonly tax_category: string;
+  readonly opening_item_id?: string;
+  readonly opening_expected_updated_at?: string;
 }
 
 export interface GovernmentCatalogueMedicine {
@@ -3551,6 +3708,21 @@ export interface HQStocktakeSession {
 export const loadInventoryLocations = (tenantId: string, signal?: AbortSignal) =>
   getTenantCollection<HQInventoryLocationItem>('/api/inventory/locations/', tenantId, signal);
 
+export const loadInventoryLocationPage = (tenantId: string, query: WorkspacePageQuery, signal?: AbortSignal) =>
+  loadWorkspacePage<HQInventoryLocationItem>('/api/inventory/locations/', tenantId, query, {}, signal);
+
+export const loadInventoryBalancePage = (tenantId: string, query: WorkspacePageQuery, signal?: AbortSignal) =>
+  loadWorkspacePage<HQInventoryBalanceItem>('/api/inventory/balances/', tenantId, query, {}, signal);
+
+export const loadInventoryLedgerPage = (tenantId: string, query: WorkspacePageQuery, signal?: AbortSignal) =>
+  loadWorkspacePage<HQInventoryLedgerItem>('/api/inventory/ledger/', tenantId, query, {}, signal);
+
+export const loadInventoryBatchPage = (tenantId: string, query: WorkspacePageQuery, signal?: AbortSignal) =>
+  loadWorkspacePage<HQInventoryBatchItem>('/api/inventory/batches/', tenantId, query, {}, signal);
+
+export const loadInventoryReservationPage = (tenantId: string, query: WorkspacePageQuery, signal?: AbortSignal) =>
+  loadWorkspacePage<HQInventoryReservationItem>('/api/inventory/reservations/', tenantId, query, {}, signal);
+
 export const loadInventoryBranches = (tenantId: string, signal?: AbortSignal) =>
   getTenantCollection<HQInventoryBranch>('/api/inventory/locations/branches/', tenantId, signal);
 
@@ -3583,6 +3755,19 @@ export const loadStockTransfers = (tenantId: string, signal?: AbortSignal) =>
 
 export const loadStocktakes = (tenantId: string, signal?: AbortSignal) =>
   getTenantCollection<HQStocktakeSession>('/api/inventory/stocktakes/', tenantId, signal);
+
+export const loadStockTransferPage = (tenantId: string, query: WorkspacePageQuery, signal?: AbortSignal) =>
+  loadWorkspacePage<HQStockTransfer>('/api/inventory/transfers/', tenantId, query, {}, signal);
+
+export type HQStocktakeSummary = Pick<HQStocktakeSession, 'id' | 'branch_name' | 'scope' | 'status' | 'document_number' | 'created_at'> & {
+  readonly count_lines: number;
+};
+
+export const loadStocktakePage = (tenantId: string, query: WorkspacePageQuery, signal?: AbortSignal) =>
+  loadWorkspacePage<HQStocktakeSummary>('/api/inventory/stocktakes/', tenantId, query, {}, signal);
+
+export const loadStocktakeSession = (id: string, tenantId: string, signal?: AbortSignal) =>
+  getTenantJson<HQStocktakeSession>(`/api/inventory/stocktakes/${encodeURIComponent(id)}/`, tenantId, signal);
 
 export const loadStocktakeAccess = (tenantId: string, signal?: AbortSignal) =>
   getTenantJson<{ readonly can_manage: boolean }>('/api/inventory/stocktakes/access/', tenantId, signal);

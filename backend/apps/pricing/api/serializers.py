@@ -12,8 +12,11 @@ answering.
 """
 from __future__ import annotations
 
+from datetime import date
+
 from rest_framework import serializers
 
+from apps.pricing.catalogue import PriceCatalogue
 from apps.pricing.models import (
     AppliedPriceSnapshot,
     ManualPriceOverride,
@@ -36,18 +39,8 @@ class PriceBookSerializer(serializers.ModelSerializer):
         ]
 
     def get_live_version(self, book) -> int | None:
-        """The version a till would charge from today, if any.
-
-        A book with no live version is configured but inert, and that is worth
-        seeing on the list rather than discovering when nothing prices.
-        """
-        version = (
-            PriceBookVersion.all_objects.filter(
-                tenant_id=book.tenant_id, price_book=book, status="ACTIVE"
-            )
-            .order_by("-version_number")
-            .first()
-        )
+        """Match the resolver's choice of version for an enabled book today."""
+        version = PriceCatalogue.live_version(price_book=book, service_date=date.today()) if book.is_active else None
         return version.version_number if version else None
 
 
@@ -55,12 +48,13 @@ class PriceBookVersionSerializer(serializers.ModelSerializer):
     price_book_code = serializers.CharField(source="price_book.code", read_only=True)
     entry_count = serializers.SerializerMethodField()
     is_published = serializers.BooleanField(read_only=True)
+    prepared_by_current_user = serializers.SerializerMethodField()
 
     class Meta:
         model = PriceBookVersion
         fields = [
             "id", "price_book_code", "version_number", "status", "is_published",
-            "effective_from", "effective_to", "approved_at", "published_at",
+            "effective_from", "effective_to", "approved_at", "published_at", "prepared_by_current_user",
             "entry_count",
         ]
 
@@ -70,15 +64,23 @@ class PriceBookVersionSerializer(serializers.ModelSerializer):
             version=version,
         ).count()
 
+    def get_prepared_by_current_user(self, version) -> bool:
+        request = self.context.get("request")
+        return version.created_by_id is not None and version.created_by_id == getattr(
+            getattr(request, "user", None), "pk", None
+        )
+
 
 class PriceBookEntrySerializer(serializers.ModelSerializer):
     sku_code = serializers.CharField(source="sku.sku_code", read_only=True)
+    sku_name = serializers.CharField(source="sku.display_name", read_only=True)
+    sales_unit = serializers.CharField(source="sku.package_definition.unit_of_measure", read_only=True)
     version_number = serializers.IntegerField(source="version.version_number", read_only=True)
 
     class Meta:
         model = PriceBookEntry
         fields = [
-            "id", "sku_code", "version_number", "unit_price", "minimum_quantity",
+            "id", "sku_code", "sku_name", "sales_unit", "version_number", "unit_price", "minimum_quantity",
             "maximum_quantity", "minimum_allowed_price", "tax_inclusive",
         ]
 

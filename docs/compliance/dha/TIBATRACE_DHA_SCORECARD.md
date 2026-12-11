@@ -2,14 +2,14 @@
 <p><img src="../brand/tibatrace-logo.jpeg" alt="TibaTrace logo" width="150"> &nbsp; <img src="../brand/esenai-group-logo.png" alt="Esenai Group logo" width="200"></p>
 
 **TibaTrace · Esenai Group Ltd**<br>
-Branding edition: 26 October 2026. Assessment dates, evidence scope and approval decisions below remain controlling.
+Document edition: 2 November 2026. Evidence dates and recorded approval decisions remain controlling.
 <!-- TIBATRACE DOCUMENT BRANDING END -->
 
 # TibaTrace DHA evidence gate status
 
-**Updated:** 26 October 2026<br>
-**Production server baseline:** `1.0.0-rc71`, commit `2965194a29311314e8a5772adfeee5af8c14a8f2`<br>
-**Local source change:** `f8ea5cd` is not deployed<br>
+**Updated:** 2 November 2026<br>
+**Production server baseline:** `1.0.0-rc75`, source `39f3e0651fc21f1e9f017db6e9bbaaf3992640bf` (accepted 26 October 2026)<br>
+**Identifier remediation:** shipped and accepted in rc74; MFA/checkpoint/recovery support shipped in rc75; activation and custody remain separate<br>
 **Result:** **NOT READY TO REPRESENT AS VERIFIED/APPROVED FROM THIS EVIDENCE SET**. This is not an official DHA score or certification decision.
 
 An August 2026 scorecard reported 81.5% and “CERTIFICATION READY” against rc5. That estimate is withdrawn for current decisions. It was not a DHA finding and must not be used as a readiness claim. The owner states TibaTrace is certified; current certificate and go-live scope were not found or issuer-verified in the reviewed evidence. The system DPIA is **NOT APPROVED**.

@@ -2,12 +2,12 @@
 <p><img src="../brand/tibatrace-logo.jpeg" alt="TibaTrace logo" width="150"> &nbsp; <img src="../brand/esenai-group-logo.png" alt="Esenai Group logo" width="200"></p>
 
 **TibaTrace · Esenai Group Ltd**<br>
-Branding edition: 26 October 2026. Assessment dates, evidence scope and approval decisions below remain controlling.
+Document edition: 2 November 2026. Evidence dates and recorded approval decisions remain controlling.
 <!-- TIBATRACE DOCUMENT BRANDING END -->
 
 # TibaTrace System User Manual
 
-**Applies to:** operational workflows documented against the product; deployed server baseline rc71 (25 October 2026). Native-client binary versions and physical devices require separate release-inventory verification.<br>
+**Applies to:** operational workflows documented against the product; last accepted server baseline rc75 (26 October 2026). Native-client binary versions and physical devices require separate release-inventory verification.<br>
 **Audience:** platform owners, tenant administrators, pharmacy managers, cashiers, pharmacists, inventory and reporting staff  
 **Companion:** [existing end-to-end guide](../../TIBATRACE_USER_GUIDE.md); that guide is historical. Confirm each workflow against the current tenant configuration and exact installed client before operational use.
 
@@ -64,6 +64,14 @@ Do not use demo/sandbox records for live trading. A tenant administrator cannot 
 
 ## 5. Point of sale and pharmacy workflows
 
+Use the [POS Operations User Manual](../../POS_OPERATIONS_USER_MANUAL.md) for the current till procedures, exact button names and responses to sign-in, payment, print and register issues.
+
+### Sign in to the POS
+
+1. Enter the exact username shown in HQ, including capitalization and punctuation, and use the current account password.
+2. After an administrator reset, use the temporary password in HQ and complete **Secure your account**. Sign in to the till with the new password.
+3. If the POS reports **No active account found with the given credentials**, test the same credentials in HQ before requesting another reset. An **Activation** or **Workstation locked** screen has its own recovery procedure.
+
 ### Open a till
 
 1. Confirm the correct branch and device are active and assigned to you.
@@ -114,4 +122,23 @@ Clinical or regulatory uncertainty should be escalated to the responsible pharma
 
 ## 9. Version note
 
-The server rc71 record does not establish which Windows or Android client versions are installed at each site. Check the signed installer catalogue, tenant/device inventory and release acceptance record before distributing this manual as version-specific or installing a newer client.
+The server rc75 record does not establish which Windows or Android client versions are installed at each site. Check the signed installer catalogue, tenant/device inventory and release acceptance record before distributing this manual as version-specific or installing a newer client.
+
+## Prescription intake and deferred scan handling
+
+Use the clinical prescription intake action available to your authorized role.
+Record the correct patient, prescriber/source, prescription date, medicine lines
+and provenance. For supported scan/photo/PDF intake, confirm legibility, patient
+match and source; an attachment does not authorize dispensing without review.
+Unscanned files remain NOT_SCANNED while scanning is deferred. Do not treat a file
+as clean or bypass a clinical gate. Escalate suspicious content through the incident
+route and use only approved managed devices. EMR/DHA feeds remain disabled until
+the tenant's separate authority, endpoint and acceptance are recorded.
+
+## Authentication and integration limits
+
+rc75 supports supervised MFA enrollment and challenge/recovery. It was not enforced
+or enrolled in accepted production; use it only after the administrator's approved
+rollout and installed-client acceptance. Do not infer Daraja, card, VSCU, HIE or
+national exchange activation from visible configuration fields. Confirm unknown
+payment outcomes against the authoritative provider and never duplicate a sale.

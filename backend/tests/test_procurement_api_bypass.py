@@ -14,7 +14,7 @@ from datetime import date, timedelta
 import pytest
 from rest_framework.test import APIClient
 
-from apps.identity.models import User
+from apps.identity.models import Role, User, UserRole
 from apps.medicines.models import (
     ClinicalMedicinalProduct,
     CommercialSKU,
@@ -45,6 +45,8 @@ def world(db):
     )
     requester = User.objects.create_user(username="bp-requester", password="pw", tenant=tenant)
     approver = User.objects.create_user(username="bp-approver", password="pw", tenant=tenant)
+    role = Role.all_objects.create(tenant=tenant, code="BP-APPROVER", name="BP-APPROVER", capabilities=['procurement.approve'])
+    UserRole.all_objects.create(tenant=tenant, user=approver, role=role)
 
     supplier = SupplierGovernanceService.create_supplier(
         tenant=tenant, supplier_code="SUP-BP", legal_name="Bypass Supplier"

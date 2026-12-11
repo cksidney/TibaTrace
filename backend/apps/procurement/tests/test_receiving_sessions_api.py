@@ -15,7 +15,7 @@ import pytest
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from apps.identity.models import User
+from apps.identity.models import Role, User, UserRole
 from apps.medicines.models import (
     ClinicalMedicinalProduct,
     CommercialSKU,
@@ -62,6 +62,8 @@ def world(db):
     approver = User.objects.create_user(
         username="recv-approver", password=PASSWORD, tenant=tenant
     )
+    role = Role.all_objects.create(tenant=tenant, code="RECV-QUALITY", name="RECV-QUALITY", capabilities=['quality.release'])
+    UserRole.all_objects.create(tenant=tenant, user=approver, role=role)
     org = Organization.all_objects.create(tenant=tenant, code="ORG-RC", name="Org")
     branch = Location.all_objects.create(
         tenant=tenant, organization=org, code="BR-RC", name="Branch"
@@ -124,7 +126,7 @@ def world(db):
 
     return {
         "tenant": tenant, "branch": branch, "sku": sku,
-        "unordered_sku": unordered_sku, "po": po, "client": client,
+        "unordered_sku": unordered_sku, "po": po, "approver": approver, "client": client,
     }
 
 
@@ -231,6 +233,7 @@ class TestTheSurfaceStaysGoverned:
         why the quality path is separate.
         """
         session = open_session(world)
+        world["client"].force_login(world["approver"])
         response = world["client"].post(
             f"/api/procurement/receiving-sessions/{session['id']}/release-quarantine/",
             {"batch_id": str(world["sku"].pk)}, format="json",

@@ -2,6 +2,7 @@ import { action, fontSize, spacing, statusPalette, surface, text } from '@dawatr
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { dialogStyles } from '../components/tibatrace/dialogStyles';
 import { columnTrack, readableColumn } from '../components/tibatrace/layout';
 
 type PrintStatus = 'QUEUED' | 'RENDERED' | 'SENDING' | 'PRINTED' | 'FAILED' | 'RETRY_REQUIRED' | 'CANCELLED';
@@ -215,22 +216,24 @@ function ActionModal({ action, busy, simulatedOutcome, reason, onOutcomeChange, 
   const ready = !busy && (!requiresReason || reason.trim().length > 0);
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <View style={styles.modalBackdrop} accessibilityViewIsModal>
-        <View style={styles.modalCard} accessibilityLabel="Controlled document action">
+      <View style={dialogStyles.backdrop} accessibilityViewIsModal>
+        <View style={dialogStyles.card} accessibilityLabel="Controlled document action">
           <Text style={styles.kicker}>Controlled document action</Text>
-          <Text style={styles.title}>{title}</Text>
-          <Text style={styles.body}>Document {action.job.document_number}, copy {action.job.copy_number}. The immutable document snapshot will not change.</Text>
-          {action.kind === 'simulate' ? <View style={styles.choiceGroup}>
-            <Text style={styles.fieldLabel}>Simulator outcome</Text>
-            <Choice label="Confirm document printed in simulator" selected={simulatedOutcome === 'success'} onPress={() => onOutcomeChange('success')} />
-            <Choice label="Record retryable simulator failure" selected={simulatedOutcome === 'retryable-failure'} onPress={() => onOutcomeChange('retryable-failure')} />
-            <Text style={styles.meta}>No physical printer receives this document.</Text>
-          </View> : null}
-          {action.kind === 'retry' ? <Text style={styles.meta}>Retry retains the same job and document identity; it does not create another receipt.</Text> : null}
-          {requiresReason ? <View style={styles.field}><Text style={styles.fieldLabel}>{action.kind === 'reprint' ? 'Reprint reason (required)' : 'Cancellation reason (required)'}</Text><TextInput multiline value={reason} onChangeText={onReasonChange} style={styles.input} textAlignVertical="top" autoFocus /></View> : null}
-          <View style={styles.modalActions}>
-            <Pressable accessibilityRole="button" disabled={busy} onPress={onClose} style={[styles.secondary, busy && styles.disabled]}><Text style={styles.secondaryLabel}>Back</Text></Pressable>
-            <Pressable accessibilityRole="button" accessibilityState={{ disabled: !ready }} disabled={!ready} onPress={onConfirm} style={[styles.primary, !ready && styles.disabled]}><Text style={[styles.primaryLabel, !ready && styles.primaryLabelDisabled]}>{busy ? 'Working…' : confirmLabel}</Text></Pressable>
+          <Text accessibilityRole="header" style={dialogStyles.title}>{title}</Text>
+          <ScrollView style={dialogStyles.scroll} contentContainerStyle={dialogStyles.content} keyboardShouldPersistTaps="handled">
+            <Text style={styles.body}>Document {action.job.document_number}, copy {action.job.copy_number}. The immutable document snapshot will not change.</Text>
+            {action.kind === 'simulate' ? <View style={styles.choiceGroup}>
+              <Text style={styles.fieldLabel}>Simulator outcome</Text>
+              <Choice label="Confirm document printed in simulator" selected={simulatedOutcome === 'success'} onPress={() => onOutcomeChange('success')} />
+              <Choice label="Record retryable simulator failure" selected={simulatedOutcome === 'retryable-failure'} onPress={() => onOutcomeChange('retryable-failure')} />
+              <Text style={styles.meta}>No physical printer receives this document.</Text>
+            </View> : null}
+            {action.kind === 'retry' ? <Text style={styles.meta}>Retry retains the same job and document identity; it does not create another receipt.</Text> : null}
+            {requiresReason ? <View style={styles.field}><Text style={styles.fieldLabel}>{action.kind === 'reprint' ? 'Reprint reason (required)' : 'Cancellation reason (required)'}</Text><TextInput multiline value={reason} onChangeText={onReasonChange} style={styles.input} textAlignVertical="top" autoFocus /></View> : null}
+          </ScrollView>
+          <View style={dialogStyles.actions}>
+            <Pressable accessibilityRole="button" disabled={busy} onPress={onClose} style={[styles.secondary, dialogStyles.button, busy && styles.disabled]}><Text style={styles.secondaryLabel}>Back</Text></Pressable>
+            <Pressable accessibilityRole="button" accessibilityState={{ disabled: !ready }} disabled={!ready} onPress={onConfirm} style={[styles.primary, dialogStyles.button, !ready && styles.disabled]}><Text style={[styles.primaryLabel, !ready && styles.primaryLabelDisabled]}>{busy ? 'Working…' : confirmLabel}</Text></Pressable>
           </View>
         </View>
       </View>
@@ -302,8 +305,6 @@ const styles = StyleSheet.create({
   primaryLabelDisabled: { color: text.tertiary },
   disabled: { opacity: 0.55, backgroundColor: surface.sunken },
   progress: { position: 'absolute', top: spacing.lg, right: spacing.lg },
-  modalBackdrop: { flex: 1, justifyContent: 'center', padding: spacing.lg, backgroundColor: 'rgba(5, 18, 42, 0.56)' },
-  modalCard: { gap: spacing.md, padding: spacing.xl, borderRadius: 14, backgroundColor: surface.raised },
   choiceGroup: { gap: spacing.sm, padding: spacing.md, borderWidth: 1, borderColor: surface.border, borderRadius: 8 },
   choice: { minHeight: 42, flexDirection: 'row', gap: spacing.sm, alignItems: 'center', padding: spacing.sm, borderWidth: 1, borderColor: surface.border, borderRadius: 8 },
   choiceSelected: { borderColor: action.selectedBorder, backgroundColor: action.selectedSurface },
@@ -314,5 +315,4 @@ const styles = StyleSheet.create({
   field: { gap: spacing.xs },
   fieldLabel: { color: text.primary, fontSize: fontSize.caption, fontWeight: '700' },
   input: { minHeight: 92, padding: spacing.sm, borderWidth: 1, borderColor: surface.borderStrong, borderRadius: 8, backgroundColor: surface.raised, color: text.primary, fontSize: fontSize.body },
-  modalActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: spacing.sm },
 });

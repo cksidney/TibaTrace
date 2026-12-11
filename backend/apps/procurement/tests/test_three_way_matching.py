@@ -1,5 +1,9 @@
 import decimal
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
+import pytest
+from django.db import connection, connections
 from django.test import TestCase
 from django.utils import timezone
 
@@ -21,7 +25,8 @@ from apps.procurement.models import (
     Supplier,
     ThreeWayMatch,
 )
-from apps.procurement.services import ProcurementMatchingService
+from apps.procurement.services import ProcurementMatchingService, ThreeWayMatchService
+from apps.procurement.services.three_way_match_service import DuplicateInvoiceMatch
 from apps.tenancy.models import Tenant
 
 
@@ -59,3 +64,53 @@ class ThreeWayMatchingTest(TestCase):
         self.assertEqual(match.invoice_reference, "INV-123")
         self.assertEqual(match.quantity_variance, 0)
         self.assertEqual(match.price_variance, decimal.Decimal("0.00"))
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_matches_allow_one_invoice_per_supplier():
+    if connection.vendor != "postgresql":
+        pytest.skip("Verifies PostgreSQL row locks")
+
+    tenant = Tenant.objects.create(name="Invoice Scope", slug="invoice-scope")
+    receiver = User.objects.create_user(username="invoice-receiver", tenant=tenant)
+    organization = Organization.all_objects.create(tenant=tenant, code="ORG", name="Org")
+    branch = Location.all_objects.create(tenant=tenant, organization=organization, code="BR", name="Branch")
+    supplier = Supplier.all_objects.create(tenant=tenant, supplier_code="A", legal_name="Supplier A")
+    other_supplier = Supplier.all_objects.create(tenant=tenant, supplier_code="B", legal_name="Supplier B")
+
+    def documents(counterparty, reference):
+        order = PurchaseOrder.all_objects.create(
+            tenant=tenant, po_number=f"PO-{reference}", supplier=counterparty, ordering_branch=branch,
+            order_date=timezone.localdate(), expected_delivery_date=timezone.localdate(),
+        )
+        receipt = GoodsReceipt.all_objects.create(
+            tenant=tenant, purchase_order=order, supplier=counterparty, receiving_branch=branch,
+            received_by=receiver, grn_number=f"GRN-{reference}", delivery_note_number=f"DN-{reference}",
+            arrival_time=timezone.now(), status=GoodsReceipt.Status.ACCEPTED,
+        )
+        return order, receipt
+
+    start = Barrier(2, timeout=10)
+
+    def submit(order, receipt):
+        try:
+            start.wait()
+            ThreeWayMatchService.perform_three_way_match(
+                purchase_order=order, goods_receipt=receipt, invoice_reference="INV-101", invoice_amount="0.00",
+            )
+            return "matched"
+        except DuplicateInvoiceMatch:
+            return "duplicate"
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(submit, *documents(supplier, "1"))
+        second = pool.submit(submit, *documents(supplier, "2"))
+        assert {first.result(timeout=15), second.result(timeout=15)} == {"matched", "duplicate"}
+
+    order, receipt = documents(other_supplier, "3")
+    ThreeWayMatchService.perform_three_way_match(
+        purchase_order=order, goods_receipt=receipt, invoice_reference="INV-101", invoice_amount="0.00",
+    )
+    assert ThreeWayMatch.all_objects.filter(tenant=tenant, invoice_reference="INV-101").count() == 2

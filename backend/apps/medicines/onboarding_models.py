@@ -62,6 +62,10 @@ class LegacyCatalogueItem(TimestampedModel):
     objects = StrictTenantManager()
     all_objects = models.Manager()
 
+    @property
+    def display_name(self):
+        return (self.review or {}).get("display_name") or self.source_name
+
     class Meta:
         constraints = [models.UniqueConstraint(fields=["tenant", "import_batch", "source_key"], name="uq_legacy_catalogue_item")]
         indexes = [models.Index(fields=["tenant", "import_batch", "source_row"], name="ix_legacy_catalogue_review")]

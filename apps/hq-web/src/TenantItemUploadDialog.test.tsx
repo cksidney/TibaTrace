@@ -97,15 +97,17 @@ it('preserves unfamiliar source columns and invalidates preview when a replaceme
   );
 });
 
-it('maps familiar legacy headings automatically into the universal fields', async () => {
+it('maps Item Master headings and both regulatory IDs while preserving the workbook number', async () => {
   vi.mocked(importTenantItemList).mockResolvedValue(preview);
-  await choose('Item No.,Item Description,Sales UoM,Bar Code,Group Name\n0001,Gauze,piece,00001234,NON-PHARMA\n');
+  await choose('#,Item No.,Item Description,Sales UoM,Bar Code,Group Name,National Drug eTCD ID,PPB Registration Number\n1,0001,Gauze,piece,00001234,NON-PHARMA,PH-100,00120\n');
   expect(container.textContent).toContain('0001');
   await act(async () => { button('Preview import').click(); });
   expect(importTenantItemList).toHaveBeenLastCalledWith(
-    [{ item_code: '0001', item_name: 'Gauze', sales_unit: 'piece', barcode: '00001234', source_group: 'NON-PHARMA', _source_row: 2, _source_columns: {} }],
+    [{ item_code: '0001', item_name: 'Gauze', sales_unit: 'piece', barcode: '00001234', source_group: 'NON-PHARMA',
+       master_catalogue_code: 'PH-100', ppb_registration_number: '00120', _source_row: 2, _source_columns: { '#': '1' } }],
     expect.any(String), 'items.csv', true, 'csrf', 'tenant-a',
-    { 'item no.': 'item_code', 'item description': 'item_name', 'sales uom': 'sales_unit', 'bar code': 'barcode', 'group name': 'source_group' },
+    { '#': '', 'item no.': 'item_code', 'item description': 'item_name', 'sales uom': 'sales_unit', 'bar code': 'barcode',
+      'group name': 'source_group', 'national drug etcd id': 'master_catalogue_code', 'ppb registration number': 'ppb_registration_number' },
   );
 });
 

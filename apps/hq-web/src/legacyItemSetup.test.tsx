@@ -23,10 +23,65 @@ beforeEach(() => {
 });
 afterEach(() => { act(() => root.unmount()); container.remove(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
+it('opens the item catalogue in workbook order and keeps stock and prices in their workflow', async () => {
+  const headings = ['#', 'Item No.', 'Item Description', 'Bar Code', 'Group Name', 'Preferred Vendor',
+    'Supplier Name', 'Sub Category1', 'Sub Category2', 'Sub Category3', 'Brand', 'Formulation', 'Active Ingredient',
+    'Controlled Products', 'Long Term Products', 'Purchase Category', 'Purchasing UoM', 'Pack Size', 'Sales UoM',
+    'National Drug eTCD ID', 'PPB Registration Number'];
+  const cells = ['1', '0001', 'Example tablets', '000000123456', 'Pharma', 'V-03', 'Example Vendor',
+    'Group 1', 'Group 2', 'Group 3', 'Example', 'Tablet', 'Ingredient', 'No', 'Yes', 'Local', 'Box',
+    '20', 'Strip', 'PH-101', 'REG-001'];
+  const item = { ...page.results[0]!, catalogue_cells: cells,
+    review: { counted_quantity: '7', confirmed_cost: '15', confirmed_price: '20' } };
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ...page, catalogue_headings: headings, results: [item] })));
+  await act(async () => root.render(<LegacyItemSetup compact csrfToken="csrf-test" tenantId="tenant-a" />));
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  const table = container.querySelector('table')!;
+  expect(Array.from(table.querySelectorAll('th'), (cell) => cell.textContent)).toEqual(headings);
+  expect(Array.from(table.querySelectorAll('td'), (cell) => cell.textContent)).toEqual(cells);
+  act(() => Array.from(container.querySelectorAll('button')).find((button) => button.textContent === 'Opening stock')!.click());
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  expect(container.querySelector('table')?.getAttribute('aria-label')).toBe('Opening stock items');
+  expect(container.querySelector('table')?.textContent).toContain('15 / 20');
+});
+
+it('shows a background catalogue suggestion and waits for the reviewer to save it', async () => {
+  const item = { ...page.results[0]!, national_candidates: [{ code: 'ET-500', brand_name: 'Example',
+    generic_name: 'Paracetamol', dosage_form: 'Tablet', strength: '500 mg', manufacturer_name: 'Example maker' }],
+    review: { sales_unit: 'tablet', confirmed_cost: '0.80', confirmed_price: '2.50', counted_quantity: '50.0000',
+      batches: [{ batch_number: 'B1', expiry_date: '2027-01-01', quantity: '2.5000' }] } };
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(new Response(JSON.stringify({ ...page, results: [item] }), { status: 200 }))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ ...item, review: { master_catalogue_code: 'ET-500' } }), { status: 200 }));
+  vi.stubGlobal('fetch', fetchMock);
+  await act(async () => { root.render(<LegacyItemSetup csrfToken="csrf-test" tenantId="tenant-a" />); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  const table = container.querySelector('table')!;
+  expect(table.textContent).toContain('tablet');
+  expect(table.textContent).toContain('Opening quantity50');
+  expect(table.textContent).toContain('0.80 / 2.50');
+  expect(table.textContent).not.toContain('0.47 / 2.00');
+  act(() => [...container.querySelectorAll('button')].find((button) => button.textContent === 'Complete details')?.click());
+  const dialog = document.body.querySelector('[role=dialog]')!;
+  expect(dialog.textContent).toContain('Suggested references');
+  expect(dialog.textContent).toContain('Example maker');
+  expect([...dialog.querySelectorAll('input[type="number"]')].map((input) => (input as HTMLInputElement).value)).toEqual(expect.arrayContaining(['50', '2.5']));
+  act(() => [...dialog.querySelectorAll('button')].find((button) => button.textContent === 'Set reference for review')?.click());
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  await act(async () => { dialog.querySelector('form[aria-label="Setup details"]')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+  expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body)).review.master_catalogue_code).toBe('ET-500');
+});
+
 it('keeps imported stock separate and allows an auditable partial manager save', async () => {
+  const saved = {
+    ...page.results[0]!,
+    status: 'IN_PROGRESS',
+    missing_details: ['Reconfirm physical count today', 'Reviewed national medicine reference', 'Actual batches and expiry dates'],
+    source_issues: ['Item type was not supplied; Manager classification is required.'],
+  };
   const fetchMock = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify(page), { status: 200 }))
-    .mockResolvedValueOnce(new Response(JSON.stringify({ ...page.results[0], status: 'IN_PROGRESS' }), { status: 200 }))
-    .mockResolvedValue(new Response(JSON.stringify(page), { status: 200 }));
+    .mockResolvedValueOnce(new Response(JSON.stringify(saved), { status: 200 }))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ ...page, results: [saved] }), { status: 200 }));
   vi.stubGlobal('fetch', fetchMock);
   await act(async () => { root.render(<LegacyItemSetup csrfToken="csrf-test" />); });
   await act(async () => { await vi.advanceTimersByTimeAsync(250); });
@@ -36,7 +91,7 @@ it('keeps imported stock separate and allows an auditable partial manager save',
   act(() => button?.click());
   expect(document.body.textContent).toContain('Actual opening-stock batches');
   expect(document.body.querySelectorAll('.legacy-batch').length).toBe(0);
-  await act(async () => { document.body.querySelector('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+  await act(async () => { document.body.querySelector('form[aria-label="Setup details"]')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
   const [url, options] = fetchMock.mock.calls[1] as [string, RequestInit];
   expect(url).toContain('/item-1/review/');
   expect(options.headers).toMatchObject({ 'X-CSRFToken': 'csrf-test' });
@@ -44,6 +99,43 @@ it('keeps imported stock separate and allows an auditable partial manager save',
     confirmed_price: null, confirmed_cost: null, counted_quantity: null, counted_on: null,
   } });
   expect(container.textContent).toContain('details saved');
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  const blockers = container.querySelector('tr [aria-label="Still needed before staging"]');
+  expect([...blockers!.querySelectorAll('li')].map((field) => field.textContent)).toEqual(saved.missing_details);
+  expect(container.textContent).not.toContain(saved.source_issues[0]);
+  expect([...container.querySelectorAll('button')].some((b) => b.textContent === 'Stage opening setup')).toBe(false);
+  act(() => [...container.querySelectorAll('button')].find((b) => b.textContent === 'Complete details')?.click());
+  const dialog = document.body.querySelector('[role=dialog]')!;
+  expect(dialog.querySelector('section[aria-label="Still needed before staging"]')?.textContent).toContain('Reconfirm physical count today');
+  expect(dialog.querySelector('details:not([open])')?.textContent).toContain(saved.source_issues[0]);
+});
+
+it('saves an editable display name separately from setup fields and shows it in the list', async () => {
+  const item = page.results[0]!;
+  const renamed = { ...item, display_name: 'Meloxicam 7.5 mg tablets', updated_at: '2026-11-29T09:31:00Z' };
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(new Response(JSON.stringify(page), { status: 200 }))
+    .mockResolvedValueOnce(new Response(JSON.stringify(renamed), { status: 200 }));
+  vi.stubGlobal('fetch', fetchMock);
+  await act(async () => { root.render(<LegacyItemSetup csrfToken="csrf-test" tenantId="tenant-a" />); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  act(() => [...container.querySelectorAll('button')].find((button) => button.textContent === 'Complete details')?.click());
+  const form = document.body.querySelector('form[aria-label="Item display name"]')!;
+  const field = form.querySelector('input')!;
+  expect(field.value).toBe(item.source_name);
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, renamed.display_name);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+  expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/medicines/initial-setup/item-1/display-name/');
+  expect(fetchMock.mock.calls[1]?.[1]?.headers).toMatchObject({ 'X-Tenant-ID': 'tenant-a' });
+  expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+    display_name: renamed.display_name, expected_updated_at: item.updated_at,
+  });
+  expect(container.querySelector('tbody strong')?.textContent).toBe(renamed.display_name);
+  expect(form.textContent).toContain(item.source_name);
+  expect(form.textContent).toContain('Display name saved.');
 });
 
 it('does not expose edit controls to a reader', async () => {
@@ -67,18 +159,55 @@ it('provides onboarding for a tenant with no imported items', async () => {
   const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
   await act(async () => { root.render(<LegacyItemSetup csrfToken="csrf-test" tenantId="tenant-a" />); });
   await act(async () => { await vi.advanceTimersByTimeAsync(250); });
-  expect(container.textContent).toContain('No item list has been imported');
+  expect(container.textContent).toContain('No items to review yet');
   const starter = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Download starter item list');
   expect(starter?.disabled).toBe(false);
   await act(async () => starter?.click());
-  expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/medicines/initial-setup/starter-item-template/');
+  expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/medicines/initial-setup/starter-item-template/?layout=item-master');
   expect(fetchMock.mock.calls[1]?.[1]?.headers).toMatchObject({ 'X-Tenant-ID': 'tenant-a' });
-  expect((click.mock.contexts[0] as HTMLAnchorElement).download).toBe('tibatrace-starter-items-v1.csv');
+  expect((click.mock.contexts[0] as HTMLAnchorElement).download).toBe('tibatrace-starter-item-list.csv');
   click.mockRestore();
   const upload = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Upload item list');
   expect(upload?.disabled).toBe(false);
   act(() => upload?.click());
   expect(document.body.querySelector('[role=dialog]')?.textContent).toContain('Download universal template');
+});
+
+it('adds a single item and opens its existing setup with the pack prefilled', async () => {
+  const added = {
+    ...page.results[0]!, id: 'new-item', legacy_code: 'COT', proposed_sku_code: 'COT',
+    source_name: 'Cotton pads', source_uom: 'piece', status: 'IN_PROGRESS',
+    review: { item_kind: 'SUPPLY', sales_unit: 'piece', pack_description: 'One cotton pad' },
+  };
+  const fetchMock = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify(page), { status: 200 }))
+    .mockResolvedValueOnce(new Response(JSON.stringify(added), { status: 201 }))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ ...page, results: [added] }), { status: 200 }));
+  vi.stubGlobal('fetch', fetchMock);
+  await act(async () => { root.render(<LegacyItemSetup csrfToken="csrf-test" tenantId="tenant-a" />); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  act(() => [...container.querySelectorAll('button')].find((b) => b.textContent === 'Add item')?.click());
+  const dialog = document.body.querySelector('[role=dialog]')!;
+  const form = dialog.querySelector('form')!;
+  act(() => {
+    const type = form.querySelector<HTMLSelectElement>('[name=item_kind]')!;
+    type.value = 'SUPPLY';
+    type.dispatchEvent(new Event('change', { bubbles: true }));
+    form.querySelector<HTMLInputElement>('[name=name]')!.value = 'Cotton pads';
+    form.querySelector<HTMLInputElement>('[name=sales_unit]')!.value = 'piece';
+    form.querySelector<HTMLInputElement>('[name=pack_description]')!.value = 'One cotton pad';
+  });
+  await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+  const [url, options] = fetchMock.mock.calls[1] as [string, RequestInit];
+  expect(url).toBe('/api/medicines/initial-setup/add/');
+  expect(options.headers).toMatchObject({ 'X-Tenant-ID': 'tenant-a', 'X-CSRFToken': 'csrf-test' });
+  expect(JSON.parse(String(options.body))).toMatchObject({
+    request_id: expect.any(String), item_kind: 'SUPPLY', name: 'Cotton pads', sales_unit: 'piece',
+    pack_description: 'One cotton pad',
+  });
+  const setup = document.body.querySelector('[role=dialog]')!;
+  expect(setup.textContent).toContain('Cotton pads');
+  expect([...setup.querySelectorAll('input')].some((input) => input.value === 'One cotton pad')).toBe(true);
+  expect(container.textContent).toContain('item code COT');
 });
 
 it('locks the item identity list with a recorded reason and disables future uploads', async () => {
@@ -123,7 +252,8 @@ it('does not turn blank uploaded values into confirmed zeroes', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ ...page, results: [item] }), { status: 200 })));
   await act(async () => { root.render(<LegacyItemSetup csrfToken="csrf-test" tenantId="tenant-a" />); });
   await act(async () => { await vi.advanceTimersByTimeAsync(250); });
-  expect(container.textContent).toContain('Not supplied / Not supplied');
+  expect(container.querySelector('table')?.textContent).toContain('— / —');
+  expect(container.querySelector('table')?.textContent).toContain('Uncounted');
   act(() => [...container.querySelectorAll('button')].find((b) => b.textContent === 'Complete details')?.click());
   expect(document.body.textContent).toContain('opening-items.csv · row 7');
   expect(document.body.textContent).not.toContain('Products.pdf');

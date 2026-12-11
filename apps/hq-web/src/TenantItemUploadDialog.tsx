@@ -1,9 +1,9 @@
 import { useMemo, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import { IntakeModal } from './IntakeModal.js';
-import { downloadOpeningStocktakeTemplate, importTenantItemList } from './api.js';
+import { downloadOpeningStocktakeTemplate, downloadTenantItemCatalogue, importTenantItemList } from './api.js';
 import type { TenantItemImportResult } from './api.js';
-import { downloadCsvTemplate, parseCsvForImport } from './bulkCsv.js';
+import { parseCsvForImport } from './bulkCsv.js';
 import type { CsvImportRow } from './bulkCsv.js';
 
 export const ITEM_UPLOAD_COLUMNS = [
@@ -11,7 +11,7 @@ export const ITEM_UPLOAD_COLUMNS = [
   'cost_price', 'selling_price', 'tax_category', 'barcode', 'master_catalogue_code', 'source_quantity',
   'source_group', 'preferred_vendor_code', 'supplier_name', 'category_level_1', 'category_level_2',
   'category_level_3', 'brand', 'formulation', 'active_ingredient', 'controlled_product',
-  'long_term_product', 'purchase_category', 'purchase_unit', 'pack_size',
+  'long_term_product', 'purchase_category', 'purchase_unit', 'pack_size', 'ppb_registration_number',
 ] as const;
 type ItemColumn = typeof ITEM_UPLOAD_COLUMNS[number];
 
@@ -29,7 +29,8 @@ const HEADER_ALIASES: Readonly<Record<ItemColumn, readonly string[]>> = {
   selling_price: ['selling price', 'retail price', 'unit price'],
   tax_category: ['tax category', 'tax treatment'],
   barcode: ['bar code', 'barcode', 'gtin', 'ean'],
-  master_catalogue_code: ['master catalogue code', 'national catalogue code', 'catalogue code'],
+  master_catalogue_code: ['national drug eTCD ID', 'eTCD ID', 'master catalogue code', 'national catalogue code', 'catalogue code'],
+  ppb_registration_number: ['PPB registration number', 'PPB no', 'PPB registration'],
   source_quantity: ['source quantity', 'old quantity', 'historical quantity', 'balance'],
   source_group: ['group name', 'item group', 'group'],
   preferred_vendor_code: ['preferred vendor', 'preferred vendor code', 'vendor code'],
@@ -59,6 +60,8 @@ function detectedColumn(header: string): ItemColumn | typeof PRESERVE_SOURCE {
 }
 
 function columnLabel(column: ItemColumn): string {
+  if (column === 'master_catalogue_code') return 'National Drug eTCD ID';
+  if (column === 'ppb_registration_number') return 'PPB Registration Number';
   return column.replaceAll('_', ' ');
 }
 
@@ -167,6 +170,13 @@ export function TenantItemUploadDialog({ csrfToken, tenantId, onClose, onImporte
     finally { inFlight.current = false; setBusy(null); }
   };
 
+  const downloadTemplate = async () => {
+    setBusy('download'); setError('');
+    try { await downloadTenantItemCatalogue(tenantId, 'blank'); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'The item template could not be downloaded.'); }
+    finally { setBusy(null); }
+  };
+
   const issues = result?.errors ?? [];
   const warnings = result?.warnings ?? [];
   const hasMappedRequired = Boolean(rows[0]?.item_code && rows[0]?.item_name);
@@ -174,16 +184,15 @@ export function TenantItemUploadDialog({ csrfToken, tenantId, onClose, onImporte
     <p className="panel-note">Use the universal fields or map your source headings. Imports enter the setup queue; they do not activate catalogue items, prices or stock.</p>
     {!saved ? <>
       <div className="bulk-import-template">
-        <div><strong>1. Prepare your item list</strong><p>Required to stage source: <code>item_code</code> and <code>item_name</code>. Confirm <code>sales_unit</code> before stocktake or activation.</p></div>
-        <button className="secondary-button" type="button" disabled={busy !== null} onClick={() => downloadCsvTemplate(
-          'tibatrace-universal-items-template.csv', ITEM_UPLOAD_COLUMNS,
-          ['ITEM-001', 'Example supply', 'piece', 'SUPPLY', 'Sold per piece', '100.00', '150.00', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''],
-        )}>Download universal template</button>
+        <div><strong>1. Prepare your item list</strong><p>Enter Item No. and Item Description for each row. Confirm Sales UoM before stocktake or activation.</p></div>
+        <button className="secondary-button" type="button" disabled={busy !== null} onClick={() => void downloadTemplate()}>
+          {busy === 'download' ? 'Preparing template…' : 'Download universal template'}
+        </button>
       </div>
       <details className="item-upload-help"><summary>Column guidance</summary>
         <p>Save Excel sheets as CSV UTF-8. Keep item codes and barcodes as text to preserve leading zeros. Use one row per item with a unique code. Unmapped columns are retained as source evidence for review.</p>
-        <p><code>item_kind</code>: MEDICINE, SUPPLY or SERVICE. <code>tax_category</code>: STANDARD, ZERO_RATED or EXEMPT. Leave unverified classification, tax treatment or national catalogue codes blank. Missing sales units and duplicate or internal-code barcodes are flagged for review.</p>
-        <p><code>source_quantity</code> is historical evidence only. Record current quantities, batches and expiry on the separate physical stocktake sheet.</p>
+        <p>Enter the National Drug eTCD ID and PPB Registration Number when available. Imported identifiers are reviewed before activation.</p>
+        <p>Record current quantities, batches and expiry on the separate physical stocktake sheet.</p>
       </details>
       <fieldset className="item-upload-fields" disabled={busy !== null}>
         <label className="business-field"><span>Date of source data</span><input type="date" required max={today()} value={sourceDate} onChange={(event) => { setSourceDate(event.target.value); setResult(null); }} /></label>

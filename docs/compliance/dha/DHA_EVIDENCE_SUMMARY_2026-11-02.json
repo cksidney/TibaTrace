@@ -1,0 +1,46 @@
+{
+  "document_review_date": "2026-11-02",
+  "evidence_event_date": "2026-10-26",
+  "scope": "Internal review of retained engineering evidence; no fresh live audit or independent assessment",
+  "release": "1.0.0-rc75",
+  "source": "39f3e0651fc21f1e9f017db6e9bbaaf3992640bf",
+  "ci_run": "https://github.com/cksidney/TibaTrace/actions/runs/40295977977",
+  "evidence_index_sha256": "f333e2ddb57cdf781292abaa156b6d9a37dfba53dbbbb3c91f03ae33c7d09a5d",
+  "indexed_files_rehashed": 70,
+  "hash_mismatches": 0,
+  "postgresql_tests": {
+    "accounted": 2546,
+    "failures": 0,
+    "errors": 0,
+    "skips": 0
+  },
+  "sqlite_tests": {
+    "accounted": 2546,
+    "failures": 0,
+    "errors": 0,
+    "skips": 3
+  },
+  "scan_findings": {
+    "backend": {
+      "UNKNOWN": 1
+    },
+    "hq": {}
+  },
+  "synthetic_recovery": {
+    "scope": "SYNTHETIC ENGINEERING REHEARSAL; NO PRODUCTION DATA",
+    "postgresql_major": 16,
+    "database_objects_identifier_and_mfa_key_restore": "passed",
+    "before_after_checks_match": true,
+    "wrong_key_and_tampered_archive_rejected": true,
+    "recovery_elapsed_seconds": 2.641,
+    "total_elapsed_seconds": 219.531,
+    "production_rpo_rto": "NOT_MEASURED",
+    "off_host_or_separate_custody": "NOT_PROVEN",
+    "independent_witness_and_owner_acceptance": "REQUIRED"
+  },
+  "production_archive_integrity": "passed; full production restore still required",
+  "malware_scanning": "DEFERRED; actual NOT_SCANNED provenance retained",
+  "integrations": "DISABLED in last accepted production evidence",
+  "mfa": "implementation deployed; keys enrollment and enforcement inactive",
+  "dpiA_status": "NOT APPROVED"
+}

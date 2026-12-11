@@ -7,7 +7,7 @@ import weakref
 
 import requests
 
-from apps.integrations.dha_security import approved_url, secret
+from apps.integrations.dha_security import approved_product_url, approved_url, secret
 
 
 class DhaError(Exception):
@@ -28,8 +28,9 @@ class DhaClient:
         self.connection = connection
         self.config = connection.configuration
 
-    def _request(self, method, path, *, headers=None, data=None, params=None, token=False, multipart=False, files=None):
-        url = approved_url(self.config, path)
+    def _request(self, method, path, *, headers=None, data=None, params=None, token=False, multipart=False, files=None,
+            product_catalogue=False):
+        url = approved_product_url(self.connection, path) if product_catalogue else approved_url(self.config, path)
         # trust_env=False prevents environment proxy/netrc credentials from changing the destination/auth.
         try:
             form_parts = None
@@ -125,10 +126,11 @@ class DhaClient:
             headers["X-PUID"] = practitioner_id
         try:
             return self._request(operation.method, path, headers=headers,
-                params=payload if operation.method == "GET" else None, data=payload, multipart=operation.multipart, files=files)
+                params=payload if operation.method == "GET" else None, data=payload, multipart=operation.multipart, files=files,
+                product_catalogue=bool(operation.product_catalogue_kind))
         except DhaError as exc:
             # A read may refresh once after a token expiry. Never replay a mutation implicitly.
             if exc.status != 401 or operation.method != "GET":
                 raise
             headers["Authorization"] = f"Bearer {self.token(force=True)}"
-            return self._request("GET", path, headers=headers, params=payload)
+            return self._request("GET", path, headers=headers, params=payload, product_catalogue=bool(operation.product_catalogue_kind))

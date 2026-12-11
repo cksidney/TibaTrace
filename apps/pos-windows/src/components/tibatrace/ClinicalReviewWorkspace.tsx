@@ -284,7 +284,7 @@ function OverrideLifecycle({
             <textarea value={reason} onChange={(event) => setReason(event.target.value)} rows={3} style={textarea} />
           </label> : null}
           {action === 'start-review' ? <p style={body}>This records that an authorised pharmacist has opened the override request for review. It does not approve supply.</p> : null}
-          <div style={modalActions}>
+          <div className="pos-dialog-actions" style={modalActions}>
             <button type="button" onClick={() => setAction(null)} style={secondaryButton}>Cancel</button>
             <button type="button" disabled={!modalReady} onClick={submit} style={primaryButton(modalReady)}>{actionLabel}</button>
           </div>

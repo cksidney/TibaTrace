@@ -2,14 +2,14 @@
 <p><img src="../brand/tibatrace-logo.jpeg" alt="TibaTrace logo" width="150"> &nbsp; <img src="../brand/esenai-group-logo.png" alt="Esenai Group logo" width="200"></p>
 
 **TibaTrace · Esenai Group Ltd**<br>
-Branding edition: 26 October 2026. Assessment dates, evidence scope and approval decisions below remain controlling.
+Document edition: 2 November 2026. Evidence dates and recorded approval decisions remain controlling.
 <!-- TIBATRACE DOCUMENT BRANDING END -->
 
 # TibaTrace System Architecture
 
 **Type:** As-built reference diagram  
-**Repository snapshot:** source after 26 October 2026 documentation update<br>
-**Production evidence boundary:** server rc71, commit `2965194a29311314e8a5772adfeee5af8c14a8f2`; current live host is Hetzner Nuremberg, Germany. Local commit `f8ea5cd` is not deployed.
+**Document review:** 2 November 2026; last accepted server evidence 26 October 2026<br>
+**Production evidence boundary:** server rc75, source `39f3e0651fc21f1e9f017db6e9bbaaf3992640bf`, accepted 26 October 2026 at Hetzner Nuremberg, Germany. Identifier remediation shipped in rc74 and MFA/checkpoint/recovery tooling in rc75. No fresh 2 November live audit is claimed.
 
 ```mermaid
 flowchart LR
@@ -80,13 +80,4 @@ flowchart LR
 
 ## Deployment evidence boundary
 
-The rc71 review establishes the server release and Germany region; owner-confirmed Kenya hosting is not yet arranged. This diagram does not prove physical/database at-rest encryption, approved recovery objectives, native-client version, or a live national-system integration. DHA/RX/checkout activation remains disabled in the reviewed production configuration. Local identifier-key changes in `f8ea5cd` have not changed production behavior.
-
-## Related implementation references
-
-- `deploy/tibatrace/docker-compose.yml`
-- `deploy/tibatrace/docker-compose.server.yml`
-- `deploy/tibatrace/README.md`
-- `backend/dawatrace/urls.py`
-- `docs/releases/RC52_RELEASE_VERIFICATION_2026-10-16.md`
-- `docs/releases/TIBATRACE_v1.0.0_RC53.md`
+The accepted rc75 release retains the previously reviewed Germany deployment; no Kenya deployment is evidenced. This diagram does not prove physical/database at-rest encryption, approved recovery objectives, native-client version, or a live national-system integration. DHA/RX/checkout activation remains disabled in the reviewed production configuration. Identifier-key separation was accepted in rc74; separate custody and full recovery remain open.

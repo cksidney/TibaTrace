@@ -14,13 +14,12 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Inches, Pt, RGBColor
 from docx.opc.constants import RELATIONSHIP_TYPE as RT
+from compliance_pack_settings import CONFIG, EDITION, DISPLAY_DATE, TMP
 
 ROOT=Path(__file__).resolve().parents[2]
-EDITION='2026-10-26'
 PACK='TibaTrace_Esenai_Group_'+EDITION
 OUT=ROOT/'output/docx'/PACK
 ASSETS=ROOT/'docs/compliance/brand'
-TMP=ROOT/'tmp/document-branding'
 BLACK='000000'; NAVY='143455'; GRAY='586575'; RULE='D9D9D9'
 FONT='Carlito'; MONO='DejaVu Sans Mono'
 WIDTH=6.95
@@ -123,7 +122,9 @@ def make_table(doc,t,item):
     for i in range(n):
         values=[len(plain(row[i].get('tokens'))) for row in rows]
         h=plain(heads[i].get('tokens')).lower()
-        if h=='#':score=0.25
+        if h in ('#','order'):score=0.25
+        elif h=='ref':score=0.55
+        elif n==2 and h in ('data group','role'):score=0.85
         elif h in ('id','requirement id','result','status','current status'):score=0.8
         elif 'owner' in h or 'priority' in h:score=1.12
         else:score=min(3.4,max(1.2,math.sqrt((sum(values)/max(1,len(values)))/50)))
@@ -243,14 +244,15 @@ def build(item):
     tag=sec.header.add_paragraph('TibaTrace  |  Esenai Group Ltd')
     tag.paragraph_format.space_after=Pt(0);props(tag.runs[0],size=8,bold=True)
     identity='EG/TT/'+('SYS/'+item['name'][:2] if item['group']=='system' else 'DHA/'+str([x['name'] for x in all_docs if x['group']=='dha'].index(item['name'])+1).zfill(2))
+    identity=CONFIG.get('document_ids',{}).get(item['name'],identity)
     footer=sec.footer.paragraphs[0];footer.paragraph_format.tab_stops.add_tab_stop(Inches(WIDTH),WD_TAB_ALIGNMENT.RIGHT)
-    props(footer.add_run(identity+'  |  Branding edition 26 October 2026'),size=8,color=GRAY)
+    props(footer.add_run(identity+'  |  Document edition '+DISPLAY_DATE),size=8,color=GRAY)
     footer.add_run('\t');props(footer.add_run('Page '),size=8,color=GRAY);field(footer,'PAGE');props(footer.add_run(' of '),size=8,color=GRAY);field(footer,'NUMPAGES')
     doc.core_properties.author='Esenai Group Ltd';doc.core_properties.last_modified_by='Esenai Group Ltd'
     title=next(t for t in item['tokens'] if t['type']=='heading' and t['depth']==1)
     doc.core_properties.title=plain(title['tokens']);doc.core_properties.subject='TibaTrace system and DHA documentation'
     doc.core_properties.keywords='TibaTrace, Esenai Group Ltd, '+identity
-    doc.core_properties.comments='Branding edition 26 October 2026. Approval status and source evidence dates retained.'
+    doc.core_properties.comments='Document edition '+DISPLAY_DATE+'. Approval status and source evidence dates retained.'
     blocks(doc,item['tokens'],item)
     path=source_map[(ROOT/item['sourcePath']).resolve()];path.parent.mkdir(parents=True,exist_ok=True);doc.save(path)
     text=' '.join(doc.element.body.itertext())
