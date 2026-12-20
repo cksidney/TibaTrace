@@ -1,7 +1,15 @@
 # Changelog
 
+## 1.0.0-rc134
+
+- Add a searchable, paginated patient register with active and archived record filters and compact row actions.
+- Add tenant-scoped patient record review, audited profile corrections, soft archive and restore workflows, and permission-gated protected identifiers.
+- Record patient register searches, record views, and identifier views in the audit trail without recording search terms.
+- Keep patient consent and identity verification states read-only in registration and profile editing; assert register-access audit behavior and its query budget.
+
 ## 1.0.0-rc133
 
+- Candidate superseded before production activation after the existing patient-list query budget did not account for the new required audit insert.
 - Add a searchable, paginated patient register with active and archived record filters and compact row actions.
 - Add tenant-scoped patient record review, audited profile corrections, soft archive and restore workflows, and permission-gated protected identifiers.
 - Record patient register searches, record views, and identifier views in the audit trail without recording search terms.

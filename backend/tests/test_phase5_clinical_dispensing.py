@@ -851,11 +851,19 @@ def test_patient_list_applies_least_privilege(
     )
     client = APIClient()
     client.force_authenticate(cashier_user)
-    with django_assert_max_num_queries(5):
+    with django_assert_max_num_queries(6):
         response = client.get(
             "/api/patients/",
             HTTP_X_TENANT_ID=str(phase5_setup["tenant"].id),
         )
+    register_audit = AuditEvent.all_objects.get(
+        tenant=phase5_setup["tenant"],
+        actor=cashier_user,
+        action="PATIENT_REGISTER_QUERIED",
+        model_name="Patient",
+        object_id="register",
+    )
+    assert register_audit.metadata["search_used"] is False
     assert response.status_code == 200
     patient = next(
         row

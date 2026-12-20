@@ -1,5 +1,9 @@
 # TibaTrace 1.0.0-rc133 release note
 
+> Superseded before production activation. The rc133 quality gate showed the
+> existing patient-list query budget needed to account for its audit insert;
+> rc134 records and asserts the updated budget.
+
 ## Scope
 
 This release updates the Patients register and its record actions only. It adds
