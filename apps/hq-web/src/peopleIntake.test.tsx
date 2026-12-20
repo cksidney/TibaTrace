@@ -44,8 +44,8 @@ beforeEach(() => {
     }
     if (path === '/api/patients/' && method === 'GET') {
       body = {
-        count: rows.patients.length,
-        results: rows.patients.map((row) => ({
+        count: (rows.patients ?? []).length,
+        results: (rows.patients ?? []).map((row) => ({
           id: row.id,
           patient_number: row.reference,
           full_name: row.title,

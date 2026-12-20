@@ -1,7 +1,15 @@
 # Changelog
 
+## 1.0.0-rc132
+
+- Add a searchable, paginated patient register with active and archived record filters and compact row actions.
+- Add tenant-scoped patient record review, audited profile corrections, soft archive and restore workflows, and permission-gated protected identifiers.
+- Record patient register searches, record views, and identifier views in the audit trail without recording search terms.
+- Keep patient consent and identity verification states read-only in registration and profile editing; align and type the Patients API fixture.
+
 ## 1.0.0-rc131
 
+- Candidate superseded before production activation after TypeScript flagged an optional Patients fixture array.
 - Add a searchable, paginated patient register with active and archived record filters and compact row actions.
 - Add tenant-scoped patient record review, audited profile corrections, soft archive and restore workflows, and permission-gated protected identifiers.
 - Record patient register searches, record views, and identifier views in the audit trail without recording search terms.

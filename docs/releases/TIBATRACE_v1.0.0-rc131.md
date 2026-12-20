@@ -1,5 +1,8 @@
 # TibaTrace 1.0.0-rc131 release note
 
+> Superseded before production activation. The rc131 application gate found an
+> optional Patients fixture array type; rc132 includes the corrected fixture.
+
 ## Scope
 
 This release updates the Patients register and its record actions only. It adds
