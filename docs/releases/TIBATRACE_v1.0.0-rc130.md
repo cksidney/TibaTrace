@@ -1,5 +1,9 @@
 # TibaTrace 1.0.0-rc130 release note
 
+> Superseded before production activation. The rc130 application gate exposed
+> an outdated Patients test fixture; rc131 carries the same scoped product
+> change with the fixture aligned to the paginated patient register API.
+
 ## Scope
 
 This release updates the Patients register and its record actions only. It adds

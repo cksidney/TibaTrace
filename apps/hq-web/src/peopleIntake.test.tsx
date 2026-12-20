@@ -42,6 +42,21 @@ beforeEach(() => {
         return { ...module, page, count: records.length, pages: Math.ceil(records.length / 25) || 1, records: records.slice((page - 1) * 25, page * 25) };
       }) };
     }
+    if (path === '/api/patients/' && method === 'GET') {
+      body = {
+        count: rows.patients.length,
+        results: rows.patients.map((row) => ({
+          id: row.id,
+          patient_number: row.reference,
+          full_name: row.title,
+          verification_status: row.status,
+          consent_status: 'NOT_RECORDED',
+          is_active: true,
+          updated_at: '2026-10-15T20:00:00Z',
+          available_actions: ['open_record', 'identifiers_view', 'identifiers_manage'],
+        })),
+      };
+    }
     if (path === '/api/health/') body = { status: 'ok' };
     if (path === '/api/prescriptions/intake-options/') body = { patients: [], practitioners: [], branches: [], organizations: [], skus: [], stores: [], verified_prescriptions: [], priced_orders: [], search_limited: false };
     return new Response(JSON.stringify(body), { status: 200 });
