@@ -9,6 +9,7 @@ import type { HQWorkItem } from './api.js';
 let container: HTMLDivElement; let root: Root;
 let requests: { path: string; method: string; tenant: string; payload: Record<string, unknown> }[];
 let refuse = false;
+let tenantUser = false;
 let rows: Record<string, HQWorkItem[]>;
 const workspace = {
   generated_at: '2026-10-15T20:00:00Z',
@@ -18,7 +19,7 @@ const workspace = {
 };
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); vi.stubGlobal('scrollTo', vi.fn());
-  sessionStorage.clear(); setHQTenantContext(''); requests = []; refuse = false;
+  sessionStorage.clear(); setHQTenantContext(''); requests = []; refuse = false; tenantUser = false;
   rows = { patients: [], practitioners: [], customers: [] };
   window.history.replaceState(null, '', '/#people');
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
@@ -32,7 +33,7 @@ beforeEach(() => {
       const record = identifier ? { id: 'id-one', masked_value: '••••1234', identifier_type: 'NATIONAL_ID', verification_status: payload.verification_status ?? 'UNVERIFIED' } : { id: 'created', ...payload };
       return new Response(JSON.stringify(refuse ? { detail: 'Registration refused by current policy' } : record), { status: refuse ? 403 : 201 });
     }
-    if (path === '/api/identity/session/') body = { authenticated: true, csrf_token: 'test-csrf', user: { username: 'reviewer', is_platform_owner: true, tenant_id: '' } };
+    if (path === '/api/identity/session/') body = { authenticated: true, csrf_token: 'test-csrf', user: { username: 'reviewer', is_platform_owner: !tenantUser, tenant_id: tenantUser ? 'tenant-a' : '' } };
     if (path === '/api/hq/overview/') body = { allowed_views: ['overview', 'people', 'clinical'], is_platform_owner: true, show_pos_handoff: false, attention_items: [], data_summary: [], generated_at: '2026-10-15T20:00:00Z', is_platform_overview: !tenant, metrics: [], network_items: [{ id: 'tenant-a', name: 'Pharmacy A', status: 'ACTIVE' }], scope_description: 'Synthetic fixture', scope_label: tenant ? 'Tenant' : 'Platform', tenant_id: tenant, tenant_name: 'Review workspace', user_name: 'Reviewer' };
     if (path === '/api/hq/workspace/') {
       const query = new URL(String(url), 'https://fixture.example').searchParams;
@@ -129,9 +130,10 @@ it('uses the customer deep link and searches the server beyond the first page', 
 });
 
 it('adds and reviews masked identifiers within one tenant-scoped dialog', async () => {
-  sessionStorage.setItem('hq-tenant-context', 'tenant-a');
+  tenantUser = true;
   rows.patients = [record({ detail: 'Consent: NOT_RECORDED' })];
   await act(async () => root.render(<App />));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 25)); });
   const trigger = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Identifiers')!;
   trigger.focus(); await click('Identifiers');
   const dialog = container.querySelector('[role="dialog"]')!;

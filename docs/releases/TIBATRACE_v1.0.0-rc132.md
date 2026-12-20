@@ -1,5 +1,9 @@
 # TibaTrace 1.0.0-rc132 release note
 
+> Superseded before production activation. The rc132 identifier UI fixture
+> needed a tenant-scoped session and wait for its register row; rc133 includes
+> that fixture correction.
+
 ## Scope
 
 This release updates the Patients register and its record actions only. It adds
