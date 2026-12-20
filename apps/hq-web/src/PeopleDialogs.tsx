@@ -7,12 +7,15 @@ import {
   createPatient,
   createPractitioner,
   executeHQBusinessAction,
+  loadPatientRecord,
   loadPatientIdentifiers,
+  setPatientRecordState,
   setPractitionerControlledAuthority,
+  updatePatientProfile,
   verifyPatientIdentifier,
   verifyPractitioner,
 } from './api.js';
-import type { HQBusinessAction, HQWorkItem, PatientIdentifierItem } from './api.js';
+import type { HQBusinessAction, HQWorkItem, PatientIdentifierItem, PatientProfileUpdate, PatientRecord, PatientRegisterRow } from './api.js';
 import { Icon } from './icons.js';
 import type { IconName } from './icons.js';
 import { IntakeModal } from './IntakeModal.js';
@@ -202,7 +205,6 @@ export function RegistrationDialog({ section, tenantName, csrfToken, tenantId, o
           email: read('email'),
           preferred_language: read('preferred_language'),
           communication_preference: read('communication_preference'),
-          consent_status: read('consent_status'),
         }, csrfToken, tenantId);
         break;
       case 'practitioners':
@@ -247,9 +249,153 @@ export function RegistrationDialog({ section, tenantName, csrfToken, tenantId, o
   );
 }
 
+export function PatientRecordDialog({ patient, tenantId, tenantName, csrfToken, onClose, onSaved, onIdentifiers }: DialogProps & {
+  readonly patient: PatientRegisterRow;
+  readonly tenantName: string;
+  readonly onIdentifiers: () => void;
+}) {
+  const [record, setRecord] = useState<PatientRecord | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [retry, setRetry] = useState(0);
+  const [reason, setReason] = useState('');
+  const [stateChange, setStateChange] = useState(false);
+  const [stateReason, setStateReason] = useState('');
+  const [draft, setDraft] = useState({
+    first_name: '', last_name: '', preferred_name: '', date_of_birth: '', sex: 'UNKNOWN',
+    preferred_language: '', communication_preference: '', phone: '', email: '',
+  });
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setError('');
+    loadPatientRecord(patient.id, tenantId, controller.signal)
+      .then((current) => {
+        if (controller.signal.aborted) return;
+        setRecord(current);
+        setDraft({
+          first_name: current.first_name,
+          last_name: current.last_name,
+          preferred_name: current.preferred_name,
+          date_of_birth: current.date_of_birth ?? '',
+          sex: current.sex,
+          preferred_language: current.preferred_language,
+          communication_preference: current.communication_preference,
+          phone: current.phone ?? '',
+          email: current.email ?? '',
+        });
+      })
+      .catch((cause: unknown) => {
+        if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Patient record could not be loaded.');
+      })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [patient.id, retry, tenantId]);
+
+  const update = (field: keyof typeof draft, value: string) => setDraft((current) => ({ ...current, [field]: value }));
+  const canEdit = Boolean(record?.available_actions.includes('profile_edit'));
+  const canChangeState = Boolean(record?.available_actions.includes('record_state'));
+  const canViewIdentifiers = Boolean(record?.available_actions.includes('identifiers_view'));
+  const canManageIdentifiers = Boolean(record?.available_actions.includes('identifiers_manage'));
+  const dirty = Boolean(record && (
+    draft.first_name !== record.first_name || draft.last_name !== record.last_name
+    || draft.preferred_name !== record.preferred_name || draft.date_of_birth !== (record.date_of_birth ?? '')
+    || draft.sex !== record.sex || draft.preferred_language !== record.preferred_language
+    || draft.communication_preference !== record.communication_preference
+    || (record.sensitive_fields_visible && (draft.phone !== (record.phone ?? '') || draft.email !== (record.email ?? '')))
+  ));
+
+  const saveProfile = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!record || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const payload: PatientProfileUpdate = {
+        first_name: draft.first_name,
+        last_name: draft.last_name,
+        preferred_name: draft.preferred_name,
+        date_of_birth: draft.date_of_birth || null,
+        sex: draft.sex,
+        preferred_language: draft.preferred_language,
+        communication_preference: draft.communication_preference,
+        reason: reason.trim(),
+        ...(record.sensitive_fields_visible ? { phone: draft.phone, email: draft.email } : {}),
+      };
+      await updatePatientProfile(record.id, payload, csrfToken, tenantId);
+      onSaved('Patient profile updated.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Patient profile could not be updated.');
+    } finally { setBusy(false); }
+  };
+
+  const changeRecordState = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!record || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await setPatientRecordState(record.id, !record.is_active, stateReason.trim(), csrfToken, tenantId);
+      onSaved(record.is_active ? 'Patient record archived. History remains available.' : 'Patient record restored.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Patient record state could not be changed.');
+    } finally { setBusy(false); }
+  };
+
+  return <IntakeModal busy={busy} className="people-dialog people-dialog-wide patient-record-dialog" description={tenantName + ' · ' + (patient.patient_number || 'Patient number not assigned')} icon="patients" onClose={onClose} returnFocusId="people-directory-title" title={'Patient record · ' + patient.full_name}>
+    {loading ? <div className="people-dialog-body"><p className="people-muted" role="status">Loading the current patient record…</p></div> : !record ? (
+      <div className="people-dialog-body">
+        <div className="people-directory-state"><Icon name="alert" /><p role="alert">{error || 'Patient record unavailable.'}</p><button className="secondary-button" onClick={() => setRetry((value) => value + 1)} type="button">Retry</button></div>
+      </div>
+    ) : <div className="people-dialog-body">
+      <div className="patient-record-summary">
+        <span><small>Record state</small><PeopleStatus value={record.is_active ? 'ACTIVE' : 'ARCHIVED'} /></span>
+        <span><small>Identity review</small><PeopleStatus value={record.verification_status} /></span>
+        <span><small>Consent</small><PeopleStatus value={record.consent_status} /></span>
+        <span><small>Patient number</small><code>{record.patient_number || 'Not assigned'}</code></span>
+      </div>
+      <DialogNote>{canEdit ? 'Profile corrections require a reason and are audited. Patient number, consent, verification and clinical history are protected from direct edits.' : 'Read-only patient summary. Editing and record state actions need additional permission.'}</DialogNote>
+      {!record.sensitive_fields_visible ? <p className="people-muted">Phone and email are hidden by your current access level.</p> : null}
+      <form className="people-patient-profile" onSubmit={(event) => void saveProfile(event)}>
+        <fieldset className="patient-profile-fields" disabled={!canEdit || busy}>
+          <FormGroup title="Patient identity">
+            <TextField autoComplete="given-name" label="First name" maxLength={120} name="first_name" onChange={(event) => update('first_name', event.target.value)} required value={draft.first_name} />
+            <TextField autoComplete="family-name" label="Last name" maxLength={120} name="last_name" onChange={(event) => update('last_name', event.target.value)} required value={draft.last_name} />
+            <TextField label="Preferred name" maxLength={160} name="preferred_name" onChange={(event) => update('preferred_name', event.target.value)} optional value={draft.preferred_name} />
+            <TextField label="Date of birth" name="date_of_birth" onChange={(event) => update('date_of_birth', event.target.value)} optional type="date" value={draft.date_of_birth} />
+            <SelectField choices={ [['UNKNOWN', 'Not recorded'], 'FEMALE', 'MALE', 'OTHER'] } label="Sex" name="sex" onChange={(event) => update('sex', event.target.value)} value={draft.sex} />
+            <TextField label="Preferred language" maxLength={40} name="preferred_language" onChange={(event) => update('preferred_language', event.target.value)} optional value={draft.preferred_language} />
+            <SelectField choices={ [['', 'Not specified'], 'PHONE', 'SMS', 'EMAIL'] } label="Communication preference" name="communication_preference" onChange={(event) => update('communication_preference', event.target.value)} value={draft.communication_preference} />
+            {record.sensitive_fields_visible ? <>
+              <TextField autoComplete="tel" label="Phone" maxLength={40} name="phone" onChange={(event) => update('phone', event.target.value)} optional type="tel" value={draft.phone} />
+              <TextField autoComplete="email" label="Email" maxLength={254} name="email" onChange={(event) => update('email', event.target.value)} optional type="email" value={draft.email} />
+            </> : null}
+            {canEdit ? <Field label="Reason for profile correction" wide><textarea maxLength={500} onChange={(event) => setReason(event.target.value)} placeholder="For example, corrected spelling from a verified patient document" required rows={2} value={reason} /></Field> : null}
+          </FormGroup>
+        </fieldset>
+        {error ? <p className="business-dialog-error" role="alert"><Icon name="alert" />{error}</p> : null}
+        <footer className="people-dialog-footer"><div>
+          {canViewIdentifiers ? <button className="secondary-button" onClick={onIdentifiers} type="button">{canManageIdentifiers ? 'Manage identifiers' : 'View identifiers'}</button> : null}
+          {canChangeState ? <button className="secondary-button people-danger-link" onClick={() => { setStateChange((open) => !open); setStateReason(''); setError(''); }} type="button">{record.is_active ? 'Archive record' : 'Restore record'}</button> : null}
+          <button className="secondary-button" onClick={onClose} type="button">Close</button>
+          {canEdit ? <button className="primary-button" disabled={busy || !dirty || !reason.trim()} type="submit">{busy ? 'Saving…' : 'Save profile'}</button> : null}
+        </div></footer>
+      </form>
+      {stateChange && canChangeState ? <form className="patient-record-state-form" onSubmit={(event) => void changeRecordState(event)}>
+        <strong>{record.is_active ? 'Archive this patient record?' : 'Restore this patient record?'}</strong>
+        <p>{record.is_active ? 'Archiving keeps the patient and all history. It does not permanently delete the record.' : 'Restoring returns this patient record to active status.'}</p>
+        <Field label="Reason" wide><textarea maxLength={500} onChange={(event) => setStateReason(event.target.value)} required rows={2} value={stateReason} /></Field>
+        <div><button className="secondary-button" disabled={busy} onClick={() => setStateChange(false)} type="button">Cancel</button><button className="primary-button" disabled={busy || !stateReason.trim()} type="submit">{busy ? 'Saving…' : record.is_active ? 'Confirm archive' : 'Confirm restore'}</button></div>
+      </form> : null}
+    </div>}
+  </IntakeModal>;
+}
+
 function PatientFields() {
   return <>
-    <DialogNote>Use a local reference for registration. Add national IDs and insurance numbers under Protected identifiers after saving.</DialogNote>
+    <DialogNote>Use a local reference for registration. Consent remains not recorded here. Add national IDs and insurance numbers under Protected identifiers after saving.</DialogNote>
     <FormGroup title="Patient details">
       <TextField autoComplete="off" label="Internal reference" maxLength={255} name="internal_reference_id" required wide />
       <TextField label="First name" maxLength={120} name="first_name" required />
@@ -258,7 +404,6 @@ function PatientFields() {
       <TextField label="Preferred name" maxLength={160} name="preferred_name" optional />
       <TextField label="Date of birth" name="date_of_birth" optional type="date" />
       <SelectField choices={ [['UNKNOWN', 'Not recorded'], 'FEMALE', 'MALE', 'OTHER'] } defaultValue="UNKNOWN" label="Sex" name="sex" />
-      <SelectField choices={['NOT_RECORDED', 'GRANTED', 'DECLINED']} defaultValue="NOT_RECORDED" label="Consent status" name="consent_status" />
     </FormGroup>
     <FormGroup title="Contact preferences">
       <TextField label="Phone" maxLength={40} name="phone" optional type="tel" />

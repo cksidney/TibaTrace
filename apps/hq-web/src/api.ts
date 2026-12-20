@@ -121,6 +121,43 @@ export interface HQPatient {
   readonly verification_status: string;
 }
 
+export interface PatientRegisterRow extends HQPatient {
+  readonly available_actions: readonly string[];
+}
+
+export interface PatientRecord extends PatientRegisterRow {
+  readonly communication_preference: string;
+  readonly date_of_birth: string | null;
+  readonly email: string | null;
+  readonly first_name: string;
+  readonly last_name: string;
+  readonly phone: string | null;
+  readonly preferred_language: string;
+  readonly preferred_name: string;
+  readonly sensitive_fields_visible: boolean;
+  readonly sex: string;
+}
+
+export interface PatientPageQuery {
+  readonly page: number;
+  readonly search: string;
+  readonly state: 'active' | 'inactive' | 'all';
+  readonly verification: string;
+}
+
+export interface PatientProfileUpdate {
+  readonly communication_preference: string;
+  readonly date_of_birth: string | null;
+  readonly email?: string;
+  readonly first_name: string;
+  readonly last_name: string;
+  readonly phone?: string;
+  readonly preferred_language: string;
+  readonly preferred_name: string;
+  readonly reason: string;
+  readonly sex: string;
+}
+
 export interface PatientIntakeInput {
   readonly internal_reference_id: string;
   readonly patient_number: string;
@@ -133,7 +170,6 @@ export interface PatientIntakeInput {
   readonly email: string;
   readonly preferred_language: string;
   readonly communication_preference: string;
-  readonly consent_status: string;
 }
 
 export interface PatientIdentifierItem {
@@ -1761,6 +1797,50 @@ export const loadCoverages = (tenantId: string, signal?: AbortSignal) =>
 
 export const createPatient = (input: PatientIntakeInput, csrfToken: string, tenantId = '') =>
   mutateJson<HQPatient>('/api/patients/', 'POST', input, csrfToken, tenantId);
+
+export const loadPatientPage = (tenantId: string, query: PatientPageQuery, signal?: AbortSignal) => {
+  const params = new URLSearchParams({
+    page: String(query.page),
+    page_size: '25',
+    q: query.search,
+    state: query.state,
+  });
+  if (query.verification) params.set('verification', query.verification);
+  return getTenantJson<Paginated<PatientRegisterRow>>(`/api/patients/?${params}`, tenantId, signal).then((page) => ({
+    rows: collectionRows(page),
+    count: page.count ?? 0,
+  }));
+};
+
+export const loadPatientRecord = (patientId: string, tenantId: string, signal?: AbortSignal) =>
+  getTenantJson<PatientRecord>(`/api/patients/${encodeURIComponent(patientId)}/`, tenantId, signal);
+
+export const updatePatientProfile = (
+  patientId: string,
+  input: PatientProfileUpdate,
+  csrfToken: string,
+  tenantId: string,
+) => mutateJson<PatientRecord>(
+  `/api/patients/${encodeURIComponent(patientId)}/profile/`,
+  'PATCH',
+  input,
+  csrfToken,
+  tenantId,
+);
+
+export const setPatientRecordState = (
+  patientId: string,
+  isActive: boolean,
+  reason: string,
+  csrfToken: string,
+  tenantId: string,
+) => mutateJson<PatientRecord>(
+  `/api/patients/${encodeURIComponent(patientId)}/record-state/`,
+  'POST',
+  { is_active: isActive, reason },
+  csrfToken,
+  tenantId,
+);
 
 export const loadPatientIdentifiers = (patientId: string, tenantId: string, signal?: AbortSignal) =>
   getTenantCollection<PatientIdentifierItem>(

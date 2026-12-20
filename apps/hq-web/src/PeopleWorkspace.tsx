@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { HQApiError, loadHQWorkspace } from './api.js';
-import type { HQBusinessAction, HQBusinessModule, HQOverview, HQWorkItem, HQWorkspaceData } from './api.js';
+import { HQApiError, loadHQWorkspace, loadPatientPage } from './api.js';
+import type { HQBusinessAction, HQBusinessModule, HQOverview, HQWorkItem, HQWorkspaceData, PatientPageQuery, PatientRegisterRow } from './api.js';
 import { Icon } from './icons.js';
 import { useIngestionWorkspace } from './IngestionWorkspace.js';
 import {
   CustomerActionDialog,
+  PatientRecordDialog,
   PatientIdentifiersDialog,
   PEOPLE_SECTIONS,
   PeopleDate,
@@ -27,8 +28,9 @@ const DIRECTORY = {
 
 type Dialog =
   | { readonly type: 'register'; readonly section: PeopleSection }
+  | { readonly type: 'patient'; readonly record: PatientRegisterRow; readonly scope: string }
   | ({ readonly record: HQWorkItem; readonly scope: string } & (
-    | { readonly type: 'identifiers' }
+    | { readonly type: 'identifiers'; readonly canManage: boolean }
     | { readonly type: 'licence' }
     | { readonly type: 'authority'; readonly revoke: boolean }
     | { readonly type: 'customer'; readonly action: HQBusinessAction }
@@ -44,6 +46,20 @@ function directoryModule(workspace: HQWorkspaceData, section: PeopleSection) {
   return workspace.business_modules.find((module) => module.domain === 'people' && module.key === section);
 }
 
+function patientWorkItem(patient: PatientRegisterRow, scope: string, tenantName: string): HQWorkItem {
+  return {
+    actions: [],
+    detail: 'Consent: ' + patient.consent_status,
+    id: patient.id,
+    metrics: [{ label: 'Updated', value: patient.updated_at }, { label: 'Active', value: patient.is_active ? 'Yes' : 'No' }],
+    reference: patient.patient_number,
+    status: patient.verification_status,
+    tenant_id: scope,
+    tenant_name: tenantName,
+    title: patient.full_name,
+  };
+}
+
 export function PeopleWorkspace({ csrfToken, data, failed, overview, onWorkspaceChanged }: {
   readonly csrfToken: string;
   readonly data: HQWorkspaceData | null;
@@ -53,6 +69,7 @@ export function PeopleWorkspace({ csrfToken, data, failed, overview, onWorkspace
 }) {
   const [section, setSection] = useState(sectionFromHash);
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [patientRefresh, setPatientRefresh] = useState(0);
   const [notice, setNotice] = useState<{ readonly text: string; readonly scope: string } | null>(null);
   const openInWorkspace = useIngestionWorkspace();
   const { tenant_id: scope, tenant_name: tenantName } = overview;
@@ -87,12 +104,15 @@ export function PeopleWorkspace({ csrfToken, data, failed, overview, onWorkspace
   const saved = (message: string) => {
     close();
     setNotice({ text: message, scope });
+    setPatientRefresh((version) => version + 1);
     void onWorkspaceChanged();
   };
 
   const recordDialog = dialog && dialog.type !== 'register' && dialog.scope === scope ? dialog : null;
   const context = { csrfToken, onClose: close, onSaved: saved, tenantName };
-  const recordContext = recordDialog ? { ...context, record: recordDialog.record, tenantId: recordDialog.record.tenant_id || scope } : null;
+  const recordContext = recordDialog && recordDialog.type !== 'patient'
+    ? { ...context, record: recordDialog.record, tenantId: recordDialog.record.tenant_id || scope }
+    : null;
   const visibleNotice = notice?.scope === scope ? notice.text : '';
 
   return (
@@ -111,23 +131,144 @@ export function PeopleWorkspace({ csrfToken, data, failed, overview, onWorkspace
       <div className={visibleNotice ? 'people-success' : 'sr-only'} role="status">
         {visibleNotice ? <><Icon name="check" />{visibleNotice}<button aria-label="Dismiss confirmation" onClick={() => setNotice(null)} type="button"><Icon name="close" /></button></> : null}
       </div>
-      <PeopleDirectory
+      {section === 'patients' && scope ? <PatientDirectory
+        key={`directory/${scope}/patients`}
+        onOpen={setDialog}
+        onRegister={canRegister.patients ? () => openInWorkspace(() => setDialog({ type: 'register', section: 'patients' })) : undefined}
+        refresh={patientRefresh}
+        scope={scope}
+        tenantName={tenantName}
+      /> : <PeopleDirectory
         data={data}
         key={`directory/${scope}/${section}`}
         onOpen={setDialog}
         onRegister={canRegister[section] ? () => openInWorkspace(() => setDialog({ type: 'register', section })) : undefined}
         scope={scope}
         section={section}
-      />
+      />}
       {dialog?.type === 'register' && scope && canRegister[dialog.section] ? <RegistrationDialog {...context} key={`registration/${scope}/${dialog.section}`} section={dialog.section} tenantId={scope} /> : null}
-      {recordDialog && recordContext && recordContext.tenantId ? (
-        recordDialog.type === 'identifiers' ? <PatientIdentifiersDialog {...recordContext} canManage={permissions?.manage_identifiers ?? true} />
+      {recordDialog?.type === 'patient' ? <PatientRecordDialog
+        {...context}
+        patient={recordDialog.record}
+        tenantId={recordDialog.scope}
+        onIdentifiers={() => setDialog({
+          type: 'identifiers',
+          record: patientWorkItem(recordDialog.record, recordDialog.scope, tenantName),
+          canManage: recordDialog.record.available_actions.includes('identifiers_manage'),
+          scope: recordDialog.scope,
+        })}
+      /> : null}
+      {recordDialog && recordDialog.type !== 'patient' && recordContext && recordContext.tenantId ? (
+        recordDialog.type === 'identifiers' ? <PatientIdentifiersDialog {...recordContext} canManage={recordDialog.canManage} onClose={() => { close(); setPatientRefresh((version) => version + 1); void onWorkspaceChanged(); }} />
           : recordDialog.type === 'licence' ? <PractitionerReviewDialog {...recordContext} />
             : recordDialog.type === 'authority' ? <PractitionerAuthorityDialog {...recordContext} revoke={recordDialog.revoke} />
               : <CustomerActionDialog {...recordContext} action={recordDialog.action} />
       ) : null}
     </section>
   );
+}
+
+function PatientDirectory({ scope, tenantName, onOpen, onRegister, refresh }: {
+  readonly scope: string;
+  readonly tenantName: string;
+  readonly onOpen: (dialog: RecordDialog) => void;
+  readonly onRegister: (() => void) | undefined;
+  readonly refresh: number;
+}) {
+  const [input, setInput] = useState('');
+  const [page, setPage] = useState(1);
+  const [state, setState] = useState<PatientPageQuery['state']>('active');
+  const [verification, setVerification] = useState('');
+  const [retry, setRetry] = useState(0);
+  const [rows, setRows] = useState<readonly PatientRegisterRow[]>([]);
+  const [count, setCount] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const search = useRef<HTMLInputElement>(null);
+  const query = input.trim();
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setLoading(true);
+      setError('');
+      void loadPatientPage(scope, { page, search: query, state, verification }, controller.signal)
+        .then((result) => {
+          if (controller.signal.aborted) return;
+          const lastPage = Math.max(1, Math.ceil(result.count / 25));
+          if (page > lastPage) {
+            setPage(lastPage);
+            return;
+          }
+          setRows(result.rows);
+          setCount(result.count);
+        })
+        .catch((cause: unknown) => {
+          if (!controller.signal.aborted) {
+            if (cause instanceof HQApiError && cause.status === 404 && page > 1) {
+              setPage((current) => Math.max(1, current - 1));
+              return;
+            }
+            setRows([]);
+            setCount(0);
+            setError(cause instanceof HQApiError && cause.status === 403
+              ? 'Your current access does not allow viewing the patient register.'
+              : 'Patient records could not be loaded. Try again.');
+          }
+        })
+        .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    }, query ? 200 : 0);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [page, query, refresh, retry, scope, state, verification]);
+
+  const clearSearch = () => { setInput(''); setPage(1); search.current?.focus(); };
+  const pageCount = Math.max(1, Math.ceil(count / 25));
+
+  return <article aria-labelledby="people-directory-title" className="panel people-directory people-section-patients">
+    <header className="people-directory-header" aria-label="Patient register">
+      <div><h2 id="people-directory-title" tabIndex={-1}>Patient registry</h2><p>Search and manage patient records in {tenantName || 'the current pharmacy workspace'}.</p></div>
+      {onRegister ? <button className="primary-button" onClick={onRegister} type="button"><Icon name="plus" />Register patient</button> : null}
+    </header>
+    <div className="people-directory-toolbar patient-directory-toolbar">
+      <div className="people-search">
+        <label><Icon name="search" /><span className="sr-only">Find by name or patient reference</span><input maxLength={120} onChange={(event) => { setInput(event.target.value); setPage(1); }} placeholder="Find by name or patient reference" ref={search} type="search" value={input} /></label>
+        {input ? <button aria-label="Clear search" onClick={clearSearch} type="button"><Icon name="close" /></button> : null}
+      </div>
+      <label className="patient-directory-filter"><span className="sr-only">Patient record state</span><select onChange={(event) => { setState(event.target.value as PatientPageQuery['state']); setPage(1); }} value={state}><option value="active">Active records</option><option value="inactive">Archived records</option><option value="all">All records</option></select></label>
+      <label className="patient-directory-filter"><span className="sr-only">Identity verification status</span><select onChange={(event) => { setVerification(event.target.value); setPage(1); }} value={verification}><option value="">Any verification</option><option value="UNVERIFIED">Unverified</option><option value="VERIFIED">Verified</option></select></label>
+      <span aria-live="polite" className="people-results">{loading ? 'Loading…' : error ? '' : number.format(count) + (count === 1 ? ' record' : ' records')}</span>
+    </div>
+
+    {loading ? <div className="people-directory-state"><p role="status">Loading patient records…</p></div> : error ? (
+      <div className="people-directory-state"><Icon name="alert" /><p role="alert">{error}</p><button className="secondary-button" onClick={() => setRetry((value) => value + 1)} type="button">Retry</button></div>
+    ) : !rows.length ? (
+      <div className="people-directory-state"><Icon name={query ? 'search' : 'patients'} /><div><strong>{query || state !== 'active' || verification ? 'No matching patients' : 'No patient records'}</strong><p>{query || state !== 'active' || verification ? 'Change the search or filters to find another patient.' : 'Registered patients will appear here.'}</p></div>{query ? <button className="secondary-button" onClick={clearSearch} type="button">Clear search</button> : null}</div>
+    ) : <div className="people-table-wrap patient-table-wrap">
+      <table aria-labelledby="people-directory-title" className="people-table patient-register-table" role="table">
+        <thead><tr><th scope="col">Patient</th><th scope="col">Record</th><th scope="col">Verification</th><th scope="col">Consent</th><th scope="col">Updated</th><th scope="col">Actions</th></tr></thead>
+        <tbody>{rows.map((patient) => <tr key={patient.id}>
+          <th scope="row"><div className="people-row-title"><span aria-hidden="true" className="people-row-icon"><Icon name="patients" /></span><div><strong>{patient.full_name || 'Name not recorded'}</strong><small>{patient.patient_number || 'No patient number'}</small></div></div></th>
+          <td data-label="Record"><PeopleStatus value={patient.is_active ? 'ACTIVE' : 'ARCHIVED'} /></td>
+          <td data-label="Verification"><PeopleStatus value={patient.verification_status} /></td>
+          <td data-label="Consent"><PeopleStatus value={patient.consent_status} /></td>
+          <td data-label="Updated"><PeopleDate value={patient.updated_at} /></td>
+          <td data-label="Actions"><div className="people-row-actions">
+            {patient.available_actions.includes('open_record') ? <button className="secondary-button" onClick={() => onOpen({ type: 'patient', record: patient, scope })} type="button">Open record</button> : null}
+            {patient.available_actions.includes('identifiers_view') ? <button className="secondary-button" onClick={() => onOpen({
+              type: 'identifiers', record: patientWorkItem(patient, scope, tenantName), scope,
+              canManage: patient.available_actions.includes('identifiers_manage'),
+            })} type="button">Identifiers</button> : null}
+            {!patient.available_actions.includes('open_record') && !patient.available_actions.includes('identifiers_view') ? <span className="muted-cell">—</span> : null}
+          </div></td>
+        </tr>)}</tbody>
+      </table>
+    </div>}
+
+    <nav aria-label="Patient register pages" className="people-pagination">
+      <span>{number.format(count)} patients · Page {number.format(page)} of {number.format(pageCount)}</span>
+      <div><button className="secondary-button" disabled={loading || page <= 1} onClick={() => setPage((value) => value - 1)} type="button">Previous</button><button className="secondary-button" disabled={loading || page >= pageCount} onClick={() => setPage((value) => value + 1)} type="button">Next</button></div>
+    </nav>
+  </article>;
 }
 
 type DirectoryResult = {
@@ -188,7 +329,7 @@ function PeopleDirectory({ data, scope, section, onOpen, onRegister }: {
     if (!record.tenant_id && !scope) return null;
     if (section === 'patients') {
       return scope && (permissions?.view_identifiers ?? true) ? (
-        <button aria-label={`Protected identifiers for ${record.title}`} className="secondary-button" onClick={() => onOpen({ type: 'identifiers', record, scope })} type="button">Identifiers</button>
+        <button aria-label={`Protected identifiers for ${record.title}`} className="secondary-button" onClick={() => onOpen({ type: 'identifiers', record, canManage: permissions?.manage_identifiers ?? true, scope })} type="button">Identifiers</button>
       ) : null;
     }
     if (section === 'practitioners') {

@@ -76,6 +76,92 @@ class PatientGovernanceService:
 
     @staticmethod
     @transaction.atomic
+    def update_profile(*, patient, actor, reason, **changes):
+        _require_capability(actor, patient.tenant_id, "patients.write")
+        reason = str(reason or "").strip()
+        if not reason:
+            raise ValidationError({"reason": "Record why the patient profile is being corrected."})
+        if not changes:
+            raise ValidationError("Change at least one patient profile field.")
+        sensitive_fields = {"phone", "email"}
+        if sensitive_fields.intersection(changes) and not _has_capability(
+            actor, patient.tenant_id, "patients.sensitive.view"
+        ):
+            raise PermissionDenied("Sensitive patient contact details require patients.sensitive.view.")
+
+        locked = Patient.all_objects.select_for_update().get(pk=patient.pk, tenant_id=patient.tenant_id)
+        changed_fields = []
+        for field, value in changes.items():
+            if getattr(locked, field) != value:
+                setattr(locked, field, value)
+                changed_fields.append(field)
+        if not changed_fields:
+            raise ValidationError("No patient profile values changed.")
+        locked.save(update_fields=[*changed_fields, "updated_at"])
+        log_audit(
+            tenant_id=locked.tenant_id,
+            action="PATIENT_PROFILE_UPDATED",
+            model_name="Patient",
+            object_id=locked.id,
+            actor_id=actor.id,
+            metadata={"changed_fields": sorted(changed_fields), "reason": reason},
+        )
+        emit_event(
+            tenant_id=locked.tenant_id,
+            aggregate_type="Patient",
+            aggregate_id=locked.id,
+            event_type="PatientProfileUpdated",
+            payload={
+                "tenant": str(locked.tenant_id),
+                "actor": str(actor.id),
+                "patient": str(locked.id),
+                "changed_fields": sorted(changed_fields),
+                "event_version": 1,
+                "timestamp": timezone.now().isoformat(),
+            },
+        )
+        return locked
+
+    @staticmethod
+    @transaction.atomic
+    def set_record_active(*, patient, actor, is_active, reason):
+        _require_capability(actor, patient.tenant_id, "patients.write")
+        reason = str(reason or "").strip()
+        if not reason:
+            raise ValidationError({"reason": "Record why the patient record is being archived or restored."})
+        locked = Patient.all_objects.select_for_update().get(pk=patient.pk, tenant_id=patient.tenant_id)
+        is_active = bool(is_active)
+        if locked.is_active == is_active:
+            raise ValidationError("The patient record is already in that state.")
+        locked.is_active = is_active
+        locked.save(update_fields=["is_active", "updated_at"])
+        action = "PATIENT_RECORD_RESTORED" if is_active else "PATIENT_RECORD_ARCHIVED"
+        log_audit(
+            tenant_id=locked.tenant_id,
+            action=action,
+            model_name="Patient",
+            object_id=locked.id,
+            actor_id=actor.id,
+            metadata={"before": {"is_active": not is_active}, "after": {"is_active": is_active}, "reason": reason},
+        )
+        emit_event(
+            tenant_id=locked.tenant_id,
+            aggregate_type="Patient",
+            aggregate_id=locked.id,
+            event_type="PatientRecordRestored" if is_active else "PatientRecordArchived",
+            payload={
+                "tenant": str(locked.tenant_id),
+                "actor": str(actor.id),
+                "patient": str(locked.id),
+                "is_active": is_active,
+                "event_version": 1,
+                "timestamp": timezone.now().isoformat(),
+            },
+        )
+        return locked
+
+    @staticmethod
+    @transaction.atomic
     def add_identifier(
         *,
         patient,

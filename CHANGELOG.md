@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0-rc130
+
+- Add a searchable, paginated patient register with active and archived record filters and compact row actions.
+- Add tenant-scoped patient record review, audited profile corrections, soft archive and restore workflows, and permission-gated protected identifiers.
+- Record patient register searches, record views, and identifier views in the audit trail without recording search terms.
+- Keep patient consent and identity verification states read-only in registration and profile editing.
+
 ## 1.0.0-rc82
 
 - Pin Kombu 5.6.2 to the Celery/Redis client combination verified in rc75, avoiding the incompatible Redis transport introduced by newly resolved Kombu 5.7.

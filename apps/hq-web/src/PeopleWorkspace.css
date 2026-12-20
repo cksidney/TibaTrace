@@ -353,3 +353,57 @@
 @media (prefers-reduced-motion: reduce) {
   .people-section-link, .people-dialog, .business-dialog-backdrop:has(.people-dialog) { animation: none; transition: none; }
 }
+
+/* Patient register: keep the common workflow compact while giving record review
+   and audited corrections enough room to scan comfortably. */
+.patient-directory-toolbar { flex-wrap: wrap; }
+.patient-directory-toolbar .people-search { flex: 1 1 340px; }
+.patient-directory-filter { min-width: 155px; }
+.patient-directory-filter select { min-height: 40px; }
+.patient-register-table { table-layout: fixed; }
+.patient-register-table th:first-child { width: 29%; }
+.patient-register-table th:nth-child(2),
+.patient-register-table th:nth-child(3),
+.patient-register-table th:nth-child(4) { width: 14%; }
+.patient-register-table th:nth-child(5) { width: 13%; }
+.patient-register-table th:last-child { width: 16%; }
+.patient-register-table tbody tr { height: 62px; }
+.patient-register-table .people-row-title { gap: 9px; }
+.patient-register-table .people-row-title > div { min-width: 0; }
+.patient-register-table .people-row-title strong,
+.patient-register-table .people-row-title small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.patient-register-table .people-row-title strong { font-size: 0.88rem; }
+.patient-register-table .people-row-title small { margin-top: 2px; font-size: 0.76rem; }
+.patient-register-table .people-row-actions { flex-wrap: wrap; gap: 6px; }
+.patient-register-table .people-row-actions .secondary-button { min-height: 34px; padding: 6px 9px; font-size: 0.76rem; }
+
+.people-dialog.intake-modal.patient-record-dialog { width: min(820px, 100%); }
+.patient-record-dialog .people-dialog-body { gap: 14px; }
+.patient-record-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; }
+.patient-record-summary > span { display: grid; align-content: start; gap: 5px; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-subtle, var(--panel)); }
+.patient-record-summary small { color: var(--muted); font-size: 0.75rem; font-weight: 650; }
+.patient-record-summary code { overflow-wrap: anywhere; font-size: 0.82rem; }
+.people-patient-profile { display: grid; gap: 12px; }
+.patient-profile-fields { min-width: 0; margin: 0; border: 0; padding: 0; }
+.patient-profile-fields:disabled { opacity: 0.78; }
+.patient-record-dialog .people-form-group { margin: 0; }
+.patient-record-dialog .people-dialog-footer > div { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.patient-record-dialog .people-danger-link { border-color: color-mix(in srgb, var(--danger-ink) 28%, var(--line)); }
+.patient-record-state-form { display: grid; gap: 10px; padding: 14px; border: 1px solid color-mix(in srgb, var(--danger-ink) 24%, var(--line)); border-radius: 12px; background: color-mix(in srgb, var(--danger-ink) 5%, var(--panel)); }
+.patient-record-state-form > strong { font-size: 0.95rem; }
+.patient-record-state-form > p { margin: 0; color: var(--muted); font-size: 0.84rem; }
+.patient-record-state-form > div:last-child { display: flex; justify-content: flex-end; gap: 8px; }
+
+@container (max-width: 920px) {
+  .patient-register-table { min-width: 780px; }
+  .patient-table-wrap { overflow-x: auto; }
+}
+
+@media (max-width: 670px) {
+  .patient-record-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .patient-directory-filter { width: 100%; }
+  .patient-register-table { min-width: 0; table-layout: auto; }
+  .patient-register-table tbody tr { height: auto; }
+  .patient-record-dialog .people-dialog-footer > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .patient-record-dialog .people-dialog-footer > div > button:last-child { grid-column: 1 / -1; }
+}

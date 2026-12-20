@@ -1,3 +1,4 @@
+from django.utils import timezone
 from rest_framework import serializers
 
 from apps.patients.models import (
@@ -60,6 +61,31 @@ class PatientIdentifierVerificationSerializer(serializers.Serializer):
                 {"evidence_reference": "Verification requires an identity evidence reference."}
             )
         return attrs
+
+
+class PatientProfileUpdateSerializer(serializers.Serializer):
+    first_name = serializers.CharField(max_length=120, required=False, allow_blank=False)
+    last_name = serializers.CharField(max_length=120, required=False, allow_blank=False)
+    preferred_name = serializers.CharField(max_length=160, required=False, allow_blank=True)
+    date_of_birth = serializers.DateField(required=False, allow_null=True)
+    sex = serializers.ChoiceField(choices=Patient.SEX_CHOICES, required=False)
+    preferred_language = serializers.CharField(max_length=40, required=False, allow_blank=True)
+    communication_preference = serializers.CharField(max_length=40, required=False, allow_blank=True)
+    phone = serializers.CharField(max_length=40, required=False, allow_blank=True)
+    email = serializers.EmailField(required=False, allow_blank=True)
+    reason = serializers.CharField(max_length=500, write_only=True)
+
+    def validate(self, attrs):
+        if set(attrs) == {"reason"}:
+            raise serializers.ValidationError("Change at least one patient profile field.")
+        if attrs.get("date_of_birth") and attrs["date_of_birth"] > timezone.localdate():
+            raise serializers.ValidationError({"date_of_birth": "Date of birth cannot be in the future."})
+        return attrs
+
+
+class PatientRecordStateSerializer(serializers.Serializer):
+    is_active = serializers.BooleanField()
+    reason = serializers.CharField(max_length=500)
 
 
 class PatientAllergySerializer(serializers.ModelSerializer):
@@ -224,7 +250,21 @@ class PatientSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         )
-        read_only_fields = ("id", "created_at", "updated_at")
+        read_only_fields = (
+            "id",
+            "created_at",
+            "updated_at",
+            "verification_status",
+            "consent_status",
+            "is_active",
+            "is_deceased",
+            "metadata",
+        )
+
+    def validate_date_of_birth(self, value):
+        if value and value > timezone.localdate():
+            raise serializers.ValidationError("Date of birth cannot be in the future.")
+        return value
 
     def _privacy_capabilities(self):
         request = self.context.get("request")
@@ -291,4 +331,48 @@ class PatientSerializer(serializers.ModelSerializer):
         if not can_view_identity:
             representation["identifiers"] = []
             representation["external_patient_reference"] = ""
+        representation["sensitive_fields_visible"] = can_view_sensitive
+        capabilities = self._privacy_capabilities()
+        actions = ["open_record"] if "*" in capabilities or "patients.read" in capabilities else []
+        if "*" in capabilities or "patients.write" in capabilities:
+            actions.extend(("profile_edit", "record_state"))
+        if "*" in capabilities or "patients.identity.view" in capabilities:
+            actions.append("identifiers_view")
+        if "*" in capabilities or "patients.identity.manage" in capabilities:
+            actions.append("identifiers_manage")
+        representation["available_actions"] = actions
         return representation
+
+
+class PatientRegisterSerializer(serializers.ModelSerializer):
+    """Minimum fields for the patient register; clinical and contact data stay on the detail route."""
+
+    available_actions = serializers.SerializerMethodField()
+    full_name = serializers.CharField(read_only=True)
+
+    class Meta:
+        model = Patient
+        fields = (
+            "id", "patient_number", "full_name", "verification_status",
+            "consent_status", "is_active", "updated_at", "available_actions",
+        )
+        read_only_fields = fields
+
+    def get_available_actions(self, instance):
+        request = self.context.get("request")
+        if request is None:
+            capabilities = set()
+        else:
+            capabilities = getattr(request, "effective_capabilities", None)
+            if capabilities is None and getattr(request.user, "is_authenticated", False):
+                capabilities = request.user.effective_capabilities(
+                    tenant_id=getattr(request, "tenant_id", None),
+                )
+                request.effective_capabilities = capabilities
+            capabilities = capabilities or set()
+        actions = ["open_record"] if "*" in capabilities or "patients.read" in capabilities else []
+        if "*" in capabilities or "patients.identity.view" in capabilities:
+            actions.append("identifiers_view")
+        if "*" in capabilities or "patients.identity.manage" in capabilities:
+            actions.append("identifiers_manage")
+        return actions
