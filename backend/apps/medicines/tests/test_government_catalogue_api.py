@@ -81,6 +81,7 @@ def test_government_catalogue_is_authenticated_searchable_and_paginated():
             "id": str(Medicine.all_objects.get(code="PH100").id),
             "code": "PH100",
             "generic_name": "Diazepam",
+            "active_component_code": "",
             "brand_name": "Valium",
             "dosage_form": "Tablet",
             "strength": "500 mg",

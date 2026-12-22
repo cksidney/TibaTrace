@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.0-rc136
+
+- Carry forward the complete MOH-PPB HPT active-component reference set and tenant catalogue lookup from rc135.
+- Align the government-catalogue API response contract test with the new `active_component_code` field.
+
 ## 1.0.0-rc135
 
 - Add the complete published MOH-PPB HPT active-component reference set to the tenant catalogue picker using the 2026-10-14 KNHTS release and a validated, versioned source snapshot.
