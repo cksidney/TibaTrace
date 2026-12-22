@@ -5,6 +5,7 @@ import { prepareOpeningMedicineSku } from './openingMedicineSku.js';
 const review = { master_catalogue_code: 'PH-15', ppb_registration_number: 'PPB-1', sales_unit: 'tablet', pack_description: 'Single tablet' };
 const reference: GovernmentCatalogueMedicine = {
   id: 'catalogue-15', code: 'PH-15', generic_name: 'Example ingredient', brand_name: 'Example brand',
+  active_component_code: '',
   dosage_form: 'Tablet', strength: '10 mg', route: '', licence_identifier: 'PPB-1', manufacturer_name: 'Example maker',
   keml_status: '', level_of_use: '', status: 'INACTIVE', catalogue_standard: 'KE-ETCD', source_updated_at: '',
   selected: true, selection_status: 'SELECTED', tenant_code: 'PH-15',
@@ -47,4 +48,36 @@ it('flags an exact code and PPB match whose strength conflicts with the saved pa
   expect(result.strengthConflict).toBe(true);
   expect(result.fields).not.toHaveProperty('brand_name');
   expect(result.fields).not.toHaveProperty('strength_value');
+});
+
+it('resolves the active ingredient by the authoritative DHA code when the display name differs', () => {
+  const codedReference = { ...reference, generic_name: 'Azithromycin 500 mg Oral Tablet', active_component_code: 'AC10746' };
+  const codedOptions = { ...options, substances: [
+    { ...options.substances[0]!, id: 'wrong-name', code: 'AC00001', canonical_name: 'Not the ingredient',
+      display_name: 'Not the ingredient', substance_type: 'ACTIVE_COMPONENT' },
+    { ...options.substances[0]!, id: 'azithromycin', code: 'AC10746', canonical_name: 'Azithromycin',
+      display_name: 'Azithromycin', substance_type: 'ACTIVE_COMPONENT' },
+  ] };
+  const result = prepareOpeningMedicineSku(review, [codedReference], codedOptions);
+  expect(result.fields).toHaveProperty('active_substance_id', 'azithromycin');
+  expect(result.missingActiveSubstance).toBe(false);
+});
+
+it('does not fall back to a different ingredient when a DHA code cannot be resolved', () => {
+  const codedReference = { ...reference, active_component_code: 'AC99999' };
+  const result = prepareOpeningMedicineSku(review, [codedReference], options);
+  expect(result.fields).not.toHaveProperty('active_substance_id');
+  expect(result.missingActiveSubstance).toBe(true);
+});
+
+it('keeps DHA combination codes out of the single-ingredient intake', () => {
+  const codedReference = { ...reference, active_component_code: 'AC12345' };
+  const combinationOptions = { ...options, substances: [
+    { ...options.substances[0]!, id: 'combo', code: 'AC12345', canonical_name: 'Example A/Example B',
+      display_name: 'Example A/Example B', substance_type: 'COMBINATION' },
+  ] };
+  const result = prepareOpeningMedicineSku(review, [codedReference], combinationOptions);
+  expect(result.fields).not.toHaveProperty('active_substance_id');
+  expect(result.combinationNeedsReview).toBe(true);
+  expect(result.missingActiveSubstance).toBe(true);
 });

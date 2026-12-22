@@ -3855,6 +3855,7 @@ function CatalogueSkuIntakeDialog({
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [substanceQuery, setSubstanceQuery] = useState('');
   const openingName = openingItem?.display_name ?? openingItem?.source_name ?? '';
   const [form, setForm] = useState({
     clinical_code: openingItem ? `CL-${openingItem.id}` : '', canonical_name: '', dose_form_id: '', active_substance_id: '',
@@ -3867,6 +3868,14 @@ function CatalogueSkuIntakeDialog({
   const openingUnit = openingItem?.review.sales_unit?.trim().toLowerCase();
   const packages = options?.packages.filter((item) =>
     !openingUnit || item.unit_of_measure.trim().toLowerCase() === openingUnit) ?? [];
+  const selectedSubstance = options?.substances.find((item) => item.id === form.active_substance_id);
+  const normalizedSubstanceQuery = substanceQuery.trim().toLowerCase();
+  const substanceMatches = normalizedSubstanceQuery.length >= 2
+    ? options?.substances.filter((item) => `${item.canonical_name} ${item.display_name} ${item.code}`.toLowerCase().includes(normalizedSubstanceQuery)).slice(0, 60) ?? []
+    : [];
+  const visibleSubstances = selectedSubstance && !substanceMatches.some((item) => item.id === selectedSubstance.id)
+    ? [selectedSubstance, ...substanceMatches]
+    : substanceMatches;
 
   useEffect(() => {
     if (!tenantId) {
@@ -3890,7 +3899,7 @@ function CatalogueSkuIntakeDialog({
         setForm((current) => ({
           ...current,
           dose_form_id: value.dose_forms.some((item) => item.id === current.dose_form_id) ? current.dose_form_id : '',
-          active_substance_id: value.substances.some((item) => item.id === current.active_substance_id) ? current.active_substance_id : '',
+          active_substance_id: value.substances.some((item) => item.id === current.active_substance_id && item.substance_type !== 'COMBINATION') ? current.active_substance_id : '',
           manufacturer_id: value.manufacturers.some((item) => item.id === current.manufacturer_id) ? current.manufacturer_id : '',
           package_definition_id: value.packages.some((item) => item.id === current.package_definition_id) ? current.package_definition_id : '',
           ...prepared?.fields,
@@ -3927,7 +3936,7 @@ function CatalogueSkuIntakeDialog({
   return (
     <IntakeModal title={openingItem ? 'Prepare selling-pack SKU' : 'Create product & SKU'} className="catalogue-intake-dialog" busy={busy} onClose={onClose}>
         {tenants.length ? (
-          <label className="business-field"><span>Operating tenant</span><select onChange={(event) => setTenantId(event.target.value)} required value={tenantId}>{tenants.map((tenant) => <option key={tenant.id} value={tenant.id}>{tenant.name}</option>)}</select></label>
+          <label className="business-field"><span>Operating tenant</span><select onChange={(event) => { setTenantId(event.target.value); setSubstanceQuery(''); }} required value={tenantId}>{tenants.map((tenant) => <option key={tenant.id} value={tenant.id}>{tenant.name}</option>)}</select></label>
         ) : null}
         {loading ? <p className="muted-cell">Loading active forms, ingredients, manufacturers, and packages…</p> : null}
         {error && !options ? <p className="business-dialog-error" role="alert"><Icon name="alert" /> {error}</p> : null}
@@ -3939,11 +3948,13 @@ function CatalogueSkuIntakeDialog({
             {openingItem && <p>{openingName} · {openingItem.review.pack_description} · Selling unit {openingItem.review.sales_unit} · National reference {openingItem.review.master_catalogue_code}</p>}
             {preparation?.reference && <p className="muted-cell">eTCD and PPB registration match the saved reference.</p>}
             {preparation?.strengthConflict && <p className="business-dialog-error" role="alert">The saved pack strength differs from the national reference. Review both before preparing this SKU.</p>}
+            {preparation?.combinationNeedsReview && <p className="business-dialog-error" role="alert">DHA identifies this as a combination product. This intake supports one ingredient per product; keep it pending for a governed multi-ingredient review.</p>}
+            {preparation?.missingActiveSubstance && <p className="business-dialog-error" role="alert">The national reference lists active ingredient code {preparation.reference?.active_component_code || 'without a code'}, but no exact active ingredient match is available. Keep this item pending for catalogue review.</p>}
             <div className="catalogue-intake-grid">
               {!openingItem && <label className="business-field"><span>Clinical product code<b>Required</b></span><input maxLength={100} onChange={(event) => setField('clinical_code', event.target.value)} required value={form.clinical_code} /></label>}
               <label className="business-field"><span>Canonical medicine name<b>Required</b></span><input maxLength={255} onChange={(event) => setField('canonical_name', event.target.value)} required value={form.canonical_name} /></label>
               <label className="business-field"><span>Dose form<b>Required</b></span><select onChange={(event) => setField('dose_form_id', event.target.value)} required value={form.dose_form_id}><option value="">Select form from the pack</option>{options.dose_forms.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-              <label className="business-field"><span>Active ingredient<b>Required</b></span><select onChange={(event) => setField('active_substance_id', event.target.value)} required value={form.active_substance_id}><option value="">Select the verified ingredient</option>{options.substances.map((item) => <option key={item.id} value={item.id}>{item.canonical_name}</option>)}</select></label>
+              <label className="business-field"><span>Find active ingredient<b>Required</b></span><input autoComplete="off" onChange={(event) => setSubstanceQuery(event.target.value)} placeholder="Search name or DHA code, e.g. AC10001" type="search" value={substanceQuery} /><select aria-label="Verified active ingredient" onChange={(event) => setField('active_substance_id', event.target.value)} required value={form.active_substance_id}><option value="">{normalizedSubstanceQuery.length < 2 ? 'Type at least 2 characters to search' : visibleSubstances.length ? 'Select the verified ingredient' : 'No matching active ingredient found'}</option>{visibleSubstances.map((item) => <option disabled={item.substance_type === 'COMBINATION'} key={item.id} value={item.id}>{item.canonical_name} · {item.code}{item.substance_type === 'COMBINATION' ? ' · combination review required' : ''}</option>)}</select><small>Search the DHA name or code. Combination entries remain visible for reference but require a governed multi-ingredient workflow.</small></label>
               <label className="business-field"><span>Strength<b>Required</b></span><input min="0.0001" onChange={(event) => setField('strength_value', event.target.value)} required step="0.0001" type="number" value={form.strength_value} /></label>
               <label className="business-field"><span>Strength unit<b>Required</b></span><input maxLength={50} onChange={(event) => setField('strength_unit', event.target.value)} required value={form.strength_unit} /></label>
               {!openingItem && <label className="business-field"><span>Manufactured product code<b>Required</b></span><input maxLength={100} onChange={(event) => setField('manufactured_code', event.target.value)} required value={form.manufactured_code} /></label>}
@@ -3958,9 +3969,11 @@ function CatalogueSkuIntakeDialog({
               <label className="business-field"><span>VAT category<b>Required</b></span><select onChange={(event) => setField('tax_category', event.target.value)} required value={form.tax_category}><option value="">Select verified VAT category</option><option value="STANDARD">Standard rated</option><option value="ZERO_RATED">Zero rated</option><option value="EXEMPT">Exempt</option></select></label>
               <label className="business-field"><span>Barcode / GTIN</span><input maxLength={100} onChange={(event) => setField('default_barcode', event.target.value)} value={form.default_barcode} /></label>
             </div>
-            {openingItem && <label className="legacy-exclude"><input type="checkbox" required />I checked the brand, manufacturer, strength, form and selling pack. This medicine has one active ingredient.</label>}
+            <label className="legacy-exclude"><input type="checkbox" required />{openingItem
+              ? 'I checked the brand, manufacturer, strength, form and selling pack. This medicine has one active ingredient.'
+              : 'I verified this product has one active ingredient. Combination products need catalogue review.'}</label>
             {error ? <p className="business-dialog-error" role="alert"><Icon name="alert" /> {error}</p> : null}
-            <footer><button className="secondary-button" disabled={busy} onClick={onClose} type="button">Cancel</button><button className="primary-button" disabled={busy || loading || preparation?.strengthConflict} type="submit">{busy ? 'Creating draft…' : 'Create draft product'}</button></footer>
+            <footer><button className="secondary-button" disabled={busy} onClick={onClose} type="button">Cancel</button><button className="primary-button" disabled={busy || loading || preparation?.strengthConflict || preparation?.combinationNeedsReview} type="submit">{busy ? 'Creating draft…' : 'Create draft product'}</button></footer>
           </form>
         ) : null}
     </IntakeModal>

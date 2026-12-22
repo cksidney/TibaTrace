@@ -1,7 +1,7 @@
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.shortcuts import get_object_or_404
 from rest_framework import filters, serializers, status, viewsets
 from rest_framework.decorators import action
@@ -173,9 +173,18 @@ class ActiveSubstanceViewSet(TenantScopedQuerysetMixin, viewsets.ReadOnlyModelVi
         tenant_id = self.tenant_id()
         if tenant_id is None:
             return ActiveSubstance.all_objects.none()
-        return ActiveSubstance.all_objects.filter(
-            Q(tenant_id=tenant_id) | Q(tenant__isnull=True, is_global=True)
-        ).order_by("canonical_name", "pk")
+        active_global_codes = ActiveSubstance.all_objects.filter(
+            tenant__isnull=True, is_global=True, status="ACTIVE"
+        ).values("code")
+        return (
+            ActiveSubstance.all_objects.filter(
+                (Q(tenant_id=tenant_id) | Q(tenant__isnull=True, is_global=True)),
+                status="ACTIVE",
+            )
+            .annotate(has_active_global_code=Exists(active_global_codes.filter(code=OuterRef("code"))))
+            .exclude(Q(tenant_id=tenant_id) & Q(has_active_global_code=True))
+            .order_by("canonical_name", "code", "pk")
+        )
 
 
 class ClinicalMedicinalProductViewSet(TenantScopedQuerysetMixin, viewsets.ReadOnlyModelViewSet):
@@ -273,6 +282,10 @@ class CommercialSKUViewSet(TenantScopedQuerysetMixin, viewsets.ReadOnlyModelView
         ).filter(pk=values["active_substance_id"], status="ACTIVE").first()
         if substance is None:
             raise serializers.ValidationError({"active_substance_id": "Select an active ingredient available to this tenant."})
+        if substance.substance_type == "COMBINATION":
+            raise serializers.ValidationError({
+                "active_substance_id": "Combination products need a governed multi-ingredient review; this intake supports one active ingredient."
+            })
         package = get_object_or_404(PackageDefinition.objects.filter(is_active=True), pk=values["package_definition_id"])
         manufacturer = None
         if values.get("manufacturer_id"):

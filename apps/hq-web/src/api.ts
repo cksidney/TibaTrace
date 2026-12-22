@@ -2964,6 +2964,7 @@ export interface GovernmentCatalogueMedicine {
   readonly id: string;
   readonly code: string;
   readonly generic_name: string;
+  readonly active_component_code: string;
   readonly brand_name: string;
   readonly dosage_form: string;
   readonly strength: string;

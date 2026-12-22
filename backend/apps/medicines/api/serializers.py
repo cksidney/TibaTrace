@@ -19,6 +19,12 @@ from apps.medicines.models import (
     TherapeuticClassification,
 )
 
+# DHA HPT v2026-10-14 retired AC11098 as a duplicate of AC10262. Resolve the
+# published legacy code at the API boundary so old national-product links can
+# still find the surviving active component without exposing the retired code
+# as a selectable ingredient.
+DHA_ACTIVE_COMPONENT_REPLACEMENTS = {"AC11098": "AC10262"}
+
 
 class DoseFormSerializer(serializers.ModelSerializer):
     class Meta:
@@ -346,6 +352,7 @@ class GovernmentCatalogueMedicineSerializer(serializers.ModelSerializer):
     selected = serializers.SerializerMethodField()
     selection_status = serializers.SerializerMethodField()
     tenant_code = serializers.SerializerMethodField()
+    active_component_code = serializers.SerializerMethodField()
 
     class Meta:
         model = Medicine
@@ -353,6 +360,7 @@ class GovernmentCatalogueMedicineSerializer(serializers.ModelSerializer):
             "id",
             "code",
             "generic_name",
+            "active_component_code",
             "brand_name",
             "dosage_form",
             "strength",
@@ -371,6 +379,11 @@ class GovernmentCatalogueMedicineSerializer(serializers.ModelSerializer):
 
     def get_catalogue_standard(self, medicine):
         return medicine.metadata.get("catalogue_standard", "")
+
+    def get_active_component_code(self, medicine):
+        component = (medicine.metadata or {}).get("active_component", {})
+        code = str(component.get("code") or "") if isinstance(component, dict) else ""
+        return DHA_ACTIVE_COMPONENT_REPLACEMENTS.get(code, code)
 
     def get_keml_status(self, medicine):
         return medicine.metadata.get("keml", {}).get("status", "UNKNOWN")

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0-rc135
+
+- Add the complete published MOH-PPB HPT active-component reference set to the tenant catalogue picker using the 2026-10-14 KNHTS release and a validated, versioned source snapshot.
+- Expose and match national active-component codes exactly, including DHA's AC11098 → AC10262 retirement crosswalk; retain code/name conflicts for review rather than guessing.
+- Keep the 515 DHA combination entries visible as reference-only in the single-ingredient intake and reject attempts to treat a combination as one ingredient.
+- Audit shared-catalogue import provenance and make no clinical-product, SKU, stock, sale, integration or production-data changes during import.
+
 ## 1.0.0-rc134
 
 - Add a searchable, paginated patient register with active and archived record filters and compact row actions.
