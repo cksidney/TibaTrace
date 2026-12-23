@@ -509,7 +509,9 @@ def test_verified_opening_file_releases_ready_rows_while_other_items_remain_pend
     client.force_login(operator)
     template = client.get(f"{URL}template/", {"prefill": "true"}).content.decode("utf-8-sig")
     assert "Verified medicine" in template
-    assert "999" not in template
+    template_rows = list(csv.DictReader(io.StringIO(template)))
+    assert len(template_rows) == 1
+    assert template_rows[0]["counted_quantity"] == ""
     response = client.post(URL, payload, content_type="application/json")
     assert response.status_code == 200, response.json()
     preview = response.json()

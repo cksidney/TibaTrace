@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.0-rc137
+
+- Fix the opening stock export test to check the count field directly. Timestamp microseconds could contain the same digits as the historical count and cause a false failure.
+- Carry forward the DHA active-component catalogue import and lookup from rc136.
+
 ## 1.0.0-rc136
 
 - Carry forward the complete MOH-PPB HPT active-component reference set and tenant catalogue lookup from rc135.
